@@ -3,10 +3,13 @@ import { describe, it } from 'node:test';
 
 import type { PanelState } from '../src/panel-protocol.ts';
 import {
+  actionReason,
   controlReason,
   gatewayRows,
   healthBadge,
   modeOptions,
+  offlineStart,
+  pickedMode,
   pluginRows,
   statsRows,
 } from '../src/panel/model.ts';
@@ -43,8 +46,36 @@ describe('panel model', () => {
 
   it('explains why control is unavailable', () => {
     assert.equal(controlReason('ok'), undefined);
-    assert.match(controlReason('remote') ?? '', /local gateway/);
+    assert.equal(
+      controlReason('remote'),
+      'Needs a local gateway: run the local-decider CLI on the gateway host.',
+    );
+    assert.doesNotMatch(controlReason('remote') ?? '', /act/);
     assert.match(controlReason('no-token') ?? '', /control token/);
+  });
+
+  it('offers Start only for a gateway this machine can start', () => {
+    assert.deepEqual(offlineStart(state({ health: 'offline' })), { canStart: true });
+    const remote = offlineStart(state({ health: 'offline', control: 'remote' }));
+    assert.equal(remote.canStart, false);
+    assert.match(remote.note ?? '', /started on their host/);
+  });
+
+  it('selects no mode when it is unknown or control is not ok', () => {
+    assert.equal(pickedMode(state({ gatewayMode: 'act' }), null), 'act');
+    assert.equal(pickedMode(state({ gatewayMode: 'unknown' }), null), undefined);
+    assert.equal(pickedMode(state({ control: 'remote', gatewayMode: 'act' }), null), undefined);
+    assert.equal(pickedMode(state({ control: 'no-token' }), null), undefined);
+    assert.equal(pickedMode(state({ gatewayMode: 'unknown' }), 'off'), 'off');
+  });
+
+  it('disables actions with a reason when the gateway is offline', () => {
+    assert.equal(actionReason(state()), undefined);
+    assert.equal(actionReason(state({ health: 'offline' })), 'gateway offline');
+    assert.match(
+      actionReason(state({ health: 'offline', control: 'remote' })) ?? '',
+      /local gateway/,
+    );
   });
 
   it('offers the three modes with their wording', () => {

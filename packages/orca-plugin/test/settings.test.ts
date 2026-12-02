@@ -10,6 +10,7 @@ describe('parseSettings', () => {
       parseSettings({
         mode: 'approve',
         askAction: 1,
+        statusBar: 'sometimes',
         timeoutMs: 5000,
         autoStart: 'no',
         preloadModel: 'yes',
@@ -23,6 +24,7 @@ describe('parseSettings', () => {
       parseSettings({
         mode: 'off',
         askAction: 'deny',
+        statusBar: 'always',
         gatewayUrl: ' http://127.0.0.1:9000 ',
         timeoutMs: 800,
         autoStart: false,
@@ -31,6 +33,7 @@ describe('parseSettings', () => {
       {
         mode: 'off',
         askAction: 'deny',
+        statusBar: 'always',
         url: 'http://127.0.0.1:9000',
         defaultEndpoint: false,
         timeoutMs: 800,

@@ -25,6 +25,8 @@ interface FakeOrca {
   readonly commands: Map<string, (args: unknown) => unknown>;
   readonly calls: { method: string; params: unknown }[];
   readonly logs: string[];
+  readonly settings: Record<string, unknown>;
+  readonly changed: ((change: { readonly key?: string }) => void)[];
 }
 
 function fakeOrca(settings: Record<string, unknown> = {}): FakeOrca {
@@ -32,6 +34,7 @@ function fakeOrca(settings: Record<string, unknown> = {}): FakeOrca {
   const commands = new Map<string, (args: unknown) => unknown>();
   const calls: { method: string; params: unknown }[] = [];
   const logs: string[] = [];
+  const changed: ((change: { readonly key?: string }) => void)[] = [];
   const orca: OrcaWorker = {
     hooks: {
       on: (_name, handler) => {
@@ -47,7 +50,10 @@ function fakeOrca(settings: Record<string, unknown> = {}): FakeOrca {
     },
     settings: {
       get: async () => settings,
-      onDidChange: () => ({ dispose: () => {} }),
+      onDidChange: (handler) => {
+        changed.push(handler);
+        return { dispose: () => {} };
+      },
     },
     host: {
       call: async (method, params) => {
@@ -57,7 +63,7 @@ function fakeOrca(settings: Record<string, unknown> = {}): FakeOrca {
     },
     log: (m) => logs.push(m),
   };
-  return { orca, hooks, commands, calls, logs };
+  return { orca, hooks, commands, calls, logs, settings, changed };
 }
 
 function root(): string {
@@ -204,7 +210,7 @@ describe('worker commands and preload', () => {
 
 describe('worker', () => {
   it('denies through the hook and shows the status', async () => {
-    const f = fakeOrca();
+    const f = fakeOrca({ statusBar: 'always' });
     activateWith(f.orca, { fetch: answering(), root: root(), env: {} });
     await settle();
     const result = await f.hooks[0]?.(event());
@@ -212,7 +218,8 @@ describe('worker', () => {
     const update = f.calls.find((c) => c.method === 'statusBar.update');
     assert.deepEqual(update?.params, {
       id: STATUS_ITEM,
-      text: 'ld: guard',
+      icon: 'zap',
+      text: '',
       tone: 'success',
       tooltip: 'local-decider: guard on; command-risk in shadow (model only records)',
       visible: true,
@@ -222,13 +229,43 @@ describe('worker', () => {
     assert.match(report, /last decision: deny/);
   });
 
-  it('shows guard+model and the mode in the report when the gateway enforces', async () => {
+  it('hides the item while all is well in the default problems display', async () => {
     const f = fakeOrca();
+    activateWith(f.orca, { fetch: answering(), root: root(), env: {} });
+    await settle();
+    const updates = f.calls.filter((c) => c.method === 'statusBar.update');
+    assert.ok(updates.length > 0);
+    for (const u of updates) assert.deepEqual(u.params, { id: STATUS_ITEM, visible: false });
+  });
+
+  it('shows the item on a problem in the default problems display', async () => {
+    const f = fakeOrca();
+    activateWith(f.orca, { fetch: offline, root: root(), env: {}, launch: failLaunch });
+    await settle();
+    const last = f.calls.filter((c) => c.method === 'statusBar.update').at(-1)?.params;
+    assert.equal((last as { visible: boolean }).visible, true);
+    assert.equal((last as { text: string }).text, 'ld: offline');
+  });
+
+  it('re-renders at once when the status bar setting changes', async () => {
+    const f = fakeOrca({ statusBar: 'always' });
+    activateWith(f.orca, { fetch: answering(), root: root(), env: {} });
+    await settle();
+    f.calls.length = 0;
+    f.settings['statusBar'] = 'off';
+    for (const handler of f.changed) handler({ key: 'statusBar' });
+    await settle();
+    const first = f.calls.find((c) => c.method === 'statusBar.update');
+    assert.deepEqual(first?.params, { id: STATUS_ITEM, visible: false });
+  });
+
+  it('keeps guard+model in the tooltip when the gateway enforces', async () => {
+    const f = fakeOrca({ statusBar: 'always' });
     activateWith(f.orca, { fetch: answering('act'), root: root(), env: {} });
     await settle();
     const update = f.calls.find((c) => c.method === 'statusBar.update');
-    const params = update?.params as { text: string } | undefined;
-    assert.equal(params?.text, 'ld: guard+model');
+    const params = update?.params as { tooltip: string } | undefined;
+    assert.match(params?.tooltip ?? '', /command-risk in act/);
     const report = String(await f.commands.get(STATUS_COMMAND)?.(undefined));
     assert.match(report, /command-risk: act/);
   });

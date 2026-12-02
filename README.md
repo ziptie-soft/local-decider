@@ -143,7 +143,8 @@ The commands below are fish-compatible. [docs/install.md](docs/install.md) has e
 
 Setting up with an AI agent? Point it at the guide for your harness:
 [Claude Code](docs/install-claude.ai.md), [Codex](docs/install-codex.ai.md),
-[pi](docs/install-pi.ai.md) or [Paseo](docs/install-paseo.ai.md).
+[pi](docs/install-pi.ai.md), [Paseo](docs/install-paseo.ai.md) or
+[Orca](docs/install-orca.ai.md).
 [setup-engines.ai.md](docs/setup-engines.ai.md) covers the engine.
 
 ### 1. Gateway and engine
@@ -209,7 +210,10 @@ orca plugin install https://github.com/ziptie-soft/local-decider/tree/master/pac
 ```
 
 The Orca plugin checks Claude Code tool calls in Orca terminals and refuses risky ones; it can
-only refuse, never approve. Use it or the Claude Code plugin, not both. See
+only refuse, never approve. Use it or the Claude Code plugin, not both. Orca asks you to approve
+its access during the install. Configure it in **Settings → Plugins → local-decider**, and switch
+`command-risk` to `act` in its sidebar panel once you trust it. See
+[docs/install-orca.ai.md](docs/install-orca.ai.md) and
 [packages/orca-plugin/README.md](packages/orca-plugin/README.md).
 
 ## What it looks like
@@ -412,7 +416,7 @@ Latency of one 4-option question, measured at the client (p50):
 ## Documentation
 
 - [Install and try it](docs/install.md)
-- Agent install guides: [Claude Code](docs/install-claude.ai.md), [Codex](docs/install-codex.ai.md), [pi](docs/install-pi.ai.md), [Paseo](docs/install-paseo.ai.md), [engines](docs/setup-engines.ai.md)
+- Agent install guides: [Claude Code](docs/install-claude.ai.md), [Codex](docs/install-codex.ai.md), [pi](docs/install-pi.ai.md), [Paseo](docs/install-paseo.ai.md), [Orca](docs/install-orca.ai.md), [engines](docs/setup-engines.ai.md)
 - [Architecture](docs/architecture.md)
 - [Engines](docs/engines.md): the engine table, adding an engine or model, macOS notes
 - [Models](docs/models.md): every decider model, what it is good at, the recommended defaults, and
@@ -423,7 +427,7 @@ Latency of one 4-option question, measured at the client (p50):
 - [Benchmarks](docs/benchmarks.md) and [end-to-end demos](docs/demos.md)
 - [Paseo plugin](packages/paseo-plugin/README.md) and its [settings overview](packages/paseo-plugin/OVERVIEW.md)
 - [Claude Code and Codex plugin](plugins/local-decider/README.md)
-- [Orca plugin](packages/orca-plugin/README.md) and [publishing it](docs/publish-orca.md)
+- [Orca plugin](packages/orca-plugin/README.md) and its [install guide](docs/install-orca.ai.md)
 
 ## Prior art and credits
 

@@ -36,11 +36,13 @@ import {
   type PanelState,
 } from '../panel-protocol.ts';
 import {
-  controlReason,
+  actionReason,
   gatewayRows,
   healthBadge,
   modeLine,
   modeOptions,
+  offlineStart,
+  pickedMode,
   pluginRows,
   statsRows,
 } from './model.ts';
@@ -112,18 +114,22 @@ function Header(props: { state: PanelState; busy: boolean }): OrcaNode {
 
 function OfflineNotice(props: { state: PanelState; busy: boolean }): OrcaNode {
   if (props.state.health !== 'offline') return null;
+  const start = offlineStart(props.state);
   return (
     <Callout tone="warning" title="The gateway is not running">
       <Stack gap="sm">
         {props.state.launch === undefined ? null : <Text>{props.state.launch}</Text>}
+        {start.note === undefined ? null : <Text>{start.note}</Text>}
         <Row gap="sm">
-          <Button
-            icon="play"
-            disabled={props.busy}
-            onPress={() => run('start', () => refreshState(PANEL_REQUESTS.start))}
-          >
-            Start the gateway
-          </Button>
+          {start.canStart ? (
+            <Button
+              icon="play"
+              disabled={props.busy}
+              onPress={() => run('start', () => refreshState(PANEL_REQUESTS.start))}
+            >
+              Start the gateway
+            </Button>
+          ) : null}
           <Link onPress={() => shell.openExternal(GUIDE_URL)}>Install guide</Link>
         </Row>
       </Stack>
@@ -132,7 +138,7 @@ function OfflineNotice(props: { state: PanelState; busy: boolean }): OrcaNode {
 }
 
 function GatewayCard(props: { state: PanelState; busy: boolean }): OrcaNode {
-  const reason = controlReason(props.state.control);
+  const reason = actionReason(props.state);
   const off = props.busy || reason !== undefined;
   return (
     <Card title="Gateway">
@@ -160,9 +166,8 @@ function GatewayCard(props: { state: PanelState; busy: boolean }): OrcaNode {
 
 function CommandRiskCard(props: { state: PanelState; busy: boolean }): OrcaNode {
   const { state } = props;
-  const reason = controlReason(state.control);
-  const picked =
-    read(pickedAtom) ?? (state.gatewayMode === 'unknown' ? 'shadow' : state.gatewayMode);
+  const reason = actionReason(state);
+  const picked = pickedMode(state, read(pickedAtom));
   return (
     <Card title="Command risk">
       <Stack gap="sm">
@@ -172,9 +177,9 @@ function CommandRiskCard(props: { state: PanelState; busy: boolean }): OrcaNode 
         </Row>
         <RadioGroup
           label="Mode"
-          value={picked}
+          {...(picked === undefined ? {} : { value: picked })}
           options={modeOptions()}
-          disabled={reason !== undefined}
+          disabled={state.control !== 'ok'}
           onChange={(value) => set(pickedAtom, value as PolicyMode)}
         />
         <Callout tone="warning">
@@ -183,8 +188,12 @@ function CommandRiskCard(props: { state: PanelState; busy: boolean }): OrcaNode 
         </Callout>
         <Row gap="sm">
           <Button
-            disabled={props.busy || reason !== undefined}
-            onPress={() => run('mode', () => act(PANEL_REQUESTS.policyMode, { mode: picked }))}
+            disabled={props.busy || reason !== undefined || picked === undefined}
+            onPress={() =>
+              picked === undefined
+                ? undefined
+                : run('mode', () => act(PANEL_REQUESTS.policyMode, { mode: picked }))
+            }
           >
             Apply
           </Button>

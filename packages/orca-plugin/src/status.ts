@@ -1,6 +1,6 @@
 /** The status bar item's text, tone and tooltip, and the `local-decider.status` command's text. */
 import type { DecideReply, GatewayHealth, PolicyMode } from './gateway.ts';
-import type { GateMode } from './settings.ts';
+import type { GateMode, StatusBarDisplay } from './settings.ts';
 
 /**
  * `/health` status, `offline` when the gateway did not answer, `rejected` when it answers but
@@ -82,6 +82,13 @@ function labelOf(state: StatusState): string {
   return state.health === 'unknown' ? state.mode : state.health;
 }
 
+/** A health the person should look at; `unknown` (before the first check) is not one. */
+export function isProblem(health: Health): boolean {
+  return (
+    health === 'degraded' || health === 'offline' || health === 'rejected' || health === 'down'
+  );
+}
+
 export function statusView(state: StatusState): StatusView {
   const off = state.mode === 'off';
   return {
@@ -89,6 +96,22 @@ export function statusView(state: StatusState): StatusView {
     tone: off ? 'neutral' : TONES[state.health],
     tooltip: tooltipOf(state),
   };
+}
+
+/** The `statusBar.update` params for `display`: hidden, an icon alone (accent while the
+ * model enforces, else the health tone), or the icon and text. Plugin mode `off` is always hidden. */
+export function statusParams(
+  id: string,
+  state: StatusState,
+  display: StatusBarDisplay,
+): Record<string, unknown> {
+  if (display === 'off' || state.mode === 'off') return { id, visible: false };
+  const problem = isProblem(state.health);
+  if (display === 'problems' && !problem) return { id, visible: false };
+  const view = statusView(state);
+  const enforcing = state.health === 'ok' && state.gatewayMode === 'act';
+  const tone = enforcing ? 'accent' : view.tone;
+  return { id, icon: 'zap', ...view, tone, text: problem ? view.text : '', visible: true };
 }
 
 const REJECTED_HINT =

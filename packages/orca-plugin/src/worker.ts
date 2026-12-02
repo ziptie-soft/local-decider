@@ -34,8 +34,8 @@ import {
   healthOf,
   polledHealth,
   replyHealth,
+  statusParams,
   statusReport,
-  statusView,
   type Health,
   type StatusState,
 } from './status.ts';
@@ -255,9 +255,8 @@ class Runtime {
 
   showStatus(): void {
     this.postPanel();
-    const view = statusView(this.state());
     this.orca.host
-      .call('statusBar.update', { id: STATUS_ITEM, ...view, visible: true })
+      .call('statusBar.update', statusParams(STATUS_ITEM, this.state(), this.settings.statusBar))
       .catch(() => {});
   }
 
@@ -362,7 +361,10 @@ export function activateWith(orca: OrcaWorker, options: WorkerOptions = {}): Run
       stats: () => rt.stats(),
     }),
     orca.settings.onDidChange(() => {
-      void rt.loadSettings().then(() => rt.checkHealth());
+      void rt.loadSettings().then(() => {
+        rt.showStatus();
+        return rt.checkHealth();
+      });
     }),
   );
   rt.boot().catch((error: unknown) => {

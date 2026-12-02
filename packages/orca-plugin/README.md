@@ -32,6 +32,13 @@ so the plugin skips them. Agents on SSH or WSL hosts are not hooked by Orca yet.
 only logged, and only the guard refuses calls. Use the **Enforce command-risk (act)** and
 **Record command-risk only (shadow)** commands to switch it (see below).
 
+**Keep When unsure on `pass` with `act`.** The reference model can rate harmless commands such as
+`ls -la` as `ask`. With `act` plus **When unsure** = `deny`, those commands would be refused. With
+`pass`, they fall to Claude Code's own prompt.
+
+For a step-by-step setup, including the gateway and an engine, see
+[docs/install-orca.ai.md](../../docs/install-orca.ai.md).
+
 ## Requirements
 
 - Orca 1.4.248 or newer.
@@ -88,6 +95,7 @@ The plugin's settings are on its page in Orca's plugin settings:
 |---|---|---|
 | Mode | `guard` | `guard` refuses what the built-in guard flags and asks the gateway's `command-risk` decision; whether that decision can refuse is the gateway's mode. `off` turns the plugin off. |
 | When unsure | `pass` | What to do when a call can't be checked (a shell command too large or nested too deeply) or when the gateway's `command-risk`, in `act` mode, would ask. `pass` leaves it to Claude Code's prompt; `deny` refuses it. |
+| Status bar item | `problems` | `problems` shows the item only when the gateway is offline, down, degraded or refusing the plugin; `always` shows an icon while all is well; `off` never shows it. The panel and the commands work in every mode. |
 | Gateway URL | empty | Empty uses the local gateway: its socket under `~/.local/share/local-decider/run/`, else `http://127.0.0.1:8765`. |
 | Decision timeout (ms) | `1500` | How long one decision may take, from 200 to 1700 ms. |
 | Start the gateway | on | Start an installed gateway when the plugin loads and the gateway is not running. |
@@ -119,12 +127,17 @@ for every client of this gateway, including Claude Code hooks, Codex, pi and Pas
 
 ## Status and commands
 
-The status bar shows `ld: guard` while the gateway answers, and `ld: guard+model` when the
-gateway runs `command-risk` in `act` mode, so the model's `deny` also refuses calls. It shows
-`ld: offline`, `ld: down` or `ld: degraded` when the gateway doesn't, `ld: rejected` when it
-answers but refuses the plugin's calls (an old gateway, or a wrong token), and `ld: off` when the
-plugin is off. Clicking it runs **local-decider: Show status**, which lists the mode, the gateway
-(with its `command-risk` mode, engine and model) and the last decision.
+The status bar item follows the **Status bar item** setting. By default (`problems`) it stays
+hidden while all is well (the gateway answers, or has not been checked yet) and appears only on a
+problem: `ld: offline`, `ld: down` or `ld: degraded` when the gateway doesn't answer well,
+`ld: rejected` when it answers but refuses the plugin's calls (an old gateway, or a wrong token).
+With `always` it shows an icon alone while all is well, green while the gateway only records
+(`shadow`) and accent-coloured while it enforces (`act`); hover it to see that the guard is on and
+the gateway's `command-risk` mode. With `off`, or while the plugin's Mode is `off`, it never
+shows. Changes take effect at once.
+Clicking it runs **local-decider: Show status**, which lists the mode, the gateway (with its
+`command-risk` mode, engine and model) and the last decision; the command works from the command
+palette even when the item is hidden.
 **local-decider: Start the gateway** starts an installed gateway. Messages go to
 `orca plugin logs`.
 
@@ -158,6 +171,3 @@ orca plugin validate packages/orca-plugin
 orca plugin dev load packages/orca-plugin
 orca plugin dev hook packages/orca-plugin agent.tool.before --data '{"agent":"claude","workspaceId":null,"tool":"Bash","input":{"command":"git push --force origin main"}}'
 ```
-
-Publishing to the Orca plugin directory is described in
-[docs/publish-orca.md](../../docs/publish-orca.md).

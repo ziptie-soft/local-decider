@@ -1,7 +1,14 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { polledHealth, replyHealth, statusReport, statusView } from '../src/status.ts';
+import {
+  isProblem,
+  polledHealth,
+  replyHealth,
+  statusParams,
+  statusReport,
+  statusView,
+} from '../src/status.ts';
 import { decision } from './fixtures.ts';
 
 const GATEWAY_URL = 'http://127.0.0.1:8765';
@@ -76,5 +83,63 @@ describe('gateway mode', () => {
       statusReport({ ...healthy, gatewayMode: 'act', gateway }),
       /engine: llama · qwen \(ready\)/,
     );
+  });
+});
+
+describe('statusParams', () => {
+  const displays = ['problems', 'always', 'off'] as const;
+  const healths = ['ok', 'unknown', 'degraded', 'offline', 'rejected', 'down'] as const;
+
+  it('treats only degraded, offline, rejected and down as problems', () => {
+    assert.deepEqual(
+      healths.filter((h) => isProblem(h)),
+      ['degraded', 'offline', 'rejected', 'down'],
+    );
+  });
+
+  it('hides, shows an icon, or shows text, per display and health', () => {
+    for (const display of displays) {
+      for (const health of healths) {
+        const state = { mode: 'guard', health, url: GATEWAY_URL, gatewayMode: 'shadow' } as const;
+        const params = statusParams('status', state, display);
+        const label = `${display}/${health}`;
+        if (display === 'off' || (display === 'problems' && !isProblem(health))) {
+          assert.deepEqual(params, { id: 'status', visible: false }, label);
+        } else {
+          assert.equal(params['visible'], true, label);
+          assert.equal(params['icon'], 'zap', label);
+          assert.equal(params['text'], isProblem(health) ? `ld: ${health}` : '', label);
+        }
+      }
+    }
+  });
+
+  it('uses accent for a healthy item in act and success in shadow', () => {
+    const base = { mode: 'guard', health: 'ok', url: GATEWAY_URL } as const;
+    const act = statusParams('status', { ...base, gatewayMode: 'act' }, 'always');
+    assert.equal(act['tone'], 'accent');
+    assert.match(String(act['tooltip']), /command-risk in act/);
+    assert.equal(
+      statusParams('status', { ...base, gatewayMode: 'shadow' }, 'always')['tone'],
+      'success',
+    );
+    const bad = statusParams(
+      'status',
+      { ...base, health: 'offline', gatewayMode: 'act' },
+      'always',
+    );
+    assert.equal(bad['tone'], 'warning');
+  });
+
+  it('hides the item in every display when the plugin mode is off', () => {
+    const state = {
+      mode: 'off',
+      health: 'offline',
+      url: GATEWAY_URL,
+      gatewayMode: 'unknown',
+    } as const;
+    for (const display of ['always', 'problems', 'off'] as const) {
+      assert.deepEqual(statusParams('status', state, display), { id: 'status', visible: false });
+    }
   });
 });

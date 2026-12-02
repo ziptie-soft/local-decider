@@ -5,12 +5,15 @@
  */
 
 export type GateMode = 'off' | 'guard';
+/** When the status bar item shows: only on a problem, always (an icon), or never. */
+export type StatusBarDisplay = 'problems' | 'always' | 'off';
 /** What the plugin does when the guard or the model says "ask the person". */
 export type AskAction = 'pass' | 'deny';
 
 export interface Settings {
   readonly mode: GateMode;
   readonly askAction: AskAction;
+  readonly statusBar: StatusBarDisplay;
   /** Gateway base URL. */
   readonly url: string;
   /** True when no URL was set, so the gateway's local socket may be used. */
@@ -30,6 +33,7 @@ const DEFAULT_TIMEOUT_MS = 1500;
 export const DEFAULT_SETTINGS: Settings = {
   mode: 'guard',
   askAction: 'pass',
+  statusBar: 'problems',
   url: DEFAULT_URL,
   defaultEndpoint: true,
   timeoutMs: DEFAULT_TIMEOUT_MS,
@@ -58,6 +62,7 @@ export function parseSettings(raw: unknown): Settings {
   return {
     mode: pick(values['mode'], ['off', 'guard'], DEFAULT_SETTINGS.mode),
     askAction: pick(values['askAction'], ['pass', 'deny'], DEFAULT_SETTINGS.askAction),
+    statusBar: pick(values['statusBar'], ['problems', 'always', 'off'], DEFAULT_SETTINGS.statusBar),
     url: url === '' ? DEFAULT_URL : url,
     defaultEndpoint: url === '',
     timeoutMs: timeoutOf(values['timeoutMs']),
