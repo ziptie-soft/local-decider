@@ -18,12 +18,16 @@
     "alt": "local-decider: a local model that decides which agent tool calls are risky"
   },
   "engines": {
-    "orca": ">=1.4.248"
+    "orca": ">=1.4.276"
   },
   "execution": "trusted-worker",
   "pluginApi": 1,
   "main": "src/worker.ts",
-  "capabilities": [{ "kind": "workspace:read" }, { "kind": "settings:own" }],
+  "capabilities": [
+    { "kind": "workspace:read" },
+    { "kind": "agent:read" },
+    { "kind": "settings:own" }
+  ],
   "contributes": {
     "hooks": [
       { "event": "agent.tool.before", "onError": "pass" },
@@ -31,6 +35,7 @@
       { "event": "terminal.send", "onError": "pass" }
     ],
     "events": [{ "on": "agent.status.changed" }],
+    "mcpServers": [{ "name": "local-decider", "command": "local-decider", "args": ["mcp"] }],
     "panels": [
       {
         "id": "local-decider",
