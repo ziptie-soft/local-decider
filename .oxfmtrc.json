@@ -26,6 +26,7 @@
     "lcov.info",
     "pnpm-lock.yaml",
     ".release-please-manifest.json",
+    "packages/orca-plugin/orca-plugin.json",
     "plugins/local-decider/.claude-plugin/plugin.json",
     "plugins/local-decider/.codex-plugin/plugin.json",
     ".claude-plugin/marketplace.json",
