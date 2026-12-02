@@ -100,6 +100,14 @@ describe('error hygiene and /health counters', () => {
         body: '{',
       });
       assert.equal(bad.status, 400);
+      for (const turn of [{ key: 'a b' }, { key: '' }, {}, 'x']) {
+        const res = await fetch(`${gw.url}/v1/decide/permission`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ harness: 'mcp', input: {}, turn }),
+        });
+        assert.equal(res.status, 400, JSON.stringify(turn));
+      }
     } finally {
       await gw.close();
     }

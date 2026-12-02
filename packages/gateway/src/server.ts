@@ -7,6 +7,7 @@ import {
   redactSecrets,
   SCOPES,
   type DecideCall,
+  type DecideTurn,
   type DecideRequest,
   type DecisionModels,
   type OutcomeRecord,
@@ -183,6 +184,7 @@ function parseDecideRequest(body: unknown): DecideRequest {
     typeof body['sessionId'] === 'string' ? body['sessionId'].slice(0, 200) : undefined;
   const models = parseModels(body['models']);
   const call = parseCall(body['call']);
+  const turn = parseTurn(body['turn']);
   const scope = parseScope(body['scope']);
   const workspace = parseWorkspace(body['workspace']);
   const budgetMs = parseBudget(body['budgetMs']);
@@ -190,6 +192,7 @@ function parseDecideRequest(body: unknown): DecideRequest {
     harness: harness as DecideRequest['harness'],
     input: body['input'],
     ...(call === undefined ? {} : { call }),
+    ...(turn === undefined ? {} : { turn }),
     ...(scope === undefined ? {} : { scope }),
     ...(sessionId === undefined ? {} : { sessionId }),
     ...(models === undefined ? {} : { models }),
@@ -225,6 +228,17 @@ function parseCall(value: unknown): DecideCall | undefined {
     ...(permissionMode === undefined ? {} : { permissionMode }),
     ...(typeof value['agent'] === 'boolean' ? { agent: value['agent'] } : {}),
   };
+}
+
+/** Strict, unlike `call`: a `turn` without a valid key is a 400. */
+function parseTurn(value: unknown): DecideTurn | undefined {
+  if (value === undefined) {
+    return undefined;
+  }
+  if (!isRecord(value) || typeof value['key'] !== 'string' || !CALL_ID.test(value['key'])) {
+    throw new HttpError(400, 'turn.key must match ^[\\w-]{1,128}$');
+  }
+  return { key: value['key'] };
 }
 
 function parseScope(value: unknown): DecideRequest['scope'] {

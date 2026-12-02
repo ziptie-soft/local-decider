@@ -1,7 +1,9 @@
-import type { Action, Answers, PermissionMode } from '@ziptie-soft/local-decider-core';
+import type { Action, Answers, Harness, PermissionMode } from '@ziptie-soft/local-decider-core';
 
 const CALL_STORE_MAX = 2000;
 const CALL_STORE_TTL_MS = 10 * 60 * 1000;
+/** How long a finished turn answer may be reused by another harness. */
+const TURN_SHARE_MS = 20_000;
 
 /** What one policy decided for a harness tool call. */
 export interface CallDecision {
@@ -144,4 +146,51 @@ export class CallAnswers {
 /** The key one tool call's engine answers are shared under. */
 export function callAnswerKey(policyId: string, callId: string): string {
   return `call:${policyId}:${callId}`;
+}
+
+/** The key one agent turn's engine answers are shared under. */
+export function turnAnswerKey(policyId: string, turnKey: string): string {
+  return `turn:${policyId}:${turnKey}`;
+}
+
+interface TurnEntry {
+  readonly answers: Answers;
+  readonly producer: Harness;
+  /** Harnesses that already reused these answers. */
+  readonly reused: Set<Harness>;
+}
+
+/**
+ * Engine answers by `turn:<policyId>:<turn key>`. A pane runs many turns, so an entry lives
+ * {@link TURN_SHARE_MS} and only a harness other than the producer may reuse it, once each.
+ */
+export class TurnAnswers {
+  readonly #answers: TtlMap<TurnEntry>;
+
+  constructor(options: Pick<StoreOptions, 'now' | 'max'> = {}) {
+    this.#answers = new TtlMap({ ...options, ttlMs: TURN_SHARE_MS });
+  }
+
+  /** The answers for `harness`, which then counts as having reused them. */
+  take(key: string, harness: Harness): Answers | undefined {
+    const entry = this.#answers.get(key);
+    if (entry === undefined || entry.producer === harness || entry.reused.has(harness)) {
+      return undefined;
+    }
+    entry.reused.add(harness);
+    return entry.answers;
+  }
+
+  /** Count `harness` as having reused the entry's answers, when it joined the call that made them. */
+  markReused(key: string, harness: Harness): void {
+    this.#answers.get(key)?.reused.add(harness);
+  }
+
+  set(key: string, answers: Answers, producer: Harness): void {
+    this.#answers.set(key, { answers, producer, reused: new Set() });
+  }
+
+  clear(): void {
+    this.#answers.clear();
+  }
 }

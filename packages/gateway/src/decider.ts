@@ -22,6 +22,7 @@ import {
   sortKeysDeep,
   type Answers,
   type DecideRequest,
+  type Harness,
   type DecideResponse,
   type LogRecord,
   minMode,
@@ -39,7 +40,14 @@ import {
 } from '@ziptie-soft/local-decider-core';
 import { randomUUID } from 'node:crypto';
 
-import { callAnswerKey, CallAnswers, CallStore, type CallDecision } from './call-store.ts';
+import {
+  callAnswerKey,
+  CallAnswers,
+  CallStore,
+  turnAnswerKey,
+  TurnAnswers,
+  type CallDecision,
+} from './call-store.ts';
 import {
   addEngineCounters,
   DecisionCounters,
@@ -241,7 +249,16 @@ interface SharedCall {
   /** The lane running it, so retiring that lane drops it. */
   readonly lane: EngineLane;
   readonly promise: Promise<EngineResult>;
+  /** The harness that started it; a turn's other clients may join, its own may not. */
+  readonly harness?: Harness;
   waiters: number;
+}
+
+/** What a request's engine answers are shared under; `turn` when it is a per-turn key. */
+interface ShareKey {
+  readonly key: string;
+  readonly harness: Harness;
+  readonly turn: boolean;
 }
 
 interface PrecedentDecision {
@@ -295,6 +312,8 @@ export class Decider {
   readonly #inflight = new Map<string, SharedCall>();
   /** Finished engine answers by tool call and policy, for a later client of the same call. */
   readonly #callAnswers = new CallAnswers();
+  /** Finished engine answers by agent turn and policy, for another harness's client. */
+  readonly #turnAnswers: TurnAnswers;
   readonly #precedent: PrecedentStore;
   /** Recent harness tool calls and what each policy decided for them. */
   readonly calls = new CallStore();
@@ -309,6 +328,7 @@ export class Decider {
     this.#log = options.log;
     this.#timeoutMs = options.decisionTimeoutMs;
     this.#now = options.now ?? (() => new Date());
+    this.#turnAnswers = new TurnAnswers({ now: () => this.#now().getTime() });
     this.#factGroups = options.facts === undefined ? undefined : new Set(options.facts);
     this.#precedent = new PrecedentStore(
       (id) => this.#policies.get(id)?.policy.precedent,
@@ -356,6 +376,7 @@ export class Decider {
     this.#generation += 1;
     this.#cache.clear();
     this.#callAnswers.clear();
+    this.#turnAnswers.clear();
     this.#inflight.clear();
   }
 
@@ -570,6 +591,7 @@ export class Decider {
     this.#generation += 1;
     this.#cache.clear();
     this.#callAnswers.clear();
+    this.#turnAnswers.clear();
     this.#inflight.clear();
     return previous;
   }
@@ -852,7 +874,7 @@ export class Decider {
     const admitted = admission(mode, policy, signal, request.budgetMs);
     const served = this.#routeFor(policyId, variant);
     const result = await this.#sharedAnswers(
-      callKeyOf(policyId, request),
+      shareKeyOf(policyId, request),
       served,
       { state, questions },
       hash,
@@ -990,11 +1012,13 @@ export class Decider {
   /**
    * The engine answers for a decision. A request with a call id shares them with every other
    * request for the same tool call and policy (the same call seen by another client): it joins the
-   * running engine call or reuses the finished answers. Only the answers are shared; the caller
-   * still evaluates its own rules, guard, mode and `enforced`.
+   * running engine call or reuses the finished answers. A request with a turn key (and no call)
+   * does the same with another harness's request for the same agent turn, briefly and once per
+   * harness. Only the answers are shared; the caller still evaluates its own rules, guard, mode
+   * and `enforced`.
    */
   async #sharedAnswers(
-    callKey: string | undefined,
+    share: ShareKey | undefined,
     served: Served,
     request: SystemOneRequest,
     stateHash: string,
@@ -1002,56 +1026,87 @@ export class Decider {
     admitted: Admission,
   ): Promise<EngineResult> {
     const { lane } = served;
-    if (callKey === undefined || lane === null) {
+    if (share === undefined || lane === null) {
       return this.#answers(served, request, stateHash, ttlSeconds, admitted);
     }
-    const finished = this.#callAnswers.get(callKey);
+    const finished = this.#finishedAnswers(share);
     if (finished !== undefined) {
       return { answers: finished, latencyMs: 0, cached: true, shared: true };
     }
-    const running = this.#inflight.get(callKey);
+    const running = this.#inflight.get(share.key);
     const generation = this.#generation;
     const run = (signal: AbortSignal): Promise<EngineResult> =>
       this.#answers(served, request, stateHash, ttlSeconds, { ...admitted, signal }).then(
         (result) => {
-          this.#noteCallAnswers(callKey, result, generation);
+          this.#noteShared(share, result, generation);
           return result;
         },
       );
     if (running !== undefined) {
-      // A more urgent request runs on its own, as for identical states.
-      if (PRIORITY_RANK[admitted.priority] > PRIORITY_RANK[running.priority]) {
-        return run(admitted.signal);
-      }
-      const shared = await this.#join(running, admitted.signal);
-      // The call ran under the first caller's admission (budget, signal): a failure there is
-      // not this caller's. Unless its own signal fired, it asks the engine itself.
-      return shared.error === undefined || admitted.signal.aborted
-        ? asShared(shared)
-        : run(admitted.signal);
+      return this.#joinRunning(share, running, run, admitted);
     }
     // The shared call has its own signal: it aborts only once every waiter has left.
     const controller = new AbortController();
     const call: SharedCall = {
-      hash: callKey,
+      hash: share.key,
       priority: admitted.priority,
       controller,
       lane,
+      harness: share.harness,
       waiters: 0,
       promise: run(controller.signal).finally(() => {
-        if (this.#inflight.get(callKey) === call) {
-          this.#inflight.delete(callKey);
+        if (this.#inflight.get(share.key) === call) {
+          this.#inflight.delete(share.key);
         }
       }),
     };
-    this.#inflight.set(callKey, call);
+    this.#inflight.set(share.key, call);
     return this.#join(call, admitted.signal);
   }
 
-  /** Keep a usable answer for the tool call's next client, unless the engine changed meanwhile. */
-  #noteCallAnswers(callKey: string, result: EngineResult, generation: number): void {
-    if (result.error === undefined && generation === this.#generation) {
-      this.#callAnswers.set(callKey, result.answers);
+  /** The answers a finished call or turn left for this request, if any. */
+  #finishedAnswers(share: ShareKey): Answers | undefined {
+    return share.turn
+      ? this.#turnAnswers.take(share.key, share.harness)
+      : this.#callAnswers.get(share.key);
+  }
+
+  /** Join the running shared call, or run alone when the call cannot be joined. */
+  async #joinRunning(
+    share: ShareKey,
+    running: SharedCall,
+    run: (signal: AbortSignal) => Promise<EngineResult>,
+    admitted: Admission,
+  ): Promise<EngineResult> {
+    // A turn is joined only by another harness: the same one is already on its next turn.
+    if (share.turn && running.harness === share.harness) {
+      return run(admitted.signal);
+    }
+    // A more urgent request runs on its own, as for identical states.
+    if (PRIORITY_RANK[admitted.priority] > PRIORITY_RANK[running.priority]) {
+      return run(admitted.signal);
+    }
+    const shared = await this.#join(running, admitted.signal);
+    if (share.turn && shared.error === undefined) {
+      // The joiner took this turn's answers: its next turn must not reuse them again.
+      this.#turnAnswers.markReused(share.key, share.harness);
+    }
+    // The call ran under the first caller's admission (budget, signal): a failure there is
+    // not this caller's. Unless its own signal fired, it asks the engine itself.
+    return shared.error === undefined || admitted.signal.aborted
+      ? asShared(shared)
+      : run(admitted.signal);
+  }
+
+  /** Keep a usable answer for the call's or turn's next client, unless the engine changed meanwhile. */
+  #noteShared(share: ShareKey, result: EngineResult, generation: number): void {
+    if (result.error !== undefined || generation !== this.#generation) {
+      return;
+    }
+    if (share.turn) {
+      this.#turnAnswers.set(share.key, result.answers, share.harness);
+    } else {
+      this.#callAnswers.set(share.key, result.answers);
     }
   }
 
@@ -1485,9 +1540,18 @@ function admission(
     : { signal, priority: policy.priority, ...(budgetMs === undefined ? {} : { budgetMs }) };
 }
 
-/** The key a tool call's engine answers are shared under; none without a call id. */
-function callKeyOf(policyId: string, request: DecideRequest): string | undefined {
-  return request.call === undefined ? undefined : callAnswerKey(policyId, request.call.id);
+/**
+ * The key a request's engine answers are shared under: its tool call, else its agent turn; none
+ * without either.
+ */
+function shareKeyOf(policyId: string, request: DecideRequest): ShareKey | undefined {
+  const { harness, call, turn } = request;
+  if (call !== undefined) {
+    return { key: callAnswerKey(policyId, call.id), harness, turn: false };
+  }
+  return turn === undefined
+    ? undefined
+    : { key: turnAnswerKey(policyId, turn.key), harness, turn: true };
 }
 
 /**

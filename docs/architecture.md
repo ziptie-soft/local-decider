@@ -115,6 +115,12 @@ Step by step:
    evaluated per request. The reused request is logged with `sharedCall: true` and stats skip it,
    so the tool call counts once.
 
+   **One engine answer per agent turn.** A request with `turn.key` and no `call` (for Orca, a hash
+   of the pane key) shares its engine answer under `(turn.key, policy)` with a request from a
+   *different* harness: joining a running call or reusing a finished answer for 20 s, once per
+   harness, so the hooks' next turn on the pane never reuses their own previous answer. The
+   reused request is logged like a shared call.
+
    **`budgetMs` admission.** A `POST /v1/decide/:policy` body may carry `budgetMs`, the time the
    caller will wait in milliseconds. The gateway estimates the queue wait as the full waves of
    jobs ahead (`depth / slots`, rounded down) times the rolling mean engine call time (the last 50
