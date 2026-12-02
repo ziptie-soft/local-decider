@@ -212,9 +212,12 @@ orca plugin install https://github.com/ziptie-soft/local-decider/tree/master/pac
 ```
 
 The Orca plugin checks Claude Code tool calls in Orca terminals and refuses risky ones; it can
-only refuse, never approve. Use it or the Claude Code plugin, not both. Orca asks you to approve
-its access during the install. Configure it in **Settings → Plugins → local-decider**, and switch
-`command-risk` to `act` in its sidebar panel once you trust it. See
+only refuse, never approve. It also guards shell commands typed into terminals by Orca or other
+plugins, can route each new agent to a model tier, can notify you when an agent's turn needs you,
+and offers the local-decider [MCP server](docs/mcp.md) to Orca's agents. Use it or the Claude
+Code plugin, not both. Orca asks you to approve its access during the install. Configure it in
+**Settings → Plugins → local-decider**, and switch `command-risk` to `act` in its sidebar panel
+once you trust it. See
 [docs/install-orca.ai.md](docs/install-orca.ai.md) and
 [packages/orca-plugin/README.md](packages/orca-plugin/README.md).
 
