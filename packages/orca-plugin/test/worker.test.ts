@@ -393,6 +393,9 @@ const launch: LaunchBeforeEvent = {
   env: { A: '1' },
 };
 
+/** What the launch hook returns when only the wrapper env changes. */
+const envOnly = { ...next(launch), env: { A: '1', LIG_DISABLE: '1' } };
+
 /** Orca's `next`: the (changed) event, marked to continue the chain. */
 function next(e?: LaunchBeforeEvent): HookContinue {
   return { __hookContinue: true, ...e };
@@ -405,7 +408,7 @@ describe('worker launch routing', () => {
     await settle();
     const out = (await f.launchHooks[0]?.(launch, next)) as unknown as LaunchBeforeEvent;
     assert.equal(out.command, "claude '--model' 'haiku' '--effort' 'low' '--' 'Rename foo'");
-    assert.deepEqual(out.env, { A: '1' });
+    assert.deepEqual(out.env, { A: '1', LIG_DISABLE: '1' });
     assert.ok(f.logs.some((l) => l.includes('routing route:fast → claude/haiku')));
   });
 
@@ -420,8 +423,8 @@ describe('worker launch routing', () => {
     };
     const rt = activateWith(f.orca, { fetch: refusingRoutes, root: root(), launch: failLaunch });
     await settle();
-    assert.equal(await f.launchHooks[0]?.(launch, next), undefined);
-    assert.equal(await f.launchHooks[0]?.(launch, next), undefined);
+    assert.deepEqual(await f.launchHooks[0]?.(launch, next), envOnly);
+    assert.deepEqual(await f.launchHooks[0]?.(launch, next), envOnly);
     assert.equal(decides, 1);
     assert.equal(rt.health, 'rejected');
   });
@@ -437,14 +440,118 @@ describe('worker launch routing', () => {
     const f = fakeOrca({ routing: 'off' });
     activateWith(f.orca, { fetch: routingAct, root: root(), launch: failLaunch });
     await settle();
-    assert.equal(await f.launchHooks[0]?.(launch, next), undefined);
+    assert.deepEqual(await f.launchHooks[0]?.(launch, next), envOnly);
   });
 
-  it('passes the launch when the gateway is offline', async () => {
+  it('only adds the wrapper env when the gateway is offline', async () => {
     const f = fakeOrca({ autoStart: false });
     activateWith(f.orca, { fetch: offline, root: root() });
     await settle();
+    assert.deepEqual(await f.launchHooks[0]?.(launch, next), envOnly);
+  });
+
+  it('adds the wrapper env next to a rewritten command and keeps every entry', async () => {
+    const f = fakeOrca();
+    activateWith(f.orca, { fetch: routingAct, root: root(), launch: failLaunch });
+    await settle();
+    const out = (await f.launchHooks[0]?.(launch, next)) as unknown as LaunchBeforeEvent;
+    assert.notEqual(out.command, launch.command);
+    assert.deepEqual(out.env, { A: '1', LIG_DISABLE: '1' });
+  });
+
+  it('keeps a LIG_DISABLE value the launch already sets', async () => {
+    const f = fakeOrca();
+    activateWith(f.orca, { fetch: offline, root: root(), launch: failLaunch });
+    await settle();
+    const set = { ...launch, env: { LIG_DISABLE: '0', A: '1' } };
+    assert.equal(await f.launchHooks[0]?.(set, next), undefined);
+  });
+
+  it('leaves the launch alone when Mode is off', async () => {
+    const f = fakeOrca({ mode: 'off' });
+    activateWith(f.orca, { fetch: routingAct, root: root(), launch: failLaunch });
+    await settle();
     assert.equal(await f.launchHooks[0]?.(launch, next), undefined);
+  });
+});
+
+/** A timer that runs only the 60 s hook wait when `fire()` is called; others never run. */
+function hookTimers(): { after: (fn: () => void, ms: number) => () => void; fire(): void } {
+  const waits = new Set<() => void>();
+  return {
+    after: (fn, ms) => {
+      if (ms !== 60_000) return () => {};
+      waits.add(fn);
+      return () => {
+        waits.delete(fn);
+      };
+    },
+    fire() {
+      for (const fn of waits) {
+        waits.delete(fn);
+        fn();
+      }
+    },
+  };
+}
+
+const warned = (logs: string[]): string[] =>
+  logs.filter((l) => l.startsWith('local-decider: no agent status from terminal'));
+
+describe('worker agent hook watch', () => {
+  it('warns once and shows a panel count for a launch with no status', async () => {
+    const f = fakeOrca();
+    const timers = hookTimers();
+    const rt = activateWith(f.orca, {
+      fetch: offline,
+      root: root(),
+      launch: failLaunch,
+      after: timers.after,
+    });
+    await settle();
+    await f.launchHooks[0]?.(launch, next);
+    assert.equal(rt.panelState().hooksMissing, undefined);
+    timers.fire();
+    assert.equal(rt.panelState().hooksMissing, 1);
+    assert.equal(warned(f.logs).length, 1);
+    assert.match(warned(f.logs)[0] ?? '', /terminal term-1 after 60 s; a PTY wrapper/);
+    f.statusHandlers[0]?.({ terminalId: 'term-1' });
+    assert.equal(rt.panelState().hooksMissing, undefined);
+  });
+
+  it('says nothing when a status arrives in time', async () => {
+    const f = fakeOrca();
+    const timers = hookTimers();
+    const rt = activateWith(f.orca, {
+      fetch: offline,
+      root: root(),
+      launch: failLaunch,
+      after: timers.after,
+    });
+    await settle();
+    await f.launchHooks[0]?.(launch, next);
+    f.statusHandlers[0]?.({ terminalId: 'term-1' });
+    timers.fire();
+    assert.equal(rt.panelState().hooksMissing, undefined);
+    assert.deepEqual(warned(f.logs), []);
+  });
+
+  it('ignores codex launches, launches without a terminal and Mode off', async () => {
+    const f = fakeOrca();
+    const timers = hookTimers();
+    const rt = activateWith(f.orca, {
+      fetch: offline,
+      root: root(),
+      launch: failLaunch,
+      after: timers.after,
+    });
+    await settle();
+    await f.launchHooks[0]?.({ ...launch, agent: 'codex' }, next);
+    const { terminalId: _unused, ...noTerminal } = launch;
+    await f.launchHooks[0]?.(noTerminal, next);
+    timers.fire();
+    assert.equal(rt.panelState().hooksMissing, undefined);
+    assert.deepEqual(warned(f.logs), []);
   });
 });
 

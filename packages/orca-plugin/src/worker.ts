@@ -18,6 +18,8 @@ import {
   type PolicyMode,
   type Rejected,
 } from './gateway.ts';
+import { createHookWatch, type HookWatch } from './hook-watch.ts';
+import { routableAgent } from './launch-command.ts';
 import { launchGateway, type LaunchResult } from './launcher/launch.ts';
 import { gatewaySocketPathForEnv } from './launcher/socket-path.ts';
 import type {
@@ -50,6 +52,7 @@ import {
 } from './status.ts';
 import { createTurnWatcher, TURN_POLICY, type TurnWatcher } from './turn-outcome.ts';
 import { createWorkspacePaths } from './workspaces.ts';
+import { withWrapperEnv } from './wrapper-env.ts';
 
 export const STATUS_ITEM = 'status';
 export const STATUS_COMMAND = 'local-decider.status';
@@ -130,6 +133,7 @@ class Runtime {
   /** Terminals an agent runs in, from `agent.status.changed`. */
   readonly agentTerminals = new Set<string>();
   readonly router: Router;
+  readonly hookWatch: HookWatch;
   readonly turns: TurnWatcher;
   readonly orca: OrcaWorker;
   readonly options: WorkerOptions;
@@ -163,6 +167,11 @@ class Runtime {
       onRoute: (note) => this.onRoute(note),
       onReply: (reply) => this.onReply(reply),
     });
+    this.hookWatch = createHookWatch({
+      after: options.after ?? defaultAfter,
+      log: (message) => this.orca.log(message),
+      onChange: () => this.postPanel(),
+    });
     this.turns = createTurnWatcher({
       settings: () => this.settings,
       gateway: () => this.client,
@@ -179,7 +188,29 @@ class Runtime {
     next: (event?: LaunchBeforeEvent) => LaunchBeforeResult,
   ): Promise<LaunchBeforeResult> {
     const command = await this.router.route(event);
-    return command === undefined ? undefined : next({ ...event, command });
+    const env = this.launchEnv(event);
+    if (command === undefined && env === undefined) return undefined;
+    return next({
+      ...event,
+      ...(command === undefined ? {} : { command }),
+      ...(env === undefined ? {} : { env }),
+    });
+  }
+
+  /**
+   * The launch `env` with the PTY-wrapper switches added, or `undefined` for no change: Mode
+   * `off`, nothing to add, or any error. Also starts waiting for a Claude Code agent's hooks.
+   */
+  launchEnv(event: LaunchBeforeEvent): Record<string, string> | undefined {
+    if (this.settings.mode === 'off') return undefined;
+    try {
+      if (typeof event.terminalId === 'string' && routableAgent(event.agent) === 'claude') {
+        this.hookWatch.launched(event.terminalId);
+      }
+      return withWrapperEnv(event.env);
+    } catch {
+      return undefined;
+    }
   }
 
   /** `terminal.send`: refuse a risky shell command typed into a terminal; log only the reason. */
@@ -233,6 +264,7 @@ class Runtime {
   /** What the panel shows. Never holds a token: it only says whether control calls can go out. */
   panelState(): PanelState {
     const { gateway, lastDecision, lastRoute, launch } = this;
+    const silent = this.hookWatch.silent();
     const socket = this.settings.defaultEndpoint && gatewaySocketPathForEnv(this.env) !== null;
     return {
       health: this.health,
@@ -248,6 +280,7 @@ class Runtime {
       ...(lastDecision === undefined ? {} : { lastDecision }),
       ...(lastRoute === undefined ? {} : { lastRoute }),
       ...(launch === undefined ? {} : { launch }),
+      ...(silent === 0 ? {} : { hooksMissing: silent }),
       settings: {
         timeoutMs: this.settings.timeoutMs,
         autoStart: this.settings.autoStart,
@@ -317,6 +350,7 @@ class Runtime {
   /** Stop posting: cancel the pending post. */
   dispose(): void {
     this.disposed = true;
+    this.hookWatch.dispose();
     this.postTimer?.();
     this.postTimer = undefined;
   }
@@ -414,6 +448,7 @@ function trackAgentTerminals(orca: OrcaWorker, rt: Runtime): Disposable[] {
   return [
     orca.events.on('agent.status.changed', (event) => {
       if (typeof event.terminalId === 'string') addBounded(rt.agentTerminals, event.terminalId);
+      if (typeof event.terminalId === 'string') rt.hookWatch.seen(event.terminalId);
       rt.turns.onStatus(event);
     }),
   ];

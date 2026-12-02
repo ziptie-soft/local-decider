@@ -37,6 +37,8 @@ export interface PanelState {
   /** What routing did with the last agent launch. */
   readonly lastRoute?: string;
   readonly launch?: string;
+  /** Launched Claude Code agents from which no agent status arrived (their hooks are hidden). */
+  readonly hooksMissing?: number;
   readonly settings: {
     readonly timeoutMs: number;
     readonly autoStart: boolean;
