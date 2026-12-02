@@ -75,6 +75,8 @@ export interface WorkerOptions {
   readonly env?: NodeJS.ProcessEnv;
   readonly fetch?: typeof fetch;
   readonly now?: () => number;
+  /** Resolves after `ms`, for the end-of-turn wait; defaults to a timer. */
+  readonly delay?: (ms: number) => Promise<void>;
   /** Runs `fn` after `ms`; returns a cancel function. Defaults to an unref'd `setTimeout`. */
   readonly after?: (fn: () => void, ms: number) => () => void;
   readonly launch?: typeof launchGateway;
@@ -179,6 +181,7 @@ class Runtime {
       cwdFor: (id, ms) => workspaces.cwdFor(id, ms),
       call: (method, params) => orca.host.call(method, params),
       now: options.now ?? Date.now,
+      ...(options.delay === undefined ? {} : { delay: options.delay }),
       onOutcome: (note) => this.orca.log(`local-decider: ${note}`),
     });
   }

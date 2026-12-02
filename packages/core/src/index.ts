@@ -1,3 +1,4 @@
+export { turnKeyOfPane } from './turn-key.ts';
 export { deterministicBlock } from './block.ts';
 export { callFacts, FACT_GROUPS, FACTS_MAX_CHARS, SHIPPED_FACTS, type FactGroup } from './facts.ts';
 export { canonicalJson, sortKeysDeep } from './canonical.ts';

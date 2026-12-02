@@ -620,7 +620,12 @@ describe('worker end of turn', () => {
       f.calls.push({ method, params });
       return method === 'terminal.read' ? { lines: ['secret-token-xyz', 'gave up'] } : {};
     };
-    activateWith(f.orca, { fetch: turning(bodies), root: root(), launch: failLaunch });
+    activateWith(f.orca, {
+      fetch: turning(bodies),
+      root: root(),
+      launch: failLaunch,
+      delay: async () => {},
+    });
     await settle();
     f.statusHandlers[0]?.({ ...working, state: 'working' });
     f.statusHandlers[0]?.({ ...working, title: 'Build', state: 'done' });

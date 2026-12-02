@@ -105,6 +105,12 @@ second request reuses the first one's engine answer, so there is no second model
 still applies its own mode and rules, and the log marks the reused one `sharedCall` so stats count
 the call once.
 
+The end-of-turn check is decided once too when both ask: they send a turn key made from the Orca
+pane (`ORCA_PANE_KEY`), so the second request reuses the first one's engine answer. This plugin
+waits about 1.5 s after a turn ends so its notification uses the hooks' transcript-based answer.
+Codex tool calls are decided by the Codex plugin only, because Orca waits for Claude Code's tool
+hook alone.
+
 ## 6. Set it up
 
 The settings are under **Settings → Plugins → local-decider**:

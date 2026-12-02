@@ -511,6 +511,60 @@ describe('output translation', () => {
   });
 });
 
+const sent = async (
+  harness: string,
+  event: EventName | 'SubagentResult',
+  env: Record<string, string>,
+  hook: object = HOOKS[event as EventName],
+): Promise<DecideRequest | undefined> => {
+  const { decide, calls } = fake('log', false);
+  await run(harness, event, JSON.stringify(hook), env, { decide, readTranscript: noTranscript });
+  return calls[0]?.request;
+};
+
+describe('turn key', () => {
+  const KEY = 'orca-pane-17dabc250dec2a5f12c3d8c1ea3b24cf02b909ff';
+  it('Stop sends the pane turn key from ORCA_PANE_KEY, on both harnesses', async () => {
+    for (const harness of ['claude', 'codex']) {
+      const req = await sent(harness, 'Stop', { ORCA_PANE_KEY: 'tab-1:pane-1' });
+      assert.deepEqual(req?.turn, { key: KEY });
+      assert.doesNotMatch(JSON.stringify(req), /tab-1:pane-1/);
+    }
+  });
+
+  it('Stop falls back to ORCA_AGENT_PANE, and prefers ORCA_PANE_KEY', async () => {
+    assert.deepEqual((await sent('claude', 'Stop', { ORCA_AGENT_PANE: 'tab-1:pane-1' }))?.turn, {
+      key: KEY,
+    });
+    const both = { ORCA_PANE_KEY: 'tab-1:pane-1', ORCA_AGENT_PANE: 'other' };
+    assert.deepEqual((await sent('claude', 'Stop', both))?.turn, { key: KEY });
+  });
+
+  it('sends no turn without a pane variable or with an empty one', async () => {
+    assert.equal((await sent('claude', 'Stop', {}))?.turn, undefined);
+    assert.equal((await sent('claude', 'Stop', { ORCA_PANE_KEY: '' }))?.turn, undefined);
+  });
+
+  it('PreToolUse never sends it', async () => {
+    const req = await sent('claude', 'PreToolUse', { ORCA_PANE_KEY: 'tab-1:pane-1' });
+    assert.ok(req !== undefined);
+    assert.equal(req.turn, undefined);
+  });
+
+  it('SubagentResult never sends it', async () => {
+    const hook = {
+      ...BASE,
+      tool_name: 'Agent',
+      tool_use_id: 'toolu_1',
+      tool_input: { description: 'x', prompt: 'y' },
+      tool_response: { status: 'completed', content: [{ type: 'text', text: 'Found it.' }] },
+    };
+    const req = await sent('claude', 'SubagentResult', { ORCA_PANE_KEY: 'tab-1:pane-1' }, hook);
+    assert.ok(req !== undefined, 'the subagent result reached the gateway');
+    assert.equal(req.turn, undefined);
+  });
+});
+
 describe('guard', () => {
   const rmRoot = { ...BASE, tool_name: 'Bash', tool_input: { command: 'rm -rf /' } };
 

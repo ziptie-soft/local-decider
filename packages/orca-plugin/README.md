@@ -269,6 +269,12 @@ it once: the second request reuses the first one's engine answer and there is no
 Each request still applies its own mode and rules. The decision log marks the reused request
 `sharedCall`, and stats count the tool call once.
 
+The end-of-turn check is decided once too when both ask: they send a turn key made from the Orca
+pane (`ORCA_PANE_KEY`), so the second request reuses the first one's engine answer. This plugin
+waits about 1.5 s after a turn ends so its notification uses the hooks' transcript-based answer.
+Codex tool calls are decided by the Codex plugin only, because Orca waits for Claude Code's tool
+hook alone.
+
 ## Troubleshooting
 
 **The plugin never sees an agent's tool calls**, and Orca's agent status for that pane stays empty.
