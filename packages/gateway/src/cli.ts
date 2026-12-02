@@ -41,6 +41,7 @@ import {
   fetchPolicyList,
   parseInputJson,
   runFlmStep,
+  startupBanner,
   UsageError,
 } from './cli-support.ts';
 import { ConfigFile } from './config-file.ts';
@@ -248,9 +249,7 @@ async function gatewayRun(ctx: Context): Promise<void> {
     throw error;
   }
   process.once('exit', () => removeGatewayPidfile(ctx.paths));
-  console.log(
-    `local-decider gateway on ${gateway.url} (engine ${config.engine.type}, model ${config.engine.model})`,
-  );
+  console.log(startupBanner(gateway.url, gateway.decider));
   console.log(
     `policies: ${[...gateway.decider.policies.values()].map((p) => `${p.policy.id}=${p.mode}`).join(' ')}`,
   );
