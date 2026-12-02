@@ -21,11 +21,35 @@ export interface ToolBeforeEvent {
 /** Returning nothing passes the call on unchanged; `{ deny }` refuses it. */
 export type ToolBeforeResult = { readonly deny: string } | undefined;
 
+/** `agent.launch.before`: Orca is about to start an agent CLI in a terminal. */
+export interface LaunchBeforeEvent {
+  readonly agent: string;
+  readonly workspaceId: string | null;
+  readonly workspaceKind: 'worktree' | 'folder' | null;
+  readonly terminalId?: string;
+  readonly command: string;
+  readonly env: Readonly<Record<string, string>>;
+}
+
+/** What `next(event)` returns: returning it launches with the (changed) event. */
+export interface HookContinue {
+  readonly __hookContinue: true;
+}
+
+export type LaunchBeforeResult = HookContinue | { readonly deny: string } | undefined;
+
 export interface OrcaWorker {
   readonly hooks: {
     on(
       hook: 'agent.tool.before',
       handler: (event: ToolBeforeEvent) => ToolBeforeResult | Promise<ToolBeforeResult>,
+    ): Disposable;
+    on(
+      hook: 'agent.launch.before',
+      handler: (
+        event: LaunchBeforeEvent,
+        next: (event?: LaunchBeforeEvent) => HookContinue,
+      ) => LaunchBeforeResult | Promise<LaunchBeforeResult>,
     ): Disposable;
   };
   readonly commands: {

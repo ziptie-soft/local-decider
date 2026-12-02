@@ -134,6 +134,7 @@ export function gatewayRows(state: PanelState): Row[] {
     ...fixed('Engine', engineValue(state)),
     ...fixed('Latency', latency(state.gateway?.p50Ms, state.gateway?.p95Ms)),
     ...fixed('Last decision', state.lastDecision),
+    ...fixed('Last route', state.lastRoute),
     ...fixed('Last start', state.launch),
   ];
 }
@@ -159,6 +160,15 @@ export function statsRows(stats: CommandRiskStats | null): StatsView {
   };
 }
 
+/** The routing setting, and what the gateway's `routing` mode makes of it. */
+function routingValue(state: PanelState): string {
+  if (state.settings.routing === 'off') return 'off';
+  const mode = state.routingMode;
+  if (mode === 'act') return 'on (gateway routing act: launches get the routed model)';
+  if (mode === 'shadow') return 'on (gateway routing shadow: recorded, not applied)';
+  return mode === 'off' ? 'on (gateway routing off)' : 'on';
+}
+
 function on(flag: boolean): string {
   return flag ? 'on' : 'off';
 }
@@ -171,5 +181,6 @@ export function pluginRows(state: PanelState): Row[] {
     { label: 'Decision timeout', value: `${String(state.settings.timeoutMs)} ms` },
     { label: 'Start the gateway', value: on(state.settings.autoStart) },
     { label: 'Load the model at start-up', value: on(state.settings.preloadModel) },
+    { label: 'Routing', value: routingValue(state) },
   ];
 }

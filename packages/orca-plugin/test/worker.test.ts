@@ -5,7 +5,14 @@ import { join } from 'node:path';
 import { afterEach, describe, it } from 'node:test';
 
 import type { LaunchOptions, LaunchResult } from '../src/launcher/launch.ts';
-import type { OrcaWorker, ToolBeforeEvent, ToolBeforeResult } from '../src/orca-types.ts';
+import type {
+  HookContinue,
+  LaunchBeforeEvent,
+  LaunchBeforeResult,
+  OrcaWorker,
+  ToolBeforeEvent,
+  ToolBeforeResult,
+} from '../src/orca-types.ts';
 import {
   ACT_COMMAND,
   activateWith,
@@ -18,10 +25,15 @@ import {
 import { decision, event } from './fixtures.ts';
 
 type Hook = (e: ToolBeforeEvent) => ToolBeforeResult | Promise<ToolBeforeResult>;
+type LaunchHook = (
+  e: LaunchBeforeEvent,
+  next: (e?: LaunchBeforeEvent) => HookContinue,
+) => LaunchBeforeResult | Promise<LaunchBeforeResult>;
 
 interface FakeOrca {
   readonly orca: OrcaWorker;
   readonly hooks: Hook[];
+  readonly launchHooks: LaunchHook[];
   readonly commands: Map<string, (args: unknown) => unknown>;
   readonly calls: { method: string; params: unknown }[];
   readonly logs: string[];
@@ -31,14 +43,16 @@ interface FakeOrca {
 
 function fakeOrca(settings: Record<string, unknown> = {}): FakeOrca {
   const hooks: Hook[] = [];
+  const launchHooks: LaunchHook[] = [];
   const commands = new Map<string, (args: unknown) => unknown>();
   const calls: { method: string; params: unknown }[] = [];
   const logs: string[] = [];
   const changed: ((change: { readonly key?: string }) => void)[] = [];
   const orca: OrcaWorker = {
     hooks: {
-      on: (_name, handler) => {
-        hooks.push(handler);
+      on: (name: string, handler: Hook | LaunchHook) => {
+        if (name === 'agent.launch.before') launchHooks.push(handler as LaunchHook);
+        else hooks.push(handler as Hook);
         return { dispose: () => {} };
       },
     },
@@ -63,7 +77,7 @@ function fakeOrca(settings: Record<string, unknown> = {}): FakeOrca {
     },
     log: (m) => logs.push(m),
   };
-  return { orca, hooks, commands, calls, logs, settings, changed };
+  return { orca, hooks, launchHooks, commands, calls, logs, settings, changed };
 }
 
 function root(): string {
@@ -313,5 +327,65 @@ describe('worker', () => {
     activateWith(f.orca, { fetch: offline, root: root(), env: {}, launch });
     await settle();
     assert.equal(launched, false);
+  });
+});
+
+/** A gateway whose routing policy is in act mode and routes every launch to claude/haiku. */
+const routingAct: typeof fetch = async (url) => {
+  const path = url instanceof Request ? url.url : url.toString();
+  if (path.endsWith('/health')) return new Response(JSON.stringify({ status: 'ok' }));
+  if (path.endsWith('/v1/policies')) {
+    return new Response(
+      JSON.stringify([
+        { id: 'command-risk', mode: 'shadow' },
+        { id: 'routing', mode: 'act' },
+      ]),
+    );
+  }
+  return new Response(
+    JSON.stringify({
+      ...decision({ action: 'route:fast' }),
+      route: { preset: 'fast', model: 'claude/haiku', thinking: 'low' },
+    }),
+  );
+};
+
+const launch: LaunchBeforeEvent = {
+  agent: 'claude',
+  workspaceId: 'repo::/home/u/proj',
+  workspaceKind: 'worktree',
+  terminalId: 'term-1',
+  command: "claude '--model' 'opus' '--' 'Rename foo'",
+  env: { A: '1' },
+};
+
+/** Orca's `next`: the (changed) event, marked to continue the chain. */
+function next(e?: LaunchBeforeEvent): HookContinue {
+  return { __hookContinue: true, ...e };
+}
+
+describe('worker launch routing', () => {
+  it('rewrites the launch command when routing is in act mode', async () => {
+    const f = fakeOrca();
+    activateWith(f.orca, { fetch: routingAct, root: root(), launch: failLaunch });
+    await settle();
+    const out = (await f.launchHooks[0]?.(launch, next)) as unknown as LaunchBeforeEvent;
+    assert.equal(out.command, "claude '--model' 'haiku' '--effort' 'low' '--' 'Rename foo'");
+    assert.deepEqual(out.env, { A: '1' });
+    assert.ok(f.logs.some((l) => l.includes('routing route:fast → claude/haiku')));
+  });
+
+  it('passes the launch when routing is off in the settings', async () => {
+    const f = fakeOrca({ routing: 'off' });
+    activateWith(f.orca, { fetch: routingAct, root: root(), launch: failLaunch });
+    await settle();
+    assert.equal(await f.launchHooks[0]?.(launch, next), undefined);
+  });
+
+  it('passes the launch when the gateway is offline', async () => {
+    const f = fakeOrca({ autoStart: false });
+    activateWith(f.orca, { fetch: offline, root: root() });
+    await settle();
+    assert.equal(await f.launchHooks[0]?.(launch, next), undefined);
   });
 });

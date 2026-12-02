@@ -9,10 +9,13 @@ export type GateMode = 'off' | 'guard';
 export type StatusBarDisplay = 'problems' | 'always' | 'off';
 /** What the plugin does when the guard or the model says "ask the person". */
 export type AskAction = 'pass' | 'deny';
+/** Whether agent launches are sent to the gateway's `routing` policy. */
+export type RoutingSetting = 'on' | 'off';
 
 export interface Settings {
   readonly mode: GateMode;
   readonly askAction: AskAction;
+  readonly routing: RoutingSetting;
   readonly statusBar: StatusBarDisplay;
   /** Gateway base URL. */
   readonly url: string;
@@ -33,6 +36,7 @@ const DEFAULT_TIMEOUT_MS = 1500;
 export const DEFAULT_SETTINGS: Settings = {
   mode: 'guard',
   askAction: 'pass',
+  routing: 'on',
   statusBar: 'problems',
   url: DEFAULT_URL,
   defaultEndpoint: true,
@@ -62,6 +66,7 @@ export function parseSettings(raw: unknown): Settings {
   return {
     mode: pick(values['mode'], ['off', 'guard'], DEFAULT_SETTINGS.mode),
     askAction: pick(values['askAction'], ['pass', 'deny'], DEFAULT_SETTINGS.askAction),
+    routing: pick(values['routing'], ['on', 'off'], DEFAULT_SETTINGS.routing),
     statusBar: pick(values['statusBar'], ['problems', 'always', 'off'], DEFAULT_SETTINGS.statusBar),
     url: url === '' ? DEFAULT_URL : url,
     defaultEndpoint: url === '',

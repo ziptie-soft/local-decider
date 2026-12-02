@@ -103,6 +103,7 @@ The settings are under **Settings → Plugins → local-decider**:
 | Decision timeout (ms) | `1500` | 200–1700. Lower it if a slow model makes agents wait. |
 | Start the gateway | on | Turn off if the gateway runs as a service you manage. |
 | Load the model when Orca starts | off | Turn on so the first decision isn't slow. A cold model can exceed Orca's 2 s hook limit, and the call then passes unchecked. |
+| Routing | `on` | `off` stops the plugin from changing the model of agents Orca launches. |
 
 For a remote gateway that needs a bearer token, set `LOCAL_DECIDER_TOKEN` in Orca's environment.
 Never put a token in a setting.
@@ -122,6 +123,22 @@ ways:
 **Ask the user first.** The switch is gateway-wide: it applies to every client of this gateway
 (Claude Code hooks, Codex, pi, Paseo), and the gateway keeps it across restarts. Suggest a week in
 `shadow` first (see [install.md](install.md#your-first-week)).
+
+### Routing (optional)
+
+The plugin can set the model and reasoning effort of each Claude Code or Codex agent Orca
+launches, from the gateway's `routing` policy. Nothing changes until the presets are mapped for
+`orca` and `routing` is in `act`. **Ask the user first** which model each preset should use, then:
+
+```sh
+local-decider routing map orca fast claude/haiku --thinking low
+local-decider routing map orca standard claude/sonnet
+local-decider routing map orca deep claude/opus --thinking high
+```
+
+Models are `<agent>/<model>`; a `codex/…` target applies only to Codex launches. Leave `routing`
+in `shadow` for a while: the panel's **Last route** row shows what it would pick. The switch to
+act (`local-decider policies mode routing act`) is gateway-wide, so **ask the user first**.
 
 ## 7. Verify
 
@@ -147,6 +164,8 @@ orca plugin logs ziptie-soft.local-decider
 | `ld: degraded` | Engine not loaded or failing | [setup-engines.ai.md](setup-engines.ai.md), then `local-decider gateway status` |
 | `ld: rejected` | Gateway 3.4.0 or older, or a wrong token | Upgrade the gateway (step 2); check `LOCAL_DECIDER_TOKEN` |
 | item hidden | Normal while all is well, or Mode is `off`, or Status bar item is `off` | Set Status bar item to `always` to see it |
+| Tool calls never checked, agent status empty | A PTY wrapper in the shell start-up sits between the pane and the agent, so Orca ignores its hooks | Skip the wrapper when `ORCA_PANE_KEY` is set (see the plugin README, Troubleshooting) |
+| Last route says `preset is for …` or `names no agent` | The `orca` preset targets the other agent, or lacks the `claude/` / `codex/` prefix | Map it as `<agent>/<model>` |
 | Panel buttons disabled | Remote gateway, or no control token | Mode changes and model loading need a local gateway; use the CLI on the gateway's host |
 
 Logs: `orca plugin logs ziptie-soft.local-decider`, and `~/.local/share/local-decider/logs/`.

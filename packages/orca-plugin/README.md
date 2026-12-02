@@ -3,7 +3,7 @@
 An [Orca](https://onorca.dev) plugin that checks every Claude Code tool call made in an Orca
 terminal and refuses the risky ones. Checks happen before the call runs, using a deterministic guard
 and the local-decider `command-risk` policy, which a small decision model answers on your own
-machine.
+machine. It can also route each agent Orca launches to a model tier, using the `routing` policy.
 
 > **Unofficial.** This plugin is not affiliated with, endorsed by, or sponsored by Stably (Orca),
 > Anthropic or the other projects named in [NOTICE](NOTICE).
@@ -35,6 +35,39 @@ only logged, and only the guard refuses calls. Use the **Enforce command-risk (a
 **Keep When unsure on `pass` with `act`.** The reference model can rate harmless commands such as
 `ls -la` as `ask`. With `act` plus **When unsure** = `deny`, those commands would be refused. With
 `pass`, they fall to Claude Code's own prompt.
+
+## Routing
+
+The plugin also hooks Orca's `agent.launch.before` event. When Orca is about to start Claude Code
+or Codex with a prompt, the plugin asks the gateway's `routing` policy which preset fits the
+prompt, and sets the agent's model and reasoning effort to that preset's target. Map the presets
+for the `orca` harness in `~/.config/local-decider/config.yaml`:
+
+```yaml
+routing:
+  presets:
+    orca:
+      fast: { model: claude/haiku, thinking: low }
+      standard: { model: claude/sonnet }
+      deep: { model: claude/opus, thinking: high }
+```
+
+or with the CLI: `local-decider routing map orca fast claude/haiku --thinking low`. The model is
+written `<agent>/<model>`: `claude/…` targets apply to Claude Code launches and `codex/…` targets
+to Codex launches. A target for the other agent is skipped, because routing never switches the
+CLI. `thinking` becomes `--effort` for Claude Code and `model_reasoning_effort` for Codex. A
+preset's `mode` and `profile` are ignored, so a route never changes the agent's permissions.
+
+A route is applied only when:
+
+- the gateway's `routing` policy is in `act` (`local-decider policies mode routing act`);
+- the gateway answers within 1.8 s, inside Orca's 2 s hook limit;
+- the launch command is the plain quoted form Orca writes. Anything else launches unchanged.
+
+In `shadow` the decision is only logged, and the launch does not wait for it. Each outcome
+(`route:fast → claude/haiku, effort low`, `skipped: …`, `(shadow, not applied)`) shows as
+**Last route** in the panel and in `orca plugin logs`. The **Routing** setting turns it off.
+Launches without a prompt, and agents other than Claude Code and Codex, are never routed.
 
 For a step-by-step setup, including the gateway and an engine, see
 [docs/install-orca.ai.md](../../docs/install-orca.ai.md).
@@ -100,6 +133,7 @@ The plugin's settings are on its page in Orca's plugin settings:
 | Decision timeout (ms) | `1500` | How long one decision may take, from 200 to 1700 ms. |
 | Start the gateway | on | Start an installed gateway when the plugin loads and the gateway is not running. |
 | Load the model when Orca starts | off | Load the gateway's model at start-up so the first decision is not cold. Needs a local gateway and its control token. |
+| Routing | `on` | `on` asks the gateway's `routing` policy for the model of each agent Orca launches (see Routing); `off` never changes a launch. |
 
 The bearer token, if your gateway needs one, comes from `LOCAL_DECIDER_TOKEN` in Orca's
 environment. It is sent only to https or loopback URLs, never logged and never stored in settings.
@@ -113,8 +147,8 @@ gateway only through the plugin's worker, so it never sees a token. Its sections
 
 - **Header:** the gateway's health and a Refresh button.
 - **Offline:** a Start button and the last launch message, when the gateway is not running.
-- **Gateway:** URL and transport, version, engine and model, latency, the last decision and last
-  start, with **Load model** and **Unload model** buttons.
+- **Gateway:** URL and transport, version, engine and model, latency, the last decision, the last
+  route and the last start, with **Load model** and **Unload model** buttons.
 - **Command risk:** the gateway's mode (off, shadow or act) with an Apply button.
 - **Last 7 days:** decisions, enforced, actions, errors and latency, loaded on demand.
 - **This plugin:** the plugin's own settings, read-only. Change them in Settings → Plugins →
@@ -156,6 +190,20 @@ The plugin switches the base `command-risk` mode. That mode also governs an acti
 If Claude Code also loads the local-decider Claude Code plugin (`plugins/local-decider`), its
 `PreToolUse` hook checks the same calls, so each call is decided twice. Pick one: this plugin
 covers Claude Code only in Orca terminals, the Claude Code plugin covers it everywhere.
+
+## Troubleshooting
+
+**The plugin never sees an agent's tool calls**, and Orca's agent status for that pane stays empty.
+Orca accepts hooks only from the pane's own agent process. A PTY wrapper started from your shell's
+start-up files (a session recorder, a terminal proxy, an auto-started multiplexer) puts its own
+process between the pane and the agent, so Orca ignores that agent's hooks, this plugin's
+included. Skip the wrapper inside Orca panes, which set `ORCA_PANE_KEY`. In fish:
+
+```fish
+if status is-interactive; and test -z "$ORCA_PANE_KEY"
+    # start the wrapper here
+end
+```
 
 ## Development
 
