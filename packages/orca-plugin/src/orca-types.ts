@@ -48,7 +48,15 @@ export interface TerminalSendEvent {
 
 /** `agent.status.changed`: an agent's status changed; `terminalId` names its terminal, if any. */
 export interface AgentStatusEvent {
+  readonly workspaceId?: string | null;
+  readonly paneKey?: string;
   readonly terminalId?: string;
+  readonly title?: string;
+  readonly state?: 'working' | 'blocked' | 'waiting' | 'done';
+  readonly receivedAt?: number;
+  /** `outcome` says why the main agent stopped; a person's stop is `cancellation` or the like. */
+  readonly mainAgent?: { readonly state?: string; readonly outcome?: string };
+  readonly sessionId?: string;
 }
 
 export interface OrcaWorker {

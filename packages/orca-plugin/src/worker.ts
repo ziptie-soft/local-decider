@@ -47,6 +47,7 @@ import {
   type Health,
   type StatusState,
 } from './status.ts';
+import { createTurnWatcher, type TurnWatcher } from './turn-outcome.ts';
 import { createWorkspacePaths } from './workspaces.ts';
 
 export const STATUS_ITEM = 'status';
@@ -127,6 +128,7 @@ class Runtime {
   /** Terminals an agent runs in, from `agent.status.changed`. */
   readonly agentTerminals = new Set<string>();
   readonly router: Router;
+  readonly turns: TurnWatcher;
   readonly orca: OrcaWorker;
   readonly options: WorkerOptions;
   readonly version: { plugin: string; gateway: string };
@@ -157,6 +159,14 @@ class Runtime {
       routingMode: () => (this.health === 'offline' ? 'off' : this.routingMode),
       now: options.now ?? Date.now,
       onRoute: (note) => this.onRoute(note),
+    });
+    this.turns = createTurnWatcher({
+      settings: () => this.settings,
+      gateway: () => this.client,
+      cwdFor: (id, ms) => workspaces.cwdFor(id, ms),
+      call: (method, params) => orca.host.call(method, params),
+      now: options.now ?? Date.now,
+      onOutcome: (note) => this.orca.log(`local-decider: ${note}`),
     });
   }
 
@@ -239,6 +249,7 @@ class Runtime {
         autoStart: this.settings.autoStart,
         preloadModel: this.settings.preloadModel,
         routing: this.settings.routing,
+        turnOutcome: this.settings.turnOutcome,
       },
     };
   }
@@ -392,11 +403,13 @@ class Runtime {
 let timer: NodeJS.Timeout | undefined;
 const disposables: Disposable[] = [];
 
-function trackAgentTerminals(orca: OrcaWorker, terminals: Set<string>): Disposable[] {
+/** `agent.status.changed`: remember agent terminals for the send guard, and watch turns end. */
+function trackAgentTerminals(orca: OrcaWorker, rt: Runtime): Disposable[] {
   if (orca.events === undefined) return [];
   return [
     orca.events.on('agent.status.changed', (event) => {
-      if (typeof event.terminalId === 'string') terminals.add(event.terminalId);
+      if (typeof event.terminalId === 'string') rt.agentTerminals.add(event.terminalId);
+      rt.turns.onStatus(event);
     }),
   ];
 }
@@ -409,7 +422,7 @@ export function activateWith(orca: OrcaWorker, options: WorkerOptions = {}): Run
     orca.hooks.on('agent.tool.before', (event) => rt.gate.check(event)),
     orca.hooks.on('agent.launch.before', (event, next) => rt.onLaunch(event, next)),
     orca.hooks.on('terminal.send', (event) => rt.onTerminalSend(event)),
-    ...trackAgentTerminals(orca, rt.agentTerminals),
+    ...trackAgentTerminals(orca, rt),
     orca.commands.register(STATUS_COMMAND, async () => {
       await rt.checkHealth();
       return statusReport(rt.state());

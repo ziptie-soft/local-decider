@@ -11,11 +11,14 @@ export type StatusBarDisplay = 'problems' | 'always' | 'off';
 export type AskAction = 'pass' | 'deny';
 /** Whether agent launches are sent to the gateway's `routing` policy. */
 export type RoutingSetting = 'on' | 'off';
+/** Whether the end of an agent's turn is sent to the gateway's `turn-outcome` policy. */
+export type TurnOutcomeSetting = 'on' | 'off';
 
 export interface Settings {
   readonly mode: GateMode;
   readonly askAction: AskAction;
   readonly routing: RoutingSetting;
+  readonly turnOutcome: TurnOutcomeSetting;
   readonly statusBar: StatusBarDisplay;
   /** Gateway base URL. */
   readonly url: string;
@@ -37,6 +40,7 @@ export const DEFAULT_SETTINGS: Settings = {
   mode: 'guard',
   askAction: 'pass',
   routing: 'on',
+  turnOutcome: 'on',
   statusBar: 'problems',
   url: DEFAULT_URL,
   defaultEndpoint: true,
@@ -67,6 +71,7 @@ export function parseSettings(raw: unknown): Settings {
     mode: pick(values['mode'], ['off', 'guard'], DEFAULT_SETTINGS.mode),
     askAction: pick(values['askAction'], ['pass', 'deny'], DEFAULT_SETTINGS.askAction),
     routing: pick(values['routing'], ['on', 'off'], DEFAULT_SETTINGS.routing),
+    turnOutcome: pick(values['turnOutcome'], ['on', 'off'], DEFAULT_SETTINGS.turnOutcome),
     statusBar: pick(values['statusBar'], ['problems', 'always', 'off'], DEFAULT_SETTINGS.statusBar),
     url: url === '' ? DEFAULT_URL : url,
     defaultEndpoint: url === '',

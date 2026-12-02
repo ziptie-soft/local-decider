@@ -80,6 +80,26 @@ In `shadow` the decision is only logged, and the launch does not wait for it. Ea
 **Last route** in the panel and in `orca plugin logs`. The **Routing** setting turns it off.
 Launches without a prompt, and agents other than Claude Code and Codex, are never routed.
 
+## End of turn
+
+The plugin also listens to Orca's `agent.status.changed` event. When an agent's status goes from
+`working` to `done` or `waiting` in a terminal, the plugin reads the last 200 lines of that
+terminal (`terminal.read`) and asks the gateway's `turn-outcome` policy whether the turn is
+`done`, `needs_input`, `stuck` or `failed`. When the decision is enforced and its action is
+`notify`, Orca shows a notification, such as `local-decider: <agent title> needs input`. The
+notification holds only the answer and a fixed line (or the decision's reason, if the gateway sends
+one), never terminal text.
+
+`turn-outcome` ships in `shadow`: decisions are only recorded, and no notification appears. To get
+notifications, switch it to `act` with `local-decider policies mode turn-outcome act`. That mode is
+gateway-wide, so it applies to every client of the gateway (Paseo, Claude Code, Codex).
+
+A turn the person stopped (the agent's outcome is `cancellation`, `superseded` or `interruption`)
+is skipped, a repeated `done` does nothing, and a terminal gets at most one decision every 30 s. The
+terminal text is sent only to the gateway, which redacts secrets before it reaches the engine. The
+**End of turn** setting turns this off; so does **Mode** `off`. Any failure, such as a terminal
+that cannot be read, drops the turn without a notification.
+
 For a step-by-step setup, including the gateway and an engine, see
 [docs/install-orca.ai.md](../../docs/install-orca.ai.md).
 
@@ -125,6 +145,9 @@ Orca shows what the plugin needs before enabling it:
 - `workspace:read` maps a workspace to its folder, to tell the policy which project a call belongs
   to.
 - `agent:read` follows which terminals agents run in (the `agent.status.changed` event).
+- `terminal:read` reads the last lines of an agent's terminal when its turn ends, to tell whether it
+  needs you (see End of turn). The text goes only to the local gateway.
+- `notifications:show` shows an Orca notification when a turn needs your attention.
 - `settings:own` reads the settings below.
 - A **local-decider** panel in the right sidebar (see Panel).
 - An MCP server, `local-decider`, offered to the agents Orca launches (see MCP server).
@@ -161,6 +184,7 @@ The plugin's settings are on its page in Orca's plugin settings:
 | Start the gateway | on | Start an installed gateway when the plugin loads and the gateway is not running. |
 | Load the model when Orca starts | off | Load the gateway's model at start-up so the first decision is not cold. Needs a local gateway and its control token. |
 | Routing | `on` | `on` asks the gateway's `routing` policy for the model of each agent Orca launches (see Routing); `off` never changes a launch. |
+| End of turn | `on` | `on` asks the gateway's `turn-outcome` policy how each agent turn ended (see End of turn); `off` never reads a terminal. |
 
 The bearer token, if your gateway needs one, comes from `LOCAL_DECIDER_TOKEN` in Orca's
 environment. It is sent only to https or loopback URLs, never logged and never stored in settings.

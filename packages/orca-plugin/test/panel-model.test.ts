@@ -25,13 +25,33 @@ function state(over: Partial<PanelState> = {}): PanelState {
     url: 'http://127.0.0.1:8765',
     transport: 'tcp',
     control: 'ok',
-    settings: { timeoutMs: 1500, autoStart: true, preloadModel: false, routing: 'on' },
+    settings: {
+      timeoutMs: 1500,
+      autoStart: true,
+      preloadModel: false,
+      routing: 'on',
+      turnOutcome: 'on',
+    },
     ...over,
   };
 }
 
 function routing(over: Partial<PanelState>): string | undefined {
   return pluginRows(state(over)).find((r) => r.label === 'Routing')?.value;
+}
+
+function endOfTurn(turnOutcome: 'on' | 'off'): string | undefined {
+  return pluginRows(
+    state({
+      settings: {
+        timeoutMs: 1500,
+        autoStart: true,
+        preloadModel: false,
+        routing: 'on',
+        turnOutcome,
+      },
+    }),
+  ).find((r) => r.label === 'End of turn')?.value;
 }
 
 describe('panel model', () => {
@@ -134,9 +154,20 @@ describe('panel model', () => {
     assert.equal(routing({ routingMode: 'unknown' }), 'on');
     assert.equal(
       routing({
-        settings: { timeoutMs: 1500, autoStart: true, preloadModel: false, routing: 'off' },
+        settings: {
+          timeoutMs: 1500,
+          autoStart: true,
+          preloadModel: false,
+          routing: 'off',
+          turnOutcome: 'on',
+        },
       }),
       'off',
     );
+  });
+
+  it('shows the end-of-turn setting', () => {
+    assert.equal(endOfTurn('on'), 'on');
+    assert.equal(endOfTurn('off'), 'off');
   });
 });

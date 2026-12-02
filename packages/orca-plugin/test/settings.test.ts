@@ -15,6 +15,7 @@ describe('parseSettings', () => {
         autoStart: 'no',
         preloadModel: 'yes',
         routing: 'maybe',
+        turnOutcome: 'sometimes',
       }),
       DEFAULT_SETTINGS,
     );
@@ -31,6 +32,7 @@ describe('parseSettings', () => {
         autoStart: false,
         preloadModel: true,
         routing: 'off',
+        turnOutcome: 'off',
       }),
       {
         mode: 'off',
@@ -42,6 +44,7 @@ describe('parseSettings', () => {
         autoStart: false,
         preloadModel: true,
         routing: 'off',
+        turnOutcome: 'off',
       },
     );
   });
@@ -49,6 +52,12 @@ describe('parseSettings', () => {
   it('defaults routing to on', () => {
     assert.equal(DEFAULT_SETTINGS.routing, 'on');
     assert.equal(parseSettings({ routing: true }).routing, 'on');
+  });
+
+  it('defaults turnOutcome to on', () => {
+    assert.equal(DEFAULT_SETTINGS.turnOutcome, 'on');
+    assert.equal(parseSettings({ turnOutcome: false }).turnOutcome, 'on');
+    assert.equal(parseSettings({ turnOutcome: 'off' }).turnOutcome, 'off');
   });
 
   it('defaults preloadModel to false', () => {
