@@ -35,28 +35,28 @@ const presetTargetSchema = z
       .max(300)
       .optional()
       .describe(
-        'Model the harness switches to or is told about. Paseo: `provider/model` (e.g. `claude/haiku`); Claude Code: `haiku`, `sonnet`, `opus` or a full id; Codex: a model id.',
+        'Model the harness switches to or is told about. Paseo: `provider/model` (e.g. `claude/haiku`); Orca: `<agent>/<model>` (e.g. `claude/sonnet`, `codex/gpt-6.1-sol`), a target for another agent is skipped; Claude Code: `haiku`, `sonnet`, `opus` or a full id; Codex: a model id.',
       ),
     mode: z
       .string()
       .max(200)
       .optional()
       .describe(
-        'Paseo only: provider mode id for the new agent; unset keeps the provider default.',
+        'Paseo only (Orca ignores it): provider mode id for the new agent; unset keeps the provider default.',
       ),
     thinking: z
       .string()
       .max(100)
       .optional()
       .describe(
-        'Thinking or reasoning level, e.g. `low`, `high`, `xhigh`, `max` (Paseo: the thinking option id of the model). Paseo applies it; Claude Code and Codex hints name it.',
+        'Thinking or reasoning level, e.g. `low`, `high`, `xhigh`, `max` (Paseo: the thinking option id of the model). Paseo applies it; Orca passes it as the reasoning effort; Claude Code and Codex hints name it.',
       ),
     profile: z
       .string()
       .max(200)
       .optional()
       .describe(
-        'Paseo only: id of a Paseo agent profile (provider, model, mode, thinking, features). Fields set here override the profile.',
+        'Paseo only (Orca ignores it): id of a Paseo agent profile (provider, model, mode, thinking, features). Fields set here override the profile.',
       ),
   })
   .refine((t) => t.model !== undefined || t.profile !== undefined, {

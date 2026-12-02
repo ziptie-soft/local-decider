@@ -19,7 +19,12 @@ import {
 } from './gateway.ts';
 import { launchGateway, type LaunchResult } from './launcher/launch.ts';
 import { gatewaySocketPathForEnv } from './launcher/socket-path.ts';
-import type { Disposable, OrcaWorker } from './orca-types.ts';
+import type {
+  Disposable,
+  LaunchBeforeEvent,
+  LaunchBeforeResult,
+  OrcaWorker,
+} from './orca-types.ts';
 import { registerPanelApi, statsRow } from './panel-api.ts';
 import {
   PANEL_CHANGED,
@@ -29,6 +34,7 @@ import {
   type PanelState,
   type PolicyModeInput,
 } from './panel-protocol.ts';
+import { createRouter, ROUTING_POLICY, type Router } from './routing.ts';
 import { DEFAULT_SETTINGS, parseSettings, type Settings } from './settings.ts';
 import {
   healthOf,
@@ -105,6 +111,8 @@ class Runtime {
   settings: Settings = DEFAULT_SETTINGS;
   health: Health = 'unknown';
   gatewayMode: PolicyMode | 'unknown' = 'unknown';
+  routingMode: PolicyMode | 'unknown' = 'unknown';
+  lastRoute: string | undefined;
   gateway: GatewayHealth | undefined;
   lastDecision: string | undefined;
   launch: string | undefined;
@@ -113,6 +121,7 @@ class Runtime {
   disposed = false;
   client: GatewayClient;
   readonly gate: Gate;
+  readonly router: Router;
   readonly orca: OrcaWorker;
   readonly options: WorkerOptions;
   readonly version: { plugin: string; gateway: string };
@@ -132,6 +141,29 @@ class Runtime {
       now: options.now ?? Date.now,
       onReply: (reply) => this.onReply(reply),
     });
+    this.router = createRouter({
+      settings: () => this.settings,
+      gateway: () => this.client,
+      cwdFor: (id, ms) => workspaces.cwdFor(id, ms),
+      routingMode: () => (this.health === 'offline' ? 'off' : this.routingMode),
+      now: options.now ?? Date.now,
+      onRoute: (note) => this.onRoute(note),
+    });
+  }
+
+  /** `agent.launch.before`: launch with the routed command, or unchanged. */
+  async onLaunch(
+    event: LaunchBeforeEvent,
+    next: (event?: LaunchBeforeEvent) => LaunchBeforeResult,
+  ): Promise<LaunchBeforeResult> {
+    const command = await this.router.route(event);
+    return command === undefined ? undefined : next({ ...event, command });
+  }
+
+  onRoute(note: string): void {
+    this.lastRoute = note;
+    this.orca.log(`local-decider: routing ${note}`);
+    this.postPanel();
   }
 
   makeClient(): GatewayClient {
@@ -169,23 +201,26 @@ class Runtime {
 
   /** What the panel shows. Never holds a token: it only says whether control calls can go out. */
   panelState(): PanelState {
-    const { gateway, lastDecision, launch } = this;
+    const { gateway, lastDecision, lastRoute, launch } = this;
     const socket = this.settings.defaultEndpoint && gatewaySocketPathForEnv(this.env) !== null;
     return {
       health: this.health,
       mode: this.settings.mode,
       askAction: this.settings.askAction,
       gatewayMode: this.health === 'offline' ? 'unknown' : this.gatewayMode,
+      routingMode: this.health === 'offline' ? 'unknown' : this.routingMode,
       url: this.settings.url,
       transport: socket ? 'socket' : 'tcp',
       control: this.client.control(),
       ...(gateway === undefined ? {} : { gateway }),
       ...(lastDecision === undefined ? {} : { lastDecision }),
+      ...(lastRoute === undefined ? {} : { lastRoute }),
       ...(launch === undefined ? {} : { launch }),
       settings: {
         timeoutMs: this.settings.timeoutMs,
         autoStart: this.settings.autoStart,
         preloadModel: this.settings.preloadModel,
+        routing: this.settings.routing,
       },
     };
   }
@@ -276,7 +311,10 @@ class Runtime {
     this.gateway = gateway ?? undefined;
     this.health = polledHealth(healthOf(gateway?.status ?? null), this.health);
     if (gateway !== null) {
-      this.gatewayMode = await this.client.policyMode(POLICY, HEALTH_TIMEOUT_MS);
+      [this.gatewayMode, this.routingMode] = await Promise.all([
+        this.client.policyMode(POLICY, HEALTH_TIMEOUT_MS),
+        this.client.policyMode(ROUTING_POLICY, HEALTH_TIMEOUT_MS),
+      ]);
     }
     if (this.health !== 'offline') this.gate.reset();
     this.showStatus();
@@ -342,6 +380,7 @@ export function activateWith(orca: OrcaWorker, options: WorkerOptions = {}): Run
   disposables.push(
     { dispose: () => rt.dispose() },
     orca.hooks.on('agent.tool.before', (event) => rt.gate.check(event)),
+    orca.hooks.on('agent.launch.before', (event, next) => rt.onLaunch(event, next)),
     orca.commands.register(STATUS_COMMAND, async () => {
       await rt.checkHealth();
       return statusReport(rt.state());

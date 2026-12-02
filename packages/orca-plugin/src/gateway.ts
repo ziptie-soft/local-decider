@@ -8,13 +8,15 @@ import { gatewaySocketPathForEnv } from './launcher/socket-path.ts';
  */
 import { socketFetch } from './launcher/transport.ts';
 
-/** The `command-risk` request, as `packages/core/src/decision.ts` `DecideRequest` accepts it. */
+/** A decision request (`command-risk`, `routing`), as `packages/core/src/decision.ts` `DecideRequest` accepts it. */
 export interface DecideBody {
   readonly harness: 'orca';
   readonly sessionId?: string;
   readonly input: Readonly<Record<string, unknown>>;
   readonly workspace?: { readonly cwd: string };
   readonly call?: { readonly id: string };
+  /** Routing only: the model the launch asks for, `<agent>/<model>`, for savings stats. */
+  readonly models?: { readonly requested: string };
 }
 
 export interface Decision {
@@ -24,6 +26,8 @@ export interface Decision {
   readonly enforced: boolean;
   readonly answers: Readonly<Record<string, unknown>>;
   readonly error?: string;
+  /** Routing only: the config.yaml preset target for a `route:<preset>` action; not validated. */
+  readonly route?: unknown;
 }
 
 /** The gateway answered with HTTP 4xx: it runs, but refuses this request (old, or wrong token). */

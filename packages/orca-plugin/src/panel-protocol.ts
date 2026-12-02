@@ -3,7 +3,7 @@
  * Plain types and guards only, so the panel can import it. A token never appears here.
  */
 import type { GatewayHealth, PolicyMode } from './gateway.ts';
-import type { AskAction, GateMode } from './settings.ts';
+import type { AskAction, GateMode, RoutingSetting } from './settings.ts';
 import type { Health } from './status.ts';
 
 export const PANEL_REQUESTS = {
@@ -25,16 +25,21 @@ export interface PanelState {
   readonly mode: GateMode;
   readonly askAction: AskAction;
   readonly gatewayMode: PolicyMode | 'unknown';
+  /** The gateway's `routing` mode: act applies routes to launches, shadow only records them. */
+  readonly routingMode: PolicyMode | 'unknown';
   readonly url: string;
   readonly transport: 'socket' | 'tcp';
   readonly control: ControlState;
   readonly gateway?: GatewayHealth;
   readonly lastDecision?: string;
+  /** What routing did with the last agent launch. */
+  readonly lastRoute?: string;
   readonly launch?: string;
   readonly settings: {
     readonly timeoutMs: number;
     readonly autoStart: boolean;
     readonly preloadModel: boolean;
+    readonly routing: RoutingSetting;
   };
 }
 

@@ -21,12 +21,17 @@ function state(over: Partial<PanelState> = {}): PanelState {
     mode: 'guard',
     askAction: 'pass',
     gatewayMode: 'shadow',
+    routingMode: 'shadow',
     url: 'http://127.0.0.1:8765',
     transport: 'tcp',
     control: 'ok',
-    settings: { timeoutMs: 1500, autoStart: true, preloadModel: false },
+    settings: { timeoutMs: 1500, autoStart: true, preloadModel: false, routing: 'on' },
     ...over,
   };
+}
+
+function routing(over: Partial<PanelState>): string | undefined {
+  return pluginRows(state(over)).find((r) => r.label === 'Routing')?.value;
 }
 
 describe('panel model', () => {
@@ -94,11 +99,12 @@ describe('panel model', () => {
         transport: 'socket',
         gateway: { status: 'ok', version: '3.5.0', engine: 'llama', model: 'm', p95Ms: 480 },
         lastDecision: 'deny (x)',
+        lastRoute: 'route:fast → claude/haiku',
       }),
     );
     assert.deepEqual(
       rows.map((r) => r.label),
-      ['URL', 'Version', 'Engine', 'Latency', 'Last decision'],
+      ['URL', 'Version', 'Engine', 'Latency', 'Last decision', 'Last route'],
     );
     assert.equal(rows[0]?.value, 'http://127.0.0.1:8765 (unix socket)');
     assert.equal(rows[3]?.value, 'p95 480 ms');
@@ -120,5 +126,17 @@ describe('panel model', () => {
 
   it('lists the plugin settings read-only', () => {
     assert.equal(pluginRows(state()).find((r) => r.label === 'Start the gateway')?.value, 'on');
+  });
+
+  it('says whether launches get the routed model', () => {
+    assert.match(routing({ routingMode: 'act' }) ?? '', /launches get the routed model/);
+    assert.match(routing({ routingMode: 'shadow' }) ?? '', /recorded, not applied/);
+    assert.equal(routing({ routingMode: 'unknown' }), 'on');
+    assert.equal(
+      routing({
+        settings: { timeoutMs: 1500, autoStart: true, preloadModel: false, routing: 'off' },
+      }),
+      'off',
+    );
   });
 });

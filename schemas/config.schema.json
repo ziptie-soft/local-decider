@@ -858,23 +858,23 @@
               "type": "object",
               "properties": {
                 "model": {
-                  "description": "Model the harness switches to or is told about. Paseo: `provider/model` (e.g. `claude/haiku`); Claude Code: `haiku`, `sonnet`, `opus` or a full id; Codex: a model id.",
+                  "description": "Model the harness switches to or is told about. Paseo: `provider/model` (e.g. `claude/haiku`); Orca: `<agent>/<model>` (e.g. `claude/sonnet`, `codex/gpt-6.1-sol`), a target for another agent is skipped; Claude Code: `haiku`, `sonnet`, `opus` or a full id; Codex: a model id.",
                   "type": "string",
                   "minLength": 1,
                   "maxLength": 300
                 },
                 "mode": {
-                  "description": "Paseo only: provider mode id for the new agent; unset keeps the provider default.",
+                  "description": "Paseo only (Orca ignores it): provider mode id for the new agent; unset keeps the provider default.",
                   "type": "string",
                   "maxLength": 200
                 },
                 "thinking": {
-                  "description": "Thinking or reasoning level, e.g. `low`, `high`, `xhigh`, `max` (Paseo: the thinking option id of the model). Paseo applies it; Claude Code and Codex hints name it.",
+                  "description": "Thinking or reasoning level, e.g. `low`, `high`, `xhigh`, `max` (Paseo: the thinking option id of the model). Paseo applies it; Orca passes it as the reasoning effort; Claude Code and Codex hints name it.",
                   "type": "string",
                   "maxLength": 100
                 },
                 "profile": {
-                  "description": "Paseo only: id of a Paseo agent profile (provider, model, mode, thinking, features). Fields set here override the profile.",
+                  "description": "Paseo only (Orca ignores it): id of a Paseo agent profile (provider, model, mode, thinking, features). Fields set here override the profile.",
                   "type": "string",
                   "maxLength": 200
                 }

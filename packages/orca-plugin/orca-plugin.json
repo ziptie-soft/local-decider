@@ -4,7 +4,7 @@
   "id": "local-decider",
   "name": "local-decider",
   "version": "0.0.0",
-  "description": "Refuses risky Claude Code tool calls in Orca terminals, using a deterministic guard and a local decision model.",
+  "description": "Refuses risky Claude Code tool calls in Orca terminals and routes new agents to a model tier, using a deterministic guard and a local decision model.",
   "author": {
     "name": "ziptie-soft",
     "url": "https://github.com/ziptie-soft"
@@ -25,7 +25,10 @@
   "main": "src/worker.ts",
   "capabilities": [{ "kind": "workspace:read" }, { "kind": "settings:own" }],
   "contributes": {
-    "hooks": [{ "event": "agent.tool.before", "onError": "pass" }],
+    "hooks": [
+      { "event": "agent.tool.before", "onError": "pass" },
+      { "event": "agent.launch.before", "onError": "pass" }
+    ],
     "panels": [
       {
         "id": "local-decider",
@@ -72,6 +75,15 @@
         "default": "pass",
         "enum": ["pass", "deny"],
         "enumLabels": ["Pass to Claude Code", "Refuse"]
+      },
+      {
+        "key": "routing",
+        "title": "Routing",
+        "description": "on: send each Claude Code or Codex launch prompt to the gateway's routing policy. In act mode the agent starts on the model and effort of the chosen preset (config.yaml routing.presets.orca, model as claude/sonnet or codex/<id>); in shadow the choice is only recorded. A route never changes permission flags. off: launches are left alone.",
+        "type": "string",
+        "default": "on",
+        "enum": ["on", "off"],
+        "enumLabels": ["On", "Off"]
       },
       {
         "key": "statusBar",
