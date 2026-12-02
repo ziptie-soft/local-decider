@@ -174,6 +174,15 @@ describe('routing outside act mode', () => {
     assert.equal(off.gw.calls.length + setting.gw.calls.length, 0);
   });
 
+  it('sends nothing when the plugin mode is off, even with routing on', async () => {
+    for (const mode of ['act', 'shadow'] as const) {
+      const { router, gw } = rig(routed(), mode, { mode: 'off', routing: 'on' });
+      assert.equal(await router.route(launchEvent()), undefined);
+      await settle();
+      assert.equal(gw.calls.length, 0);
+    }
+  });
+
   it('sends nothing for an agent or command it cannot route', async () => {
     const { router, gw } = rig(routed());
     assert.equal(await router.route(launchEvent({ agent: 'gemini' })), undefined);

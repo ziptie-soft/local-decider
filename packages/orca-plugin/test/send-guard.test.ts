@@ -28,6 +28,14 @@ describe('send guard', () => {
     assert.equal(await guard().check(send({ enter: false })), undefined);
   });
 
+  it('checks multi-line driving text even without enter', async () => {
+    const push = send({ text: `${PUSH}\n`, enter: false });
+    assert.match((await guard().check(push))?.deny ?? '', /force-push/);
+    assert.notEqual(await guard().check({ ...push, text: `${PUSH}\r` }), undefined);
+    assert.equal(await guard().check(send({ text: 'ls -la\n', enter: false })), undefined);
+    assert.equal(await guard().check({ ...push, inputKind: 'orchestration' }), undefined);
+  });
+
   it('passes orchestration and launch text, which go to agents', async () => {
     assert.equal(await guard().check(send({ inputKind: 'orchestration' })), undefined);
     assert.equal(await guard().check(send({ inputKind: 'launch' })), undefined);

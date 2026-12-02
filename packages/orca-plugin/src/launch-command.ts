@@ -37,6 +37,19 @@ const CODEX_VALUE_FLAGS = new Set([
   '--image',
   '--add-dir',
   '--local-provider',
+  '--enable',
+  '--disable',
+  '--remote',
+  '--remote-auth-token-env',
+]);
+
+/** Codex options that take no value, so the word after one can be the prompt. */
+const CODEX_BOOLEAN_FLAGS = new Set([
+  '--full-auto',
+  '--dangerously-bypass-approvals-and-sandbox',
+  '--oss',
+  '--search',
+  '--no-alt-screen',
 ]);
 
 /** Reads one single-quoted span starting at `i` (the opening quote). */
@@ -113,11 +126,19 @@ function claudeSlot(words: readonly Word[]): PromptSlot | null {
     : { index: dashes + 1, insertAt: dashes };
 }
 
+/** True when the word at `index` ends what comes before a positional Codex prompt. */
+function endsOptions(words: readonly Word[], index: number): boolean {
+  const before = words[index]?.value ?? '';
+  if (index === 0 || before === '--' || CODEX_BOOLEAN_FLAGS.has(before)) return true;
+  if (before.startsWith('-')) return before.startsWith('--') && before.includes('=');
+  return CODEX_VALUE_FLAGS.has(words[index - 1]?.value ?? '');
+}
+
+/** The last word is the prompt only when what precedes it is known not to take it as a value. */
 function codexSlot(words: readonly Word[]): PromptSlot | null {
   const last = words.length - 1;
   const prompt = words[last]?.value ?? '';
-  const before = words[last - 1]?.value ?? '';
-  if (last < 1 || prompt.startsWith('-') || CODEX_VALUE_FLAGS.has(before)) return null;
+  if (last < 1 || prompt.startsWith('-') || !endsOptions(words, last - 1)) return null;
   return { index: last, insertAt: last };
 }
 

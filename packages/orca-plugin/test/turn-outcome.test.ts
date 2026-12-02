@@ -40,7 +40,7 @@ interface Rig {
 function rig(
   reply: DecideReply,
   settings: Partial<Settings> = {},
-  lines: string[] | Error = ['building…', SECRET_LINE],
+  lines: string[] | Error | (() => string[]) = ['building…', SECRET_LINE],
 ): Rig {
   const gw = fakeGateway(reply);
   const calls: { method: string; params: unknown }[] = [];
@@ -54,7 +54,7 @@ function rig(
       calls.push({ method, params });
       if (method === 'terminal.read') {
         if (lines instanceof Error) throw lines;
-        return { lines, truncated: false };
+        return { lines: typeof lines === 'function' ? lines() : lines, truncated: false };
       }
       return { delivered: true };
     },
@@ -209,6 +209,17 @@ describe('turn watcher', () => {
     r.clock.now += 2;
     await ends(r);
     assert.equal(r.gw.calls.length, 3);
+  });
+
+  it('does not spend the cooldown on a read that gave no text', async () => {
+    let text = ['', ''];
+    const r = rig(notify(), {}, () => text);
+    await ends(r);
+    assert.equal(r.gw.calls.length, 0);
+    text = ['building…', 'done'];
+    r.clock.now += 1;
+    await ends(r);
+    assert.equal(r.gw.calls.length, 1);
   });
 
   it('does not throw and sends nothing when terminal.read fails', async () => {

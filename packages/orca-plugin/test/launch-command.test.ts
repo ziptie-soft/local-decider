@@ -83,6 +83,27 @@ describe('parseLaunch', () => {
     assert.equal(parseLaunch('codex', "codex '--full-auto'"), null);
   });
 
+  it('does not read the value of a Codex flag as the prompt', () => {
+    assert.equal(parseLaunch('codex', "codex '--enable' 'foo'"), null);
+    assert.equal(parseLaunch('codex', "codex '--disable' 'foo'"), null);
+    assert.equal(parseLaunch('codex', "codex '--remote' 'ws://x'"), null);
+    assert.equal(parseLaunch('codex', "codex '--remote-auth-token-env' 'TOKEN'"), null);
+    assert.equal(parseLaunch('codex', "codex '--unknown-flag' 'foo'"), null);
+  });
+
+  it('finds the Codex prompt after a value, a boolean flag, `--` or the binary', () => {
+    for (const command of [
+      "codex '--enable' 'foo' 'Fix it'",
+      "codex '--full-auto' 'Fix it'",
+      "codex '--' 'Fix it'",
+      "codex '--model=gpt-6' 'Fix it'",
+      "codex 'Fix it'",
+    ]) {
+      assert.equal(promptOf(launch('codex', command)), 'Fix it', command);
+    }
+    assert.equal(parseLaunch('codex', "codex '--unknown-flag' 'foo' 'Fix it'"), null);
+  });
+
   it('skips a Claude command with words after the prompt', () => {
     assert.equal(parseLaunch('claude', "claude '--' 'a' 'b'"), null);
   });

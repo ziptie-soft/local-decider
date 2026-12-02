@@ -18,9 +18,10 @@ export interface SendGuard {
   check(event: TerminalSendEvent): Promise<DenyResult>;
 }
 
-/** Only text that is submitted at once and was typed by Orca on someone's behalf can run. */
+/** Text typed by Orca on someone's behalf runs when it is submitted, or holds a line break. */
 function isChecked(event: TerminalSendEvent): boolean {
-  return event.enter && event.inputKind === 'driving';
+  if (event.inputKind !== 'driving') return false;
+  return event.enter || (typeof event.text === 'string' && /[\r\n]/.test(event.text));
 }
 
 export function createSendGuard(deps: SendGuardDeps): SendGuard {
