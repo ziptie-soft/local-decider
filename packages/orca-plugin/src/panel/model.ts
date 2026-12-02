@@ -184,6 +184,7 @@ function turnOutcomeValue(state: PanelState): string {
 
 /** The read-only "This plugin" rows. */
 export function pluginRows(state: PanelState): Row[] {
+  const missing = state.hooksMissing ?? 0;
   return [
     { label: 'Mode', value: state.mode },
     { label: 'When unsure', value: state.askAction },
@@ -192,5 +193,13 @@ export function pluginRows(state: PanelState): Row[] {
     { label: 'Load the model at start-up', value: on(state.settings.preloadModel) },
     { label: 'Routing', value: routingValue(state) },
     { label: 'End of turn', value: turnOutcomeValue(state) },
+    ...(missing > 0
+      ? [
+          {
+            label: 'Agent hooks',
+            value: `not seen from ${String(missing)} launched agent${missing === 1 ? '' : 's'}`,
+          },
+        ]
+      : []),
   ];
 }

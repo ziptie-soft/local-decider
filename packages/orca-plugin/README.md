@@ -84,6 +84,10 @@ In `shadow` the decision is only logged, and the launch does not wait for it. Ea
 **Last route** in the panel and in `orca plugin logs`. The **Routing** setting turns it off.
 Launches without a prompt, and agents other than Claude Code and Codex, are never routed.
 
+Whether or not a launch is routed, the plugin adds `LIG_DISABLE=1` to the environment of every
+agent Orca launches (unless Mode is `off` or the launch already sets it), so the `lig` PTY wrapper
+stays out of the way; see [Troubleshooting](#troubleshooting).
+
 ## End of turn
 
 The plugin also listens to Orca's `agent.status.changed` event. When an agent's status goes from
@@ -206,8 +210,9 @@ gateway only through the plugin's worker, so it never sees a token. Its sections
   route and the last start, with **Load model** and **Unload model** buttons.
 - **Command risk:** the gateway's mode (off, shadow or act) with an Apply button.
 - **Last 7 days:** decisions, enforced, actions, errors and latency, loaded on demand.
-- **This plugin:** the plugin's own settings, read-only. Change them in Settings → Plugins →
-  local-decider.
+- **This plugin:** the plugin's own settings, read-only, and an **Agent hooks** row while a launched
+  Claude Code agent has sent no status (see Troubleshooting). Change the settings in Settings →
+  Plugins → local-decider.
 - **More settings:** the CLI commands for engine choice, benchmarks, the binary variant and stats.
 
 Changing the mode or loading the model needs a local gateway and its control token. Without them
@@ -250,14 +255,42 @@ covers Claude Code only in Orca terminals, the Claude Code plugin covers it ever
 
 **The plugin never sees an agent's tool calls**, and Orca's agent status for that pane stays empty.
 Orca accepts hooks only from the pane's own agent process. A PTY wrapper started from your shell's
-start-up files (a session recorder, a terminal proxy, an auto-started multiplexer) puts its own
-process between the pane and the agent, so Orca ignores that agent's hooks, this plugin's
-included. Skip the wrapper inside Orca panes, which set `ORCA_PANE_KEY`. In fish:
+start-up files (a session recorder, a terminal proxy, an auto-started multiplexer such as `lig`)
+puts its own PTY between the pane and the agent, so Orca drops that agent's hooks, this plugin's
+included.
+
+What the plugin does by itself:
+
+- For every agent Orca launches, it adds `LIG_DISABLE=1` to the launch environment, which is the
+  `lig` wrapper's own off switch. Other wrappers are not touched, and a value the launch already
+  sets is kept.
+- When a launched Claude Code agent sends no status within 60 s, it logs once per terminal
+  `local-decider: no agent status from terminal <id> after 60 s; a PTY wrapper in the shell
+  start-up may hide its hooks` (see `orca plugin logs`) and shows **Agent hooks: not seen from N
+  launched agents** in the panel's **This plugin** section, until a status arrives from that
+  terminal.
+
+What is left to you:
+
+- Agents you start by typing `claude` in an Orca terminal do not go through the launch hook, so
+  the plugin cannot set `LIG_DISABLE` for them.
+- Wrappers other than `lig`.
+
+The plugin cannot do this itself: it cannot change a shell that is already running, and editing a
+person's shell files is out of bounds for a plugin. Skip the wrapper inside Orca panes, which set
+`ORCA_PANE_KEY`. In fish:
 
 ```fish
 if status is-interactive; and test -z "$ORCA_PANE_KEY"
     # start the wrapper here
 end
+```
+
+For `lig`, one line placed before the line that starts it (for example in
+`~/.config/fish/conf.d/00-lig.fish`):
+
+```fish
+set -q ORCA_PANE_KEY; and set -gx LIG_DISABLE 1
 ```
 
 ## Development
