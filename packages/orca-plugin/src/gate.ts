@@ -7,7 +7,6 @@
  */
 import { createHash } from 'node:crypto';
 
-import { guardCommand, MAX_COMMAND_CHARS, OVERSIZE_COMMAND, type GuardHit } from './core/guard.ts';
 import { CALL_ID } from './core/ids.ts';
 import { capInput } from './core/input-cap.ts';
 import { projectLabel } from './core/permission-input.ts';
@@ -18,11 +17,11 @@ import {
   type Decision,
   type GatewayClient,
 } from './gateway.ts';
+import { guardHit, guardResult, oneLine, PREFIX } from './guard-result.ts';
 import type { ToolBeforeEvent, ToolBeforeResult } from './orca-types.ts';
 import type { Settings } from './settings.ts';
 
 const POLICY = 'command-risk';
-const PREFIX = 'local-decider';
 /**
  * Orca stops waiting for one plugin's hook after 2 s; the gateway gets what is left of this. The
  * budget counts from the start of `check`, guard included.
@@ -33,7 +32,6 @@ const MIN_DECIDE_MS = 150;
 /** Longest wait for the workspace path before deciding without it. */
 const CWD_TIMEOUT_MS = 200;
 export const BREAKER_MS = 30_000;
-const DETAIL_CHARS = 120;
 
 /** Tools the Claude Code PreToolUse hook gates (`plugins/local-decider/hooks/hooks.json`). */
 const GATED_TOOLS = new Set(['Bash', 'Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
@@ -63,27 +61,12 @@ export function isGated(event: ToolBeforeEvent): boolean {
   );
 }
 
-function oneLine(text: string): string {
-  const flat = text.replace(/[\p{Cc}\p{Cf}\s]+/gu, ' ').trim();
-  return flat.length > DETAIL_CHARS ? `${flat.slice(0, DETAIL_CHARS - 1)}…` : flat;
-}
-
 function commandOf(event: ToolBeforeEvent): string | undefined {
   if (event.tool !== 'Bash' || typeof event.input !== 'object' || event.input === null) {
     return undefined;
   }
   const command = (event.input as Record<string, unknown>)['command'];
   return typeof command === 'string' ? command : undefined;
-}
-
-function guardHit(command: string): GuardHit | null {
-  return command.length > MAX_COMMAND_CHARS ? OVERSIZE_COMMAND : guardCommand(command);
-}
-
-/** A deny for a guard hit, or undefined when the hit only asks and asks pass. */
-function guardResult(hit: GuardHit, settings: Settings): ToolBeforeResult {
-  if (hit.ask === true && settings.askAction === 'pass') return undefined;
-  return { deny: `${PREFIX} guard: ${oneLine(hit.reason)}. Ask the user before retrying.` };
 }
 
 /** Orca's call id when the gateway accepts it, else a stable hash of it. */

@@ -27,8 +27,10 @@
   "contributes": {
     "hooks": [
       { "event": "agent.tool.before", "onError": "pass" },
-      { "event": "agent.launch.before", "onError": "pass" }
+      { "event": "agent.launch.before", "onError": "pass" },
+      { "event": "terminal.send", "onError": "pass" }
     ],
+    "events": [{ "on": "agent.status.changed" }],
     "panels": [
       {
         "id": "local-decider",

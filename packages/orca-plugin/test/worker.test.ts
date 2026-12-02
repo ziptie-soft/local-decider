@@ -9,7 +9,9 @@ import type {
   HookContinue,
   LaunchBeforeEvent,
   LaunchBeforeResult,
+  AgentStatusEvent,
   OrcaWorker,
+  TerminalSendEvent,
   ToolBeforeEvent,
   ToolBeforeResult,
 } from '../src/orca-types.ts';
@@ -30,10 +32,16 @@ type LaunchHook = (
   next: (e?: LaunchBeforeEvent) => HookContinue,
 ) => LaunchBeforeResult | Promise<LaunchBeforeResult>;
 
+type SendHook = (
+  e: TerminalSendEvent,
+) => Promise<{ deny: string } | undefined> | { deny: string } | undefined;
+
 interface FakeOrca {
   readonly orca: OrcaWorker;
   readonly hooks: Hook[];
   readonly launchHooks: LaunchHook[];
+  readonly sendHooks: SendHook[];
+  readonly statusHandlers: ((e: AgentStatusEvent) => void)[];
   readonly commands: Map<string, (args: unknown) => unknown>;
   readonly calls: { method: string; params: unknown }[];
   readonly logs: string[];
@@ -44,15 +52,24 @@ interface FakeOrca {
 function fakeOrca(settings: Record<string, unknown> = {}): FakeOrca {
   const hooks: Hook[] = [];
   const launchHooks: LaunchHook[] = [];
+  const sendHooks: SendHook[] = [];
+  const statusHandlers: ((e: AgentStatusEvent) => void)[] = [];
   const commands = new Map<string, (args: unknown) => unknown>();
   const calls: { method: string; params: unknown }[] = [];
   const logs: string[] = [];
   const changed: ((change: { readonly key?: string }) => void)[] = [];
   const orca: OrcaWorker = {
     hooks: {
-      on: (name: string, handler: Hook | LaunchHook) => {
+      on: (name: string, handler: Hook | LaunchHook | SendHook) => {
         if (name === 'agent.launch.before') launchHooks.push(handler as LaunchHook);
+        else if (name === 'terminal.send') sendHooks.push(handler as SendHook);
         else hooks.push(handler as Hook);
+        return { dispose: () => {} };
+      },
+    },
+    events: {
+      on: (_name, handler) => {
+        statusHandlers.push(handler);
         return { dispose: () => {} };
       },
     },
@@ -77,7 +94,18 @@ function fakeOrca(settings: Record<string, unknown> = {}): FakeOrca {
     },
     log: (m) => logs.push(m),
   };
-  return { orca, hooks, launchHooks, commands, calls, logs, settings, changed };
+  return {
+    orca,
+    hooks,
+    launchHooks,
+    sendHooks,
+    statusHandlers,
+    commands,
+    calls,
+    logs,
+    settings,
+    changed,
+  };
 }
 
 function root(): string {
@@ -387,5 +415,22 @@ describe('worker launch routing', () => {
     activateWith(f.orca, { fetch: offline, root: root() });
     await settle();
     assert.equal(await f.launchHooks[0]?.(launch, next), undefined);
+  });
+});
+
+describe('worker terminal sends', () => {
+  it('refuses a risky shell command, skips agent terminals and logs no text', async () => {
+    const f = fakeOrca();
+    activateWith(f.orca, { fetch: offline, root: root(), launch: failLaunch });
+    await settle();
+    const risky = { terminalId: 'term-1', text: 'git push --force origin main', enter: true };
+    const hook = f.sendHooks[0];
+    const result = await hook?.({ ...risky, inputKind: 'driving' });
+    assert.match(result?.deny ?? '', /^local-decider guard: force-push/);
+    const refusal = f.logs.find((m) => m.startsWith('local-decider: refused a terminal send: '));
+    assert.ok(refusal);
+    assert.doesNotMatch(refusal, /origin main/);
+    f.statusHandlers[0]?.({ terminalId: 'term-1' });
+    assert.equal(await hook?.({ ...risky, inputKind: 'driving' }), undefined);
   });
 });

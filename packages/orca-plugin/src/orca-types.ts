@@ -38,6 +38,19 @@ export interface HookContinue {
 
 export type LaunchBeforeResult = HookContinue | { readonly deny: string } | undefined;
 
+/** `terminal.send`: Orca, its CLI or a plugin is about to type text into a terminal. */
+export interface TerminalSendEvent {
+  readonly terminalId: string;
+  readonly text: string;
+  readonly enter: boolean;
+  readonly inputKind: 'driving' | 'orchestration' | 'launch';
+}
+
+/** `agent.status.changed`: an agent's status changed; `terminalId` names its terminal, if any. */
+export interface AgentStatusEvent {
+  readonly terminalId?: string;
+}
+
 export interface OrcaWorker {
   readonly hooks: {
     on(
@@ -51,6 +64,16 @@ export interface OrcaWorker {
         next: (event?: LaunchBeforeEvent) => HookContinue,
       ) => LaunchBeforeResult | Promise<LaunchBeforeResult>,
     ): Disposable;
+    on(
+      hook: 'terminal.send',
+      handler: (
+        event: TerminalSendEvent,
+      ) => { readonly deny: string } | undefined | Promise<{ readonly deny: string } | undefined>,
+    ): Disposable;
+  };
+  /** Absent in a host without worker events (and in the test fakes that do not need them). */
+  readonly events?: {
+    on(event: 'agent.status.changed', handler: (event: AgentStatusEvent) => void): Disposable;
   };
   readonly commands: {
     register(commandId: string, handler: (args: unknown) => unknown): Disposable;
