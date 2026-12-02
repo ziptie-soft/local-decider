@@ -1,5 +1,16 @@
 # Changelog
 
+## [3.3.0](https://github.com/ziptie-soft/local-decider/compare/core-v3.2.0...core-v3.3.0) (2026-12-02)
+
+
+### Features
+
+* **gateway:** decide a tool call once when several clients ask about it ([416394c](https://github.com/ziptie-soft/local-decider/commit/416394cbfc2317aebfb09f414dbfabad37987244))
+* **gateway:** decide an agent's turn once when two clients ask about it ([c7594db](https://github.com/ziptie-soft/local-decider/commit/c7594db4868c4d5b2158ad94bc205cdc70ecf9d4))
+* **gateway:** let one Orca routing preset name a model per agent ([7eaa357](https://github.com/ziptie-soft/local-decider/commit/7eaa357ba568e3b63cfbfa903d9dec1deb9083fd))
+* **orca-plugin:** add an Orca plugin that refuses risky Claude Code tool calls ([ebf0c1f](https://github.com/ziptie-soft/local-decider/commit/ebf0c1f755c0beb479f2e2e1b5bee67db3f7bc4f))
+* **orca-plugin:** share an agent's end-of-turn decision with its harness hooks ([2aac168](https://github.com/ziptie-soft/local-decider/commit/2aac168546e5446afebd78e2ffc4ad921b7b9c6a))
+
 ## [3.2.0](https://github.com/ziptie-soft/local-decider/compare/core-v3.1.0...core-v3.2.0) (2026-11-27)
 
 

@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.2.0](https://github.com/ziptie-soft/local-decider/compare/agent-plugin-v3.1.0...agent-plugin-v3.2.0) (2026-12-02)
+
+
+### Features
+
+* **gateway:** let one Orca routing preset name a model per agent ([7eaa357](https://github.com/ziptie-soft/local-decider/commit/7eaa357ba568e3b63cfbfa903d9dec1deb9083fd))
+
 ## [3.1.0](https://github.com/ziptie-soft/local-decider/compare/agent-plugin-v3.0.0...agent-plugin-v3.1.0) (2026-11-27)
 
 
