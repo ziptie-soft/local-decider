@@ -29,7 +29,8 @@ Only Claude Code waits for Orca's hook. Orca reports calls from other agents onl
 so the plugin skips them. Agents on SSH or WSL hosts are not hooked by Orca yet.
 
 `command-risk` ships in `shadow` mode, so until you switch it to `act` the model's verdicts are
-only logged, and only the guard refuses calls.
+only logged, and only the guard refuses calls. Use the **Enforce command-risk (act)** and
+**Record command-risk only (shadow)** commands to switch it (see below).
 
 ## Requirements
 
@@ -73,6 +74,11 @@ Orca shows what the plugin needs before enabling it:
 - `workspace:read` maps a workspace to its folder, to tell the policy which project a call belongs
   to.
 - `settings:own` reads the settings below.
+- A **local-decider** panel in the right sidebar (see Panel).
+
+An update that adds access or contributions, such as the panel and the two mode commands, asks for
+approval again before Orca enables it. The CLI reports `approval_stale` and exits with code 3; the
+app shows the dialog.
 
 ## Settings
 
@@ -80,25 +86,57 @@ The plugin's settings are on its page in Orca's plugin settings:
 
 | Setting | Default | Meaning |
 |---|---|---|
-| Mode | `guard` | `guard` checks calls; `off` turns the plugin off. |
-| When unsure | `pass` | What to do when the guard or the model would ask. `pass` leaves the call to Claude Code's prompt; `deny` refuses it. |
+| Mode | `guard` | `guard` refuses what the built-in guard flags and asks the gateway's `command-risk` decision; whether that decision can refuse is the gateway's mode. `off` turns the plugin off. |
+| When unsure | `pass` | What to do when a call can't be checked (a shell command too large or nested too deeply) or when the gateway's `command-risk`, in `act` mode, would ask. `pass` leaves it to Claude Code's prompt; `deny` refuses it. |
 | Gateway URL | empty | Empty uses the local gateway: its socket under `~/.local/share/local-decider/run/`, else `http://127.0.0.1:8765`. |
 | Decision timeout (ms) | `1500` | How long one decision may take, from 200 to 1700 ms. |
 | Start the gateway | on | Start an installed gateway when the plugin loads and the gateway is not running. |
+| Load the model when Orca starts | off | Load the gateway's model at start-up so the first decision is not cold. Needs a local gateway and its control token. |
 
 The bearer token, if your gateway needs one, comes from `LOCAL_DECIDER_TOKEN` in Orca's
 environment. It is sent only to https or loopback URLs, never logged and never stored in settings.
 The plugin installs a gateway only when `LOCAL_DECIDER_AUTOINSTALL=1` is set; read the risk in
 [security.md](../../docs/security.md) first.
 
+## Panel
+
+The **local-decider** panel sits in the right sidebar (the lightning-bolt icon). It talks to the
+gateway only through the plugin's worker, so it never sees a token. Its sections:
+
+- **Header:** the gateway's health and a Refresh button.
+- **Offline:** a Start button and the last launch message, when the gateway is not running.
+- **Gateway:** URL and transport, version, engine and model, latency, the last decision and last
+  start, with **Load model** and **Unload model** buttons.
+- **Command risk:** the gateway's mode (off, shadow or act) with an Apply button.
+- **Last 7 days:** decisions, enforced, actions, errors and latency, loaded on demand.
+- **This plugin:** the plugin's own settings, read-only. Change them in Settings → Plugins →
+  local-decider.
+- **More settings:** the CLI commands for engine choice, benchmarks, the binary variant and stats.
+
+Changing the mode or loading the model needs a local gateway and its control token. Without them
+the buttons are disabled and say why. **The mode switch is gateway-wide: it changes command-risk
+for every client of this gateway, including Claude Code hooks, Codex, pi and Paseo.**
+
 ## Status and commands
 
-The status bar shows `ld: guard` while the gateway answers. It shows `ld: offline`, `ld: down` or
-`ld: degraded` when the gateway doesn't, `ld: rejected` when it answers but refuses the plugin's
-calls (an old gateway, or a wrong token), and `ld: off` when the plugin is off. Clicking it runs
-**local-decider: Show status**, which lists the mode, the gateway and the last decision.
+The status bar shows `ld: guard` while the gateway answers, and `ld: guard+model` when the
+gateway runs `command-risk` in `act` mode, so the model's `deny` also refuses calls. It shows
+`ld: offline`, `ld: down` or `ld: degraded` when the gateway doesn't, `ld: rejected` when it
+answers but refuses the plugin's calls (an old gateway, or a wrong token), and `ld: off` when the
+plugin is off. Clicking it runs **local-decider: Show status**, which lists the mode, the gateway
+(with its `command-risk` mode, engine and model) and the last decision.
 **local-decider: Start the gateway** starts an installed gateway. Messages go to
 `orca plugin logs`.
+
+**local-decider: Enforce command-risk (act)** and **local-decider: Record command-risk only
+(shadow)** switch the gateway's `command-risk` mode. The switch is gateway-wide: it applies to
+every client of that gateway, not just Orca, and the gateway keeps it across restarts. It needs a
+local gateway and the control token the gateway keeps in its config directory
+(`~/.config/local-decider/control-token`); the plugin sends the token only over the Unix socket or
+to a loopback host, and never logs it. Against a remote gateway, switch the mode there.
+
+The plugin switches the base `command-risk` mode. That mode also governs an active
+`command-risk-binary` variant, which only supplies the questions, rules and thresholds.
 
 ## With the Claude Code plugin
 

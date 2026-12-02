@@ -17,6 +17,14 @@ orca plugin validate packages/orca-plugin
 pnpm --filter @ziptie-soft/orca-local-decider test
 ```
 
+The plugin reads the gateway's `control-token` file and sends it as the `x-local-decider-control`
+header, so the PR's CodeQL run reports `js/file-access-to-http` (medium) on
+`packages/orca-plugin/src/gateway.ts`. Dismiss it as "won't fix" with a comment like the one on
+alert #9: "Intended: the Orca plugin reads the gateway's private control-token and sends it only to
+a loopback gateway or over its Unix socket, for mode and engine changes. It is never logged or
+stored. See packages/orca-plugin/README.md." The `x-local-decider-client` version header can raise
+the same rule; alerts #30–32 are the precedent.
+
 ## Each release
 
 1. Merge the release-please PR. It bumps `version` in `packages/orca-plugin/package.json` and

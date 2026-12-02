@@ -38,5 +38,13 @@ export interface OrcaWorker {
   readonly host: {
     call(method: string, params?: unknown): Promise<unknown>;
   };
+  /** Absent in a host without panels (and in the test fakes that do not need them). */
+  readonly panels?: {
+    handle(
+      name: string,
+      handler: (input: unknown, context: { readonly signal: AbortSignal }) => unknown,
+    ): Disposable;
+    post(event: string, payload?: unknown): void;
+  };
   log(message: string): void;
 }

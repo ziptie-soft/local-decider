@@ -10,7 +10,7 @@ import { describe, it } from 'node:test';
 const root = join(import.meta.dirname, '..');
 
 function sourceFiles(path: string): string[] {
-  if (!statSync(path).isDirectory()) return path.endsWith('.ts') ? [path] : [];
+  if (!statSync(path).isDirectory()) return /\.tsx?$/.test(path) ? [path] : [];
   return readdirSync(path).flatMap((entry) => sourceFiles(join(path, entry)));
 }
 
@@ -21,7 +21,10 @@ describe('plugin sources', () => {
       const source = readFileSync(file, 'utf8');
       for (const match of source.matchAll(/\b(?:from|import)\s+'([^'.][^']*)'/g)) {
         const specifier = match[1] ?? '';
-        if (!specifier.startsWith('node:')) bare.add(specifier);
+        // The panel is transpiled by Orca, which supplies the `orca` module (and its JSX runtime).
+        const panel = file.startsWith(join(root, 'src', 'panel')) && file.endsWith('.tsx');
+        const orca = specifier === 'orca' || specifier === 'orca/jsx-runtime';
+        if (!specifier.startsWith('node:') && !(panel && orca)) bare.add(specifier);
       }
     }
     assert.deepEqual([...bare], []);

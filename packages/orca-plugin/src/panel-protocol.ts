@@ -1,0 +1,76 @@
+/**
+ * What the local-decider panel and the worker say to each other (`plugin.request`, `orca.panels`).
+ * Plain types and guards only, so the panel can import it. A token never appears here.
+ */
+import type { GatewayHealth, PolicyMode } from './gateway.ts';
+import type { AskAction, GateMode } from './settings.ts';
+import type { Health } from './status.ts';
+
+export const PANEL_REQUESTS = {
+  state: 'ld.state',
+  refresh: 'ld.refresh',
+  start: 'ld.start',
+  policyMode: 'ld.policy-mode',
+  engine: 'ld.engine',
+  stats: 'ld.stats',
+} as const;
+
+/** Posted by the worker whenever the status changes; the payload is a `PanelState`. */
+export const PANEL_CHANGED = 'ld.changed';
+
+export type ControlState = 'ok' | 'no-token' | 'remote';
+
+export interface PanelState {
+  readonly health: Health;
+  readonly mode: GateMode;
+  readonly askAction: AskAction;
+  readonly gatewayMode: PolicyMode | 'unknown';
+  readonly url: string;
+  readonly transport: 'socket' | 'tcp';
+  readonly control: ControlState;
+  readonly gateway?: GatewayHealth;
+  readonly lastDecision?: string;
+  readonly launch?: string;
+  readonly settings: {
+    readonly timeoutMs: number;
+    readonly autoStart: boolean;
+    readonly preloadModel: boolean;
+  };
+}
+
+/** The `command-risk` row of `GET /v1/stats`, cut down to what the panel shows. */
+export interface CommandRiskStats {
+  readonly decisions: number;
+  readonly enforced: number;
+  readonly actions: Readonly<Record<string, number>>;
+  readonly errors: number;
+  /** Decisions the gateway turned away because it was busy; 0 when the gateway does not say. */
+  readonly busy: number;
+  readonly p50Ms?: number;
+  readonly p95Ms?: number;
+}
+
+export interface ActionResult {
+  readonly ok: boolean;
+  readonly message: string;
+}
+
+export interface PolicyModeInput {
+  readonly mode: PolicyMode;
+}
+
+export interface EngineInput {
+  readonly action: 'load' | 'unload';
+}
+
+function isRecord(x: unknown): x is Record<string, unknown> {
+  return typeof x === 'object' && x !== null && !Array.isArray(x);
+}
+
+export function isPolicyModeInput(x: unknown): x is PolicyModeInput {
+  return isRecord(x) && (x['mode'] === 'off' || x['mode'] === 'shadow' || x['mode'] === 'act');
+}
+
+export function isEngineInput(x: unknown): x is EngineInput {
+  return isRecord(x) && (x['action'] === 'load' || x['action'] === 'unload');
+}
