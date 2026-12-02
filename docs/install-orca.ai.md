@@ -82,6 +82,8 @@ type a fingerprint yourself. The access is:
 - `workspace:read`: it maps a workspace to its folder.
 - `settings:own`: it reads its own settings.
 - A **local-decider** panel in the right sidebar.
+- Hooks on tool calls, agent launches and `terminal.send`: it also refuses a risky shell command
+  that Orca's CLI or another plugin types into a plain terminal.
 
 In the Orca app the same approval is a dialog. An update that adds access asks again
 (`approval_stale`, exit code 3).

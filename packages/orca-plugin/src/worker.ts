@@ -24,6 +24,7 @@ import type {
   LaunchBeforeEvent,
   LaunchBeforeResult,
   OrcaWorker,
+  TerminalSendEvent,
 } from './orca-types.ts';
 import { registerPanelApi, statsRow } from './panel-api.ts';
 import {
@@ -35,6 +36,7 @@ import {
   type PolicyModeInput,
 } from './panel-protocol.ts';
 import { createRouter, ROUTING_POLICY, type Router } from './routing.ts';
+import { createSendGuard, type SendGuard } from './send-guard.ts';
 import { DEFAULT_SETTINGS, parseSettings, type Settings } from './settings.ts';
 import {
   healthOf,
@@ -121,6 +123,9 @@ class Runtime {
   disposed = false;
   client: GatewayClient;
   readonly gate: Gate;
+  readonly sendGuard: SendGuard;
+  /** Terminals an agent runs in, from `agent.status.changed`. */
+  readonly agentTerminals = new Set<string>();
   readonly router: Router;
   readonly orca: OrcaWorker;
   readonly options: WorkerOptions;
@@ -141,6 +146,10 @@ class Runtime {
       now: options.now ?? Date.now,
       onReply: (reply) => this.onReply(reply),
     });
+    this.sendGuard = createSendGuard({
+      settings: () => this.settings,
+      isAgentTerminal: (id) => this.agentTerminals.has(id),
+    });
     this.router = createRouter({
       settings: () => this.settings,
       gateway: () => this.client,
@@ -158,6 +167,15 @@ class Runtime {
   ): Promise<LaunchBeforeResult> {
     const command = await this.router.route(event);
     return command === undefined ? undefined : next({ ...event, command });
+  }
+
+  /** `terminal.send`: refuse a risky shell command typed into a terminal; log only the reason. */
+  async onTerminalSend(event: TerminalSendEvent): Promise<{ readonly deny: string } | undefined> {
+    const result = await this.sendGuard.check(event);
+    if (result !== undefined) {
+      this.orca.log(`local-decider: refused a terminal send: ${result.deny}`);
+    }
+    return result;
   }
 
   onRoute(note: string): void {
@@ -374,6 +392,15 @@ class Runtime {
 let timer: NodeJS.Timeout | undefined;
 const disposables: Disposable[] = [];
 
+function trackAgentTerminals(orca: OrcaWorker, terminals: Set<string>): Disposable[] {
+  if (orca.events === undefined) return [];
+  return [
+    orca.events.on('agent.status.changed', (event) => {
+      if (typeof event.terminalId === 'string') terminals.add(event.terminalId);
+    }),
+  ];
+}
+
 /** Testable entry: `activate` with injected options. Returns the runtime for tests. */
 export function activateWith(orca: OrcaWorker, options: WorkerOptions = {}): Runtime {
   const rt = new Runtime(orca, options);
@@ -381,6 +408,8 @@ export function activateWith(orca: OrcaWorker, options: WorkerOptions = {}): Run
     { dispose: () => rt.dispose() },
     orca.hooks.on('agent.tool.before', (event) => rt.gate.check(event)),
     orca.hooks.on('agent.launch.before', (event, next) => rt.onLaunch(event, next)),
+    orca.hooks.on('terminal.send', (event) => rt.onTerminalSend(event)),
+    ...trackAgentTerminals(orca, rt.agentTerminals),
     orca.commands.register(STATUS_COMMAND, async () => {
       await rt.checkHealth();
       return statusReport(rt.state());

@@ -36,6 +36,17 @@ only logged, and only the guard refuses calls. Use the **Enforce command-risk (a
 `ls -la` as `ask`. With `act` plus **When unsure** = `deny`, those commands would be refused. With
 `pass`, they fall to Claude Code's own prompt.
 
+## Terminal sends
+
+The plugin also hooks Orca's `terminal.send` event, which fires when Orca, its CLI
+(`orca terminal send`) or a plugin is about to type text into a terminal. A person typing is never
+hooked. When the text is submitted (`enter`) as driving input, the plugin checks it against the same
+deterministic guard and refuses a hit, so a script or another agent cannot push a risky shell
+command into a terminal. The guard only checks: the model is not asked. Text that goes to a
+terminal an agent runs in, and orchestration or launch text, is a prompt for an agent and is
+skipped; the other hooks cover it. The plugin learns which terminals run an agent from
+`agent.status.changed`. **Mode** `off` turns this off too, and any failure passes the send.
+
 ## Routing
 
 The plugin also hooks Orca's `agent.launch.before` event. When Orca is about to start Claude Code
