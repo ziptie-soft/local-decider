@@ -32,6 +32,16 @@ export interface DecideCall {
   readonly agent?: boolean;
 }
 
+/** The agent turn a decision is about, so clients of one turn can share an engine answer. */
+export interface DecideTurn {
+  /**
+   * An opaque key for the agent turn this decision is about (for Orca, a hash of the pane key),
+   * `^[\w-]{1,128}$` like a call id. Requests with the same key and policy from different
+   * harnesses within a short window share one engine answer.
+   */
+  readonly key: string;
+}
+
 export interface DecideRequest {
   readonly harness: Harness;
   /** Harness session or agent id, for joining outcomes later. Never sent to the engine. */
@@ -42,6 +52,8 @@ export interface DecideRequest {
   readonly workspace?: { readonly cwd: string };
   /** The tool call this decision is about; the gateway keeps it for `GET /v1/calls/:id`. */
   readonly call?: DecideCall;
+  /** The agent turn this decision is about; ignored for sharing when `call` is set. */
+  readonly turn?: DecideTurn;
   /** Caps the effective mode at `policies.<id>.scopes.<scope>.mode` (default shadow). */
   readonly scope?: Scope;
   /** Models for savings stats (`provider/model`). Logged, never sent to the engine. */

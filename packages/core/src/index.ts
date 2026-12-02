@@ -22,6 +22,7 @@ export {
   type DecideCall,
   type DecideRequest,
   type DecideResponse,
+  type DecideTurn,
   type DecisionModels,
   type Harness,
   type LogRecord,
