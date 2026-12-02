@@ -1,5 +1,29 @@
 # Changelog
 
+## [3.5.0](https://github.com/ziptie-soft/local-decider/compare/local-decider-v3.4.0...local-decider-v3.5.0) (2026-12-02)
+
+
+### Features
+
+* **gateway:** decide a tool call once when several clients ask about it ([416394c](https://github.com/ziptie-soft/local-decider/commit/416394cbfc2317aebfb09f414dbfabad37987244))
+* **gateway:** decide an agent's turn once when two clients ask about it ([c7594db](https://github.com/ziptie-soft/local-decider/commit/c7594db4868c4d5b2158ad94bc205cdc70ecf9d4))
+* **gateway:** let one Orca routing preset name a model per agent ([7eaa357](https://github.com/ziptie-soft/local-decider/commit/7eaa357ba568e3b63cfbfa903d9dec1deb9083fd))
+* **orca-plugin:** add an Orca plugin that refuses risky Claude Code tool calls ([ebf0c1f](https://github.com/ziptie-soft/local-decider/commit/ebf0c1f755c0beb479f2e2e1b5bee67db3f7bc4f))
+* **orca-plugin:** route agent launches to a model tier ([7a6971d](https://github.com/ziptie-soft/local-decider/commit/7a6971d13aaacdd85331f327bcdabea7f11c39f8))
+
+
+### Bug Fixes
+
+* **gateway:** name the engine and model in use in the start-up banner ([2a1c070](https://github.com/ziptie-soft/local-decider/commit/2a1c0706c10178e92afa1b269f14cc369586fc52))
+* update vulnerable dependencies and stabilize checks ([bdc179a](https://github.com/ziptie-soft/local-decider/commit/bdc179a154b4ac5e203dbb7eb84f389680c0e486))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @ziptie-soft/local-decider-core bumped to 3.3.0
+
 ## [3.4.0](https://github.com/ziptie-soft/local-decider/compare/local-decider-v3.3.0...local-decider-v3.4.0) (2026-11-28)
 
 
