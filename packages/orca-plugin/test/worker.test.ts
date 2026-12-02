@@ -379,10 +379,10 @@ const routingAct: typeof fetch = async (url) => {
 };
 
 /** A gateway whose turn-outcome policy is in act mode. */
-const turnOutcomeAct: typeof fetch = async (url, init) =>
+const turnOutcomeAct: typeof fetch = async (url) =>
   (url instanceof Request ? url.url : String(url)).endsWith('/v1/policies')
     ? new Response(JSON.stringify([{ id: 'turn-outcome', mode: 'act' }]))
-    : routingAct(url, init);
+    : routingAct(url);
 
 const launch: LaunchBeforeEvent = {
   agent: 'claude',
@@ -417,7 +417,7 @@ describe('worker launch routing', () => {
     let decides = 0;
     const refusingRoutes: typeof fetch = async (url, init) => {
       if (init?.method === 'POST') decides += 1;
-      return routingAct(url, init).then((r) =>
+      return routingAct(url).then((r) =>
         init?.method === 'POST' ? new Response('{}', { status: 400 }) : r,
       );
     };
