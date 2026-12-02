@@ -161,7 +161,7 @@ function controllable(posts: string[]): typeof fetch {
           .mode;
       return new Response('{}');
     }
-    return answering(mode)(url, init);
+    return answering(mode)(url);
   };
 }
 
@@ -205,7 +205,7 @@ describe('worker commands and preload', () => {
     try {
       const throwing: typeof fetch = async (url, init) => {
         if (init?.method === 'POST') throw new Error('boom');
-        return answering()(url, init);
+        return answering()(url);
       };
       const f = fakeOrca({ preloadModel: true });
       f.orca.log = (m) => {
@@ -450,7 +450,7 @@ function turning(bodies: unknown[]): typeof fetch {
         ),
       );
     }
-    return answering()(url, init);
+    return answering()(url);
   };
 }
 
