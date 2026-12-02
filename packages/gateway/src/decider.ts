@@ -39,7 +39,7 @@ import {
 } from '@ziptie-soft/local-decider-core';
 import { randomUUID } from 'node:crypto';
 
-import { CallStore, type CallDecision } from './call-store.ts';
+import { callAnswerKey, CallAnswers, CallStore, type CallDecision } from './call-store.ts';
 import {
   addEngineCounters,
   DecisionCounters,
@@ -219,6 +219,8 @@ interface EngineResult {
   readonly queueMs?: number;
   /** The engine call's duration; absent unless the engine ran. */
   readonly engineMs?: number;
+  /** True when another request for the same tool call and policy supplied the answers. */
+  readonly shared?: boolean;
 }
 
 /** How a decision enters the engine queue. */
@@ -286,8 +288,13 @@ export class Decider {
   /** Lane retirements in progress by key, so a second request joins the first. */
   readonly #retiring = new Map<string, Promise<void>>();
   readonly #cache = new Map<string, CacheEntry>();
-  /** Engine calls running now by input hash; identical requests join instead of calling again. */
+  /**
+   * Engine calls running now, by input hash or `call:<policy>:<call id>`; identical requests, and
+   * requests for the same tool call under the same policy, join instead of calling again.
+   */
   readonly #inflight = new Map<string, SharedCall>();
+  /** Finished engine answers by tool call and policy, for a later client of the same call. */
+  readonly #callAnswers = new CallAnswers();
   readonly #precedent: PrecedentStore;
   /** Recent harness tool calls and what each policy decided for them. */
   readonly calls = new CallStore();
@@ -348,6 +355,7 @@ export class Decider {
   #invalidate(): void {
     this.#generation += 1;
     this.#cache.clear();
+    this.#callAnswers.clear();
     this.#inflight.clear();
   }
 
@@ -561,6 +569,7 @@ export class Decider {
     this.#lanes.set(PRIMARY_LANE, createLane(PRIMARY_LANE, next, this.#queueGraceMs));
     this.#generation += 1;
     this.#cache.clear();
+    this.#callAnswers.clear();
     this.#inflight.clear();
     return previous;
   }
@@ -842,7 +851,8 @@ export class Decider {
     );
     const admitted = admission(mode, policy, signal, request.budgetMs);
     const served = this.#routeFor(policyId, variant);
-    const result = await this.#answers(
+    const result = await this.#sharedAnswers(
+      callKeyOf(policyId, request),
       served,
       { state, questions },
       hash,
@@ -877,6 +887,7 @@ export class Decider {
       hash,
       stateTokens: Math.ceil(state.length / CHARS_PER_TOKEN),
       explain: explainFields(request.input, input, policy),
+      shared: sharedFields(result),
       ...(result.queueMs === undefined ? {} : { queueMs: result.queueMs }),
       ...(result.engineMs === undefined ? {} : { engineMs: result.engineMs }),
     });
@@ -974,6 +985,74 @@ export class Decider {
       tally,
       allows: tally.allows >= settings.minAllows && tally.denies === 0,
     };
+  }
+
+  /**
+   * The engine answers for a decision. A request with a call id shares them with every other
+   * request for the same tool call and policy (the same call seen by another client): it joins the
+   * running engine call or reuses the finished answers. Only the answers are shared; the caller
+   * still evaluates its own rules, guard, mode and `enforced`.
+   */
+  async #sharedAnswers(
+    callKey: string | undefined,
+    served: Served,
+    request: SystemOneRequest,
+    stateHash: string,
+    ttlSeconds: number,
+    admitted: Admission,
+  ): Promise<EngineResult> {
+    const { lane } = served;
+    if (callKey === undefined || lane === null) {
+      return this.#answers(served, request, stateHash, ttlSeconds, admitted);
+    }
+    const finished = this.#callAnswers.get(callKey);
+    if (finished !== undefined) {
+      return { answers: finished, latencyMs: 0, cached: true, shared: true };
+    }
+    const running = this.#inflight.get(callKey);
+    const generation = this.#generation;
+    const run = (signal: AbortSignal): Promise<EngineResult> =>
+      this.#answers(served, request, stateHash, ttlSeconds, { ...admitted, signal }).then(
+        (result) => {
+          this.#noteCallAnswers(callKey, result, generation);
+          return result;
+        },
+      );
+    if (running !== undefined) {
+      // A more urgent request runs on its own, as for identical states.
+      if (PRIORITY_RANK[admitted.priority] > PRIORITY_RANK[running.priority]) {
+        return run(admitted.signal);
+      }
+      const shared = await this.#join(running, admitted.signal);
+      // The call ran under the first caller's admission (budget, signal): a failure there is
+      // not this caller's. Unless its own signal fired, it asks the engine itself.
+      return shared.error === undefined || admitted.signal.aborted
+        ? asShared(shared)
+        : run(admitted.signal);
+    }
+    // The shared call has its own signal: it aborts only once every waiter has left.
+    const controller = new AbortController();
+    const call: SharedCall = {
+      hash: callKey,
+      priority: admitted.priority,
+      controller,
+      lane,
+      waiters: 0,
+      promise: run(controller.signal).finally(() => {
+        if (this.#inflight.get(callKey) === call) {
+          this.#inflight.delete(callKey);
+        }
+      }),
+    };
+    this.#inflight.set(callKey, call);
+    return this.#join(call, admitted.signal);
+  }
+
+  /** Keep a usable answer for the tool call's next client, unless the engine changed meanwhile. */
+  #noteCallAnswers(callKey: string, result: EngineResult, generation: number): void {
+    if (result.error === undefined && generation === this.#generation) {
+      this.#callAnswers.set(callKey, result.answers);
+    }
   }
 
   async #answers(
@@ -1314,6 +1393,7 @@ export class Decider {
       hash: string;
       stateTokens: number;
       explain: ExplainFields;
+      shared: Pick<ShadowRecord, 'sharedCall'>;
       queueMs?: number;
       engineMs?: number;
     },
@@ -1334,6 +1414,7 @@ export class Decider {
       rule: response.rule,
       cached: response.cached,
       ...state.explain,
+      ...state.shared,
       stateTokens: state.stateTokens,
       ...modelFields(request, response.action),
       answers: response.answers,
@@ -1402,6 +1483,30 @@ function admission(
   return mode === 'shadow'
     ? { signal: new AbortController().signal, priority: 'low' }
     : { signal, priority: policy.priority, ...(budgetMs === undefined ? {} : { budgetMs }) };
+}
+
+/** The key a tool call's engine answers are shared under; none without a call id. */
+function callKeyOf(policyId: string, request: DecideRequest): string | undefined {
+  return request.call === undefined ? undefined : callAnswerKey(policyId, request.call.id);
+}
+
+/**
+ * What a request that took another's engine call shows: no queue or engine time of its own, and
+ * `cached` unless the shared call failed.
+ */
+function asShared(result: EngineResult): EngineResult {
+  return {
+    answers: result.answers,
+    latencyMs: result.latencyMs,
+    cached: result.error === undefined,
+    shared: true,
+    ...(result.error === undefined ? {} : { error: result.error }),
+    ...(result.counter === undefined ? {} : { counter: result.counter }),
+  };
+}
+
+function sharedFields(result: EngineResult): Pick<ShadowRecord, 'sharedCall'> {
+  return result.shared === true ? { sharedCall: true } : {};
 }
 
 /** `scope`, `callId`, `permissionMode` and `subagent`, from the request's `scope` and `call`. */

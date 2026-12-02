@@ -432,6 +432,8 @@ function joinRecords(records: Iterable<LogRecord>, options: StatsOptions): Joine
       (record.verified === true ? usage : unverifiedUsage).push(record);
     } else if (
       !isProbeDecision(record) &&
+      // A request that reused another client's engine answer is the same tool call: count it once.
+      record.sharedCall !== true &&
       (options.scope === undefined || record.scope === options.scope)
     ) {
       const list = byPolicy.get(record.policy) ?? [];

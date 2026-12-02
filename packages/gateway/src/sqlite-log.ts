@@ -483,8 +483,8 @@ const DECISION_SQL = `INSERT INTO decision (
         state_tokens, action, enforced, engine, model, latency_ms, queue_ms,
         engine_ms, error, power, requested_model, routed_model, answers, truncated,
         rule, cached, precedent_allows, precedent_denies, redactions, rules_hash, tool,
-        model_source
-      ) VALUES (${Array.from({ length: 36 }, () => '?').join(', ')})`;
+        model_source, shared_call
+      ) VALUES (${Array.from({ length: 37 }, () => '?').join(', ')})`;
 
 function decisionParams(record: ShadowRecord): SqlValue[] {
   const extras = record as ShadowRecord & { readonly templateKey?: string };
@@ -519,6 +519,7 @@ function decisionParams(record: ShadowRecord): SqlValue[] {
     record.truncated === undefined ? null : JSON.stringify(record.truncated),
     ...explainParams(record),
     nullable(record.modelSource),
+    nullableBoolean(record.sharedCall),
   ];
 }
 
@@ -827,6 +828,8 @@ CREATE INDEX decision_call ON decision(call_id) WHERE call_id IS NOT NULL;
 `,
   // Per-decision models: which model answered. Rows written before it keep NULL (default/unknown).
   'ALTER TABLE decision ADD COLUMN model_source TEXT;',
+  // A decision that reused another client's engine answer for the same tool call (stats skip it).
+  'ALTER TABLE decision ADD COLUMN shared_call INTEGER;',
 ];
 
 function loadDatabase(): DatabaseConstructor {
@@ -1003,6 +1006,7 @@ function explainColumns(row: Row): DecisionExtras {
   const rulesHash = optionalText(row['rules_hash']);
   const tool = optionalText(row['tool']);
   const modelSource = modelSourceOf(row['model_source']);
+  const sharedCall = optionalNumber(row['shared_call']);
   return {
     ...(rule === undefined ? {} : { rule }),
     ...(cached === undefined ? {} : { cached: cached === 1 }),
@@ -1011,6 +1015,7 @@ function explainColumns(row: Row): DecisionExtras {
     ...(rulesHash === undefined ? {} : { rulesHash }),
     ...(tool === undefined ? {} : { tool }),
     ...(modelSource === undefined ? {} : { modelSource }),
+    ...(sharedCall === 1 ? { sharedCall: true } : {}),
   };
 }
 

@@ -95,7 +95,7 @@ describe('SqliteLog', () => {
           .all()
           .map((row) => row['name']);
         assert.ok(outcomeColumns.includes('claimed_source'));
-        assert.equal(pragma(file, 'user_version'), 7);
+        assert.equal(pragma(file, 'user_version'), 8);
       } finally {
         db.close();
       }
@@ -128,6 +128,18 @@ describe('SqliteLog', () => {
       assert.deepEqual(log.read(), [decision, verified, usage, unverifiedUsage]);
       assert.equal(log.findDecision(decision.decisionId)?.decisionId, decision.decisionId);
       assert.equal(log.findDecision('missing'), undefined);
+    } finally {
+      log.close();
+    }
+  });
+
+  it('round-trips sharedCall and leaves it absent on other rows', () => {
+    const log = tempLog();
+    try {
+      log.append(makeShadowRecord('shared', { sharedCall: true }));
+      log.append(makeShadowRecord('plain'));
+      assert.equal(log.findDecision('shared')?.sharedCall, true);
+      assert.ok(!('sharedCall' in (log.findDecision('plain') ?? {})));
     } finally {
       log.close();
     }
@@ -608,9 +620,9 @@ describe('SqliteLog', () => {
     new (sqlite().DatabaseSync)(file, { allowExtension: false }).close();
     assert.equal(pragma(file, 'user_version'), 0);
     SqliteLog.open(file).close();
-    assert.equal(pragma(file, 'user_version'), 7);
+    assert.equal(pragma(file, 'user_version'), 8);
     SqliteLog.open(file).close();
-    assert.equal(pragma(file, 'user_version'), 7);
+    assert.equal(pragma(file, 'user_version'), 8);
     const database = new (sqlite().DatabaseSync)(file, { allowExtension: false, readOnly: true });
     try {
       const names = database
@@ -710,10 +722,10 @@ describe('SqliteLog', () => {
       } finally {
         log.close();
       }
-      assert.equal(pragma(file, 'user_version'), 7);
+      assert.equal(pragma(file, 'user_version'), 8);
       const again = SqliteLog.open(file);
       again.close();
-      assert.equal(pragma(file, 'user_version'), 7);
+      assert.equal(pragma(file, 'user_version'), 8);
       const database = new (sqlite().DatabaseSync)(file, { allowExtension: false, readOnly: true });
       try {
         const columns = database

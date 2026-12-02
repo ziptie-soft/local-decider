@@ -1,4 +1,4 @@
-import type { Action, PermissionMode } from '@ziptie-soft/local-decider-core';
+import type { Action, Answers, PermissionMode } from '@ziptie-soft/local-decider-core';
 
 const CALL_STORE_MAX = 2000;
 const CALL_STORE_TTL_MS = 10 * 60 * 1000;
@@ -21,7 +21,56 @@ export interface CallRecord {
 interface Entry {
   permissionMode?: PermissionMode;
   decisions: Record<string, CallDecision>;
-  expires: number;
+}
+
+interface StoreOptions {
+  now?: () => number;
+  max?: number;
+  ttlMs?: number;
+}
+
+/** A least-recently-written map whose entries expire: 2000 entries and 10 minutes by default. */
+class TtlMap<V> {
+  readonly #entries = new Map<string, { readonly value: V; readonly expires: number }>();
+  readonly #now: () => number;
+  readonly #max: number;
+  readonly #ttlMs: number;
+
+  constructor(options: StoreOptions) {
+    this.#now = options.now ?? Date.now;
+    this.#max = options.max ?? CALL_STORE_MAX;
+    this.#ttlMs = options.ttlMs ?? CALL_STORE_TTL_MS;
+  }
+
+  get size(): number {
+    return this.#entries.size;
+  }
+
+  get(key: string): V | undefined {
+    const entry = this.#entries.get(key);
+    if (entry !== undefined && entry.expires <= this.#now()) {
+      this.#entries.delete(key);
+      return undefined;
+    }
+    return entry?.value;
+  }
+
+  /** Store `value`; the newest write refreshes the entry's TTL and evicts the oldest over the cap. */
+  set(key: string, value: V): void {
+    this.#entries.delete(key);
+    this.#entries.set(key, { value, expires: this.#now() + this.#ttlMs });
+    while (this.#entries.size > this.#max) {
+      const oldest = this.#entries.keys().next().value;
+      if (oldest === undefined) {
+        break;
+      }
+      this.#entries.delete(oldest);
+    }
+  }
+
+  clear(): void {
+    this.#entries.clear();
+  }
 }
 
 /**
@@ -30,15 +79,10 @@ interface Entry {
  * Never persisted: the shadow log is the durable record.
  */
 export class CallStore {
-  readonly #entries = new Map<string, Entry>();
-  readonly #now: () => number;
-  readonly #max: number;
-  readonly #ttlMs: number;
+  readonly #entries: TtlMap<Entry>;
 
-  constructor(options: { now?: () => number; max?: number; ttlMs?: number } = {}) {
-    this.#now = options.now ?? Date.now;
-    this.#max = options.max ?? CALL_STORE_MAX;
-    this.#ttlMs = options.ttlMs ?? CALL_STORE_TTL_MS;
+  constructor(options: StoreOptions = {}) {
+    this.#entries = new TtlMap(options);
   }
 
   get size(): number {
@@ -52,25 +96,16 @@ export class CallStore {
     decision: CallDecision,
     permissionMode?: PermissionMode,
   ): void {
-    const previous = this.#live(id);
+    const previous = this.#entries.get(id);
     const mode = permissionMode ?? previous?.permissionMode;
-    this.#entries.delete(id);
     this.#entries.set(id, {
       decisions: { ...previous?.decisions, [policyId]: decision },
-      expires: this.#now() + this.#ttlMs,
       ...(mode === undefined ? {} : { permissionMode: mode }),
     });
-    while (this.#entries.size > this.#max) {
-      const oldest = this.#entries.keys().next().value;
-      if (oldest === undefined) {
-        break;
-      }
-      this.#entries.delete(oldest);
-    }
   }
 
   get(id: string): CallRecord | undefined {
-    const entry = this.#live(id);
+    const entry = this.#entries.get(id);
     if (entry === undefined) {
       return undefined;
     }
@@ -79,13 +114,34 @@ export class CallStore {
       decisions: entry.decisions,
     };
   }
+}
 
-  #live(id: string): Entry | undefined {
-    const entry = this.#entries.get(id);
-    if (entry !== undefined && entry.expires <= this.#now()) {
-      this.#entries.delete(id);
-      return undefined;
-    }
-    return entry;
+/**
+ * Engine answers by `call:<policyId>:<call id>` (same LRU, cap and TTL as {@link CallStore}), so
+ * a second client asking about the same tool call under the same policy reuses the first one's
+ * answers instead of running the model again.
+ */
+export class CallAnswers {
+  readonly #answers: TtlMap<Answers>;
+
+  constructor(options: StoreOptions = {}) {
+    this.#answers = new TtlMap(options);
   }
+
+  get(key: string): Answers | undefined {
+    return this.#answers.get(key);
+  }
+
+  set(key: string, answers: Answers): void {
+    this.#answers.set(key, answers);
+  }
+
+  clear(): void {
+    this.#answers.clear();
+  }
+}
+
+/** The key one tool call's engine answers are shared under. */
+export function callAnswerKey(policyId: string, callId: string): string {
+  return `call:${policyId}:${callId}`;
 }
