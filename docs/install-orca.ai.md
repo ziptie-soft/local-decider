@@ -1,0 +1,158 @@
+# Install local-decider for Orca (guide for AI agents)
+
+You are an agent installing local-decider for a user who runs [Orca](https://onorca.dev). Follow
+the steps in order and skip a step whose check already passes. Commands are fish-compatible. Steps
+marked **Ask the user first** need the user's explicit yes. If a step's check fails twice, stop and
+report the output to the user.
+
+The Orca plugin checks every Claude Code tool call made in an Orca terminal before it runs, and
+refuses the risky ones. It can only refuse a call, never approve one, and it lets every call through
+when the gateway is down or slow. Calls from other agents (Codex, pi) are not checked by this
+plugin: Orca reports them only after they run.
+
+## 0. Check what is already installed
+
+```sh
+local-decider --version
+local-decider gateway status
+orca plugin list --json
+```
+
+Inside an Orca terminal the `orca` command is Orca's CLI. Outside Orca on Linux, use `orca-ide`:
+there, a bare `orca` usually starts the GNOME screen reader.
+
+## 1. Prerequisites
+
+- Orca 1.4.248 or newer (Help → About, or `orca status --json`).
+- Node >= 24.15 and npm on `PATH` for the gateway:
+
+  ```sh
+  node --version
+  npm --version
+  ```
+
+  If Node is missing or older, suggest installing it with [mise](https://mise.jdx.dev)
+  (`mise use -g node`). **Ask the user first.**
+
+## 2. Install the gateway
+
+**Ask the user first** (global npm install):
+
+```sh
+npm install --global @ziptie-soft/local-decider
+local-decider --version
+```
+
+The plugin identifies itself to the gateway as the `orca` harness, which needs a gateway released
+after 3.4.0. With 3.4.0 or older only the built-in guard works, and the status bar shows
+`ld: rejected`. Upgrade with the same `npm install` command.
+
+## 3. Install an engine
+
+Follow [setup-engines.ai.md](setup-engines.ai.md). Come back here when its final check passes.
+
+## 4. Start the gateway
+
+```sh
+local-decider gateway start
+local-decider gateway status
+```
+
+The plugin also starts an installed gateway when it loads (the **Start the gateway** setting).
+
+## 5. Install the Orca plugin
+
+The plugin runs its own code in Orca, so Orca asks for approval. **Ask the user first.**
+
+```sh
+orca plugin install ziptie-soft/local-decider
+```
+
+Until the first release is out, install from `master` instead:
+
+```sh
+orca plugin install https://github.com/ziptie-soft/local-decider/tree/master/packages/orca-plugin
+```
+
+The CLI stops with `approval_required` and prints the same command with `--approve <fingerprint>`.
+Show the user the access it lists and run the printed command only after they agree. Never
+type a fingerprint yourself. The access is:
+
+- `trusted-worker`: it runs its own code in a worker.
+- `workspace:read`: it maps a workspace to its folder.
+- `settings:own`: it reads its own settings.
+- A **local-decider** panel in the right sidebar.
+
+In the Orca app the same approval is a dialog. An update that adds access asks again
+(`approval_stale`, exit code 3).
+
+If Claude Code also loads the local-decider Claude Code plugin, each call is checked twice. Tell
+the user to pick one: this plugin covers Claude Code in Orca terminals only, the Claude Code plugin
+covers it everywhere.
+
+## 6. Set it up
+
+The settings are under **Settings → Plugins → local-decider**:
+
+| Setting | Default | When to change it |
+|---|---|---|
+| Mode | `guard` | `off` turns the plugin off. |
+| When unsure | `pass` | `deny` refuses calls that can't be checked, and calls the model would ask about in `act` mode. |
+| Status bar item | `problems` | `always` shows an icon while all is well; `off` hides the item. The panel and commands work in every mode. |
+| Gateway URL | empty | Leave empty for the local gateway. Set it only for a remote gateway. |
+| Decision timeout (ms) | `1500` | 200–1700. Lower it if a slow model makes agents wait. |
+| Start the gateway | on | Turn off if the gateway runs as a service you manage. |
+| Load the model when Orca starts | off | Turn on so the first decision isn't slow. A cold model can exceed Orca's 2 s hook limit, and the call then passes unchecked. |
+
+For a remote gateway that needs a bearer token, set `LOCAL_DECIDER_TOKEN` in Orca's environment.
+Never put a token in a setting.
+
+`command-risk` starts in `shadow`: the model's verdicts are only logged, and only the built-in guard
+refuses calls. To let the model refuse calls too, the user switches it to `act` in one of three
+ways:
+
+- the **local-decider** panel: open the lightning-bolt icon in the right sidebar, then Command
+  risk → act → Apply;
+- the command palette: **local-decider: Enforce command-risk (act)**;
+- the CLI: `local-decider policies mode command-risk act`.
+
+**Keep When unsure on `pass` with `act`.** The reference model can rate harmless commands such as
+`ls -la` as `ask`. With `act` plus When unsure = `deny`, those commands would be refused.
+
+**Ask the user first.** The switch is gateway-wide: it applies to every client of this gateway
+(Claude Code hooks, Codex, pi, Paseo), and the gateway keeps it across restarts. Suggest a week in
+`shadow` first (see [install.md](install.md#your-first-week)).
+
+## 7. Verify
+
+```sh
+orca plugin list --json
+local-decider gateway status
+orca plugin logs ziptie-soft.local-decider
+```
+
+- The plugin shows in the list as enabled.
+- In the default `problems` mode the status bar item stays hidden while all is well and appears
+  (`ld: offline`, `ld: rejected` and so on) only on a problem. With the Status bar item setting on
+  `always` it shows an icon alone while all is well: green in `shadow`, accent-coloured in `act`.
+  Hover it for the `command-risk` mode.
+- Clicking the status bar item runs **local-decider: Show status**, which lists the gateway, its
+  `command-risk` mode, the engine and the last decision.
+
+## 8. Troubleshooting
+
+| Status bar | Likely cause | What to do |
+|---|---|---|
+| `ld: offline` / `ld: down` | Gateway not running | `local-decider gateway start`, or the panel's Start button |
+| `ld: degraded` | Engine not loaded or failing | [setup-engines.ai.md](setup-engines.ai.md), then `local-decider gateway status` |
+| `ld: rejected` | Gateway 3.4.0 or older, or a wrong token | Upgrade the gateway (step 2); check `LOCAL_DECIDER_TOKEN` |
+| item hidden | Normal while all is well, or Mode is `off`, or Status bar item is `off` | Set Status bar item to `always` to see it |
+| Panel buttons disabled | Remote gateway, or no control token | Mode changes and model loading need a local gateway; use the CLI on the gateway's host |
+
+Logs: `orca plugin logs ziptie-soft.local-decider`, and `~/.local/share/local-decider/logs/`.
+Details: [Orca plugin README](../packages/orca-plugin/README.md).
+
+## 9. Tell the user
+
+Only the built-in guard refuses calls until `command-risk` is in `act`. Point them to the panel to
+watch decisions, and to [install.md](install.md#your-first-week) ("Your first week").

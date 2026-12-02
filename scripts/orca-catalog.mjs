@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Lists the Orca plugin's committed HEAD in the root orca-catalog.json, newest release first.
 // Run after the release commit of packages/orca-plugin is on master (a squash merge changes the
-// SHA), then commit orca-catalog.json and tag that commit vX.Y.Z (docs/publish-orca.md).
+// SHA), then commit orca-catalog.json and tag that commit vX.Y.Z (see the maintainer notes).
 // The entry's `source`, `description` and `categories` are rewritten each run; only `releases` is kept.
 // Needs the `orca` CLI (`ORCA_CLI` overrides its path). Offline: `release-entry` only reads Git.
 import { execFileSync } from 'node:child_process';

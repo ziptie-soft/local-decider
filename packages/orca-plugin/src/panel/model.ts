@@ -63,13 +63,39 @@ export function modeOptions(): readonly ModeOption[] {
 const CONTROL_REASONS: Readonly<Record<ControlState, string | undefined>> = {
   'ok': undefined,
   'no-token': 'Needs the local control token. Run `local-decider gateway ensure` on this machine.',
-  'remote':
-    'Needs a local gateway. Run `local-decider policies mode command-risk act` on the gateway host.',
+  'remote': 'Needs a local gateway: run the local-decider CLI on the gateway host.',
 };
 
 /** Why control buttons are disabled, or undefined when they are not. */
 export function controlReason(control: ControlState): string | undefined {
   return CONTROL_REASONS[control];
+}
+
+const OFFLINE_REASON = 'gateway offline';
+
+/**
+ * Why the engine and mode buttons are disabled: the control reason, else `gateway offline`, else
+ * undefined.
+ */
+export function actionReason(state: PanelState): string | undefined {
+  return controlReason(state.control) ?? (state.health === 'offline' ? OFFLINE_REASON : undefined);
+}
+
+/**
+ * The mode the radio shows: the person's pick, else the gateway's mode. Nothing when the mode is
+ * unknown or control is not `ok`, so the radio never claims a mode it cannot know.
+ */
+export function pickedMode(state: PanelState, picked: PolicyMode | null): PolicyMode | undefined {
+  if (picked !== null) return picked;
+  if (state.control !== 'ok' || state.gatewayMode === 'unknown') return undefined;
+  return state.gatewayMode;
+}
+
+/** What the Offline callout offers: a Start button only for a gateway this machine can start. */
+export function offlineStart(state: PanelState): { canStart: boolean; note?: string } {
+  return state.control === 'remote'
+    ? { canStart: false, note: 'Remote gateways are started on their host.' }
+    : { canStart: true };
 }
 
 export function modeLine(mode: PolicyMode | 'unknown'): string {

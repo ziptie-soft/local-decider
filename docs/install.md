@@ -402,6 +402,17 @@ LOCAL_DECIDER_PI_MODE=approve pi    # optional: ask before tool calls
 
 Details: [pi extension README](../packages/pi-plugin/README.md).
 
+**Orca.** The plugin checks Claude Code tool calls in Orca terminals and refuses risky ones. Orca
+asks you to approve its access; the CLI prints the command to run with `--approve`.
+
+```sh
+orca plugin install ziptie-soft/local-decider
+```
+
+Configure it in **Settings → Plugins → local-decider** and switch `command-risk` between `shadow`
+and `act` in the **local-decider** sidebar panel. Step by step:
+[install-orca.ai.md](install-orca.ai.md). Details: [Orca plugin README](../packages/orca-plugin/README.md).
+
 ## Verify it works
 
 ```sh

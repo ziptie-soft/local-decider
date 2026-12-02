@@ -50,8 +50,6 @@
     "statusBarItems": [
       {
         "id": "status",
-        "text": "ld",
-        "icon": "zap",
         "tooltip": "local-decider",
         "command": "local-decider.status"
       }
@@ -74,6 +72,15 @@
         "default": "pass",
         "enum": ["pass", "deny"],
         "enumLabels": ["Pass to Claude Code", "Refuse"]
+      },
+      {
+        "key": "statusBar",
+        "title": "Status bar item",
+        "description": "When the local-decider item shows in the status bar. The panel and the commands work in every mode.",
+        "type": "string",
+        "default": "problems",
+        "enum": ["problems", "always", "off"],
+        "enumLabels": ["Only on a problem", "Always (icon)", "Never"]
       },
       {
         "key": "gatewayUrl",
