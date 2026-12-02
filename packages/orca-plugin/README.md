@@ -168,7 +168,7 @@ The plugin offers the gateway's MCP server to the agents Orca launches. Orca lis
 
 The server needs `local-decider` on the agent's `PATH` and a running gateway. To turn it off, switch
 the `local-decider` entry off in Orca's Settings → MCP servers. The plugin's own checks are
-unaffected.
+unaffected. [docs/mcp.md](../../docs/mcp.md) describes the tools, their inputs and results.
 
 ## Settings
 
