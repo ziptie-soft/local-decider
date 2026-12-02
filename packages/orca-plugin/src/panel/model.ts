@@ -173,6 +173,15 @@ function on(flag: boolean): string {
   return flag ? 'on' : 'off';
 }
 
+/** The end-of-turn setting, and what the gateway's `turn-outcome` mode makes of it. */
+function turnOutcomeValue(state: PanelState): string {
+  if (state.settings.turnOutcome === 'off') return 'off';
+  const mode = state.turnOutcomeMode;
+  if (mode === 'act') return 'on (gateway turn-outcome act: notifications shown)';
+  if (mode === 'shadow') return 'on (gateway turn-outcome shadow: recorded, not shown)';
+  return mode === 'off' ? 'on (gateway turn-outcome off)' : 'on';
+}
+
 /** The read-only "This plugin" rows. */
 export function pluginRows(state: PanelState): Row[] {
   return [
@@ -182,6 +191,6 @@ export function pluginRows(state: PanelState): Row[] {
     { label: 'Start the gateway', value: on(state.settings.autoStart) },
     { label: 'Load the model at start-up', value: on(state.settings.preloadModel) },
     { label: 'Routing', value: routingValue(state) },
-    { label: 'End of turn', value: on(state.settings.turnOutcome === 'on') },
+    { label: 'End of turn', value: turnOutcomeValue(state) },
   ];
 }

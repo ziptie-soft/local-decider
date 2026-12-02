@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
+import { BREAKER_MS } from '../src/breaker.ts';
 import type { DecideReply, PolicyMode } from '../src/gateway.ts';
 import type { LaunchBeforeEvent } from '../src/orca-types.ts';
 import { createRouter, ROUTE_BUDGET_MS, targetFor, type Router } from '../src/routing.ts';
@@ -34,6 +35,7 @@ interface Rig {
   readonly router: Router;
   readonly gw: ReturnType<typeof fakeGateway>;
   readonly notes: string[];
+  readonly replies: DecideReply[];
 }
 
 function rig(
@@ -44,6 +46,7 @@ function rig(
 ): Rig {
   const gw = fakeGateway(reply);
   const notes: string[] = [];
+  const replies: DecideReply[] = [];
   const router = createRouter({
     settings: () => ({ ...DEFAULT_SETTINGS, ...settings }),
     gateway: () => gw,
@@ -51,8 +54,9 @@ function rig(
     routingMode: () => mode,
     now,
     onRoute: (n) => notes.push(n),
+    onReply: (r) => replies.push(r),
   });
-  return { router, gw, notes };
+  return { router, gw, notes, replies };
 }
 
 async function settle(): Promise<void> {
@@ -145,6 +149,46 @@ describe('routing in act mode', () => {
       out,
       "codex '-m' 'gpt-6.1-sol' '-c' 'model_reasoning_effort=high' 'Design the cache'",
     );
+  });
+});
+
+describe('the act-mode breaker', () => {
+  it('skips routing for BREAKER_MS after a route timed out, then asks again', async () => {
+    const clock = { t: 1000 };
+    const { router, gw, notes, replies } = rig(null, 'act', {}, () => clock.t);
+    assert.equal(await router.route(launchEvent()), undefined);
+    assert.equal(gw.calls.length, 1);
+    assert.deepEqual(replies, [null]);
+    clock.t += BREAKER_MS - 1;
+    assert.equal(await router.route(launchEvent()), undefined);
+    assert.equal(gw.calls.length, 1);
+    assert.equal(replies.length, 1);
+    assert.equal(notes.at(-1), 'skipped: the gateway failed a recent decision');
+    clock.t += 2;
+    assert.equal(await router.route(launchEvent()), undefined);
+    assert.equal(gw.calls.length, 2);
+  });
+
+  it('opens on a refusal, and reports every act reply', async () => {
+    const refused = rig({ rejected: 503 });
+    await refused.router.route(launchEvent());
+    await refused.router.route(launchEvent());
+    assert.equal(refused.gw.calls.length, 1);
+    assert.deepEqual(refused.replies, [{ rejected: 503 }]);
+    const ok = rig(routed());
+    await ok.router.route(launchEvent());
+    await ok.router.route(launchEvent());
+    assert.equal(ok.gw.calls.length, 2);
+    assert.equal(ok.replies.length, 2);
+  });
+
+  it('does not slow shadow routing, which never trips it', async () => {
+    const { router, gw, replies } = rig(null, 'shadow');
+    await router.route(launchEvent());
+    await router.route(launchEvent());
+    await settle();
+    assert.equal(gw.calls.length, 2);
+    assert.deepEqual(replies, []);
   });
 });
 

@@ -155,6 +155,33 @@ describe('withModel and withEffort', () => {
     assert.ok(out.endsWith("'--' 'Fix the bug'"));
   });
 
+  it('reads --model=x and --effort=x as the requested model', () => {
+    const claude = launch('claude', "claude '--model=opus' '--effort=low' '--' 'Fix it'");
+    assert.equal(modelOf(claude), 'opus');
+    const codex = launch('codex', "codex '--model=gpt-6-luna' 'Fix it'");
+    assert.equal(modelOf(codex), 'gpt-6-luna');
+    assert.equal(promptOf(codex), 'Fix it');
+    const last = launch('claude', "claude '--model' 'haiku' '--model=opus' '--' 'Fix it'");
+    assert.equal(modelOf(last), 'opus');
+  });
+
+  it('replaces a --model=x and --effort=x word in place, without a second flag', () => {
+    const l = launch('claude', "claude '--model=opus' '--effort=low' '--' 'Fix it'");
+    assert.equal(
+      joinCommand(withEffort(withModel(l, 'haiku'), 'high').words),
+      "claude '--model=haiku' '--effort=high' '--' 'Fix it'",
+    );
+    assert.equal(
+      joinCommand(withModel(launch('codex', "codex '--model=gpt-6' 'Fix it'"), 'gpt-6-luna').words),
+      "codex '--model=gpt-6-luna' 'Fix it'",
+    );
+  });
+
+  it('does not read -m=x or a longer flag name as the model', () => {
+    assert.equal(parseLaunch('codex', "codex '-m=gpt-6' 'Fix it'"), null);
+    assert.equal(modelOf(launch('claude', "claude '--model-x=a' '--' 'Fix it'")), undefined);
+  });
+
   it('does not take a flag inside the prompt for a model flag', () => {
     const l = launch('claude', "claude '--' '--model'");
     assert.equal(modelOf(l), undefined);

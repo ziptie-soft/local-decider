@@ -3,10 +3,11 @@
  * as usual), so the plugin never approves anything: it denies what the deterministic guard or an
  * enforced `command-risk` decision refuses, and passes everything else. Any failure passes, and a
  * gateway that did not answer or refused the call is
- * left alone for `BREAKER_MS` so agents are not slowed by it.
+ * left alone for the breaker's back-off so agents are not slowed by it.
  */
 import { createHash } from 'node:crypto';
 
+import { createBreaker } from './breaker.ts';
 import { CALL_ID } from './core/ids.ts';
 import { capInput } from './core/input-cap.ts';
 import { projectLabel } from './core/permission-input.ts';
@@ -31,7 +32,6 @@ const HOOK_BUDGET_MS = 1800;
 const MIN_DECIDE_MS = 150;
 /** Longest wait for the workspace path before deciding without it. */
 const CWD_TIMEOUT_MS = 200;
-export const BREAKER_MS = 30_000;
 
 /** Tools the Claude Code PreToolUse hook gates (`plugins/local-decider/hooks/hooks.json`). */
 const GATED_TOOLS = new Set(['Bash', 'Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
@@ -118,7 +118,7 @@ function decisionResult(decision: Decision, settings: Settings): ToolBeforeResul
 }
 
 export function createGate(deps: GateDeps): Gate {
-  let openUntil = 0;
+  const breaker = createBreaker(deps.now);
 
   async function decide(
     event: ToolBeforeEvent,
@@ -129,7 +129,7 @@ export function createGate(deps: GateDeps): Gate {
     const left = Math.min(settings.timeoutMs, HOOK_BUDGET_MS - (deps.now() - started));
     if (left < MIN_DECIDE_MS) return undefined;
     const reply = await deps.gateway().decide(POLICY, decideBody(event, cwd), left);
-    if (!isDecision(reply)) openUntil = deps.now() + BREAKER_MS;
+    if (!isDecision(reply)) breaker.trip();
     deps.onReply?.(reply);
     return isDecision(reply) ? decisionResult(reply, settings) : undefined;
   }
@@ -142,11 +142,11 @@ export function createGate(deps: GateDeps): Gate {
       const command = commandOf(event);
       const hit = command === undefined ? null : guardHit(command);
       if (hit !== null) return guardResult(hit, settings);
-      if (started < openUntil) return undefined;
+      if (breaker.isOpen(started)) return undefined;
       return decide(event, settings, started);
     },
     reset() {
-      openUntil = 0;
+      breaker.reset();
     },
   };
 }

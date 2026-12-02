@@ -7,6 +7,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+import { addBounded } from './bounded.ts';
 import { createGate, type Gate } from './gate.ts';
 import {
   createGatewayClient,
@@ -47,7 +48,7 @@ import {
   type Health,
   type StatusState,
 } from './status.ts';
-import { createTurnWatcher, type TurnWatcher } from './turn-outcome.ts';
+import { createTurnWatcher, TURN_POLICY, type TurnWatcher } from './turn-outcome.ts';
 import { createWorkspacePaths } from './workspaces.ts';
 
 export const STATUS_ITEM = 'status';
@@ -115,6 +116,7 @@ class Runtime {
   health: Health = 'unknown';
   gatewayMode: PolicyMode | 'unknown' = 'unknown';
   routingMode: PolicyMode | 'unknown' = 'unknown';
+  turnOutcomeMode: PolicyMode | 'unknown' = 'unknown';
   lastRoute: string | undefined;
   gateway: GatewayHealth | undefined;
   lastDecision: string | undefined;
@@ -159,6 +161,7 @@ class Runtime {
       routingMode: () => (this.health === 'offline' ? 'off' : this.routingMode),
       now: options.now ?? Date.now,
       onRoute: (note) => this.onRoute(note),
+      onReply: (reply) => this.onReply(reply),
     });
     this.turns = createTurnWatcher({
       settings: () => this.settings,
@@ -237,6 +240,7 @@ class Runtime {
       askAction: this.settings.askAction,
       gatewayMode: this.health === 'offline' ? 'unknown' : this.gatewayMode,
       routingMode: this.health === 'offline' ? 'unknown' : this.routingMode,
+      turnOutcomeMode: this.health === 'offline' ? 'unknown' : this.turnOutcomeMode,
       url: this.settings.url,
       transport: socket ? 'socket' : 'tcp',
       control: this.client.control(),
@@ -340,9 +344,10 @@ class Runtime {
     this.gateway = gateway ?? undefined;
     this.health = polledHealth(healthOf(gateway?.status ?? null), this.health);
     if (gateway !== null) {
-      [this.gatewayMode, this.routingMode] = await Promise.all([
+      [this.gatewayMode, this.routingMode, this.turnOutcomeMode] = await Promise.all([
         this.client.policyMode(POLICY, HEALTH_TIMEOUT_MS),
         this.client.policyMode(ROUTING_POLICY, HEALTH_TIMEOUT_MS),
+        this.client.policyMode(TURN_POLICY, HEALTH_TIMEOUT_MS),
       ]);
     }
     if (this.health !== 'offline') this.gate.reset();
@@ -408,7 +413,7 @@ function trackAgentTerminals(orca: OrcaWorker, rt: Runtime): Disposable[] {
   if (orca.events === undefined) return [];
   return [
     orca.events.on('agent.status.changed', (event) => {
-      if (typeof event.terminalId === 'string') rt.agentTerminals.add(event.terminalId);
+      if (typeof event.terminalId === 'string') addBounded(rt.agentTerminals, event.terminalId);
       rt.turns.onStatus(event);
     }),
   ];

@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { BREAKER_MS, callIdOf, createGate, decideBody, isGated, type Gate } from '../src/gate.ts';
+import { BREAKER_MS } from '../src/breaker.ts';
+import { callIdOf, createGate, decideBody, isGated, type Gate } from '../src/gate.ts';
 import type { DecideReply, GatewayClient } from '../src/gateway.ts';
 import { DEFAULT_SETTINGS, type Settings } from '../src/settings.ts';
 import { decision, event, fakeGateway } from './fixtures.ts';

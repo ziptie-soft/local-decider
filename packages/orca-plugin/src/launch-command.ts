@@ -169,22 +169,44 @@ export function promptOf(launch: Launch): string {
   return launch.words[launch.slot.index]?.value ?? '';
 }
 
-/** The index of the value after one of `flags` (the last one wins, as in the CLIs), or -1. */
-function valueIndex(words: readonly Word[], end: number, flags: ReadonlySet<string>): number {
-  let found = -1;
-  for (let i = 1; i < end - 1; i += 1) {
-    if (flags.has(words[i]?.value ?? '')) found = i + 1;
+/** Where an option's value is: its word, and the option's name when it is written `--name=value`. */
+interface ValueSlot {
+  readonly index: number;
+  readonly inline: string | undefined;
+}
+
+/** The slot of the last one of `flags` before `end` (as in the CLIs), or null. */
+function valueSlot(
+  words: readonly Word[],
+  end: number,
+  flags: ReadonlySet<string>,
+): ValueSlot | null {
+  let found: ValueSlot | null = null;
+  for (let i = 1; i < end; i += 1) {
+    const text = words[i]?.value ?? '';
+    const eq = text.startsWith('--') ? text.indexOf('=') : -1;
+    if (flags.has(text) && i < end - 1) found = { index: i + 1, inline: undefined };
+    else if (eq > 0 && flags.has(text.slice(0, eq)))
+      found = { index: i, inline: text.slice(0, eq) };
   }
   return found;
 }
 
-/** The index of the last `-c model_reasoning_effort=…` value before `end`, or -1. */
-function effortIndex(words: readonly Word[], end: number): number {
-  let found = -1;
+/** The value in `slot`: the word, or what follows `=` in a `--name=value` word. */
+function valueIn(words: readonly Word[], slot: ValueSlot): string | undefined {
+  const text = words[slot.index]?.value;
+  return slot.inline === undefined ? text : text?.slice(slot.inline.length + 1);
+}
+
+/** The slot of the last `-c model_reasoning_effort=…` value before `end`, or null. */
+function effortSlot(words: readonly Word[], end: number): ValueSlot | null {
+  let found: ValueSlot | null = null;
   for (let i = 1; i < end - 1; i += 1) {
     const flag = words[i]?.value ?? '';
     const value = words[i + 1]?.value ?? '';
-    if ((flag === '-c' || flag === '--config') && value.startsWith(`${EFFORT_KEY}=`)) found = i + 1;
+    if ((flag === '-c' || flag === '--config') && value.startsWith(`${EFFORT_KEY}=`)) {
+      found = { index: i + 1, inline: undefined };
+    }
   }
   return found;
 }
@@ -196,15 +218,23 @@ const CODEX_MODEL = new Set(['--model', '-m']);
 /** The model the command asks for, or undefined when it names none. */
 export function modelOf(launch: Launch): string | undefined {
   const flags = launch.agent === 'claude' ? CLAUDE_MODEL : CODEX_MODEL;
-  const at = valueIndex(launch.words, launch.slot.insertAt, flags);
-  return at === -1 ? undefined : launch.words[at]?.value;
+  const slot = valueSlot(launch.words, launch.slot.insertAt, flags);
+  return slot === null ? undefined : valueIn(launch.words, slot);
 }
 
-/** Replace the word at `at`, or insert `flag value` before the prompt when `at` is -1. */
-function setValue(launch: Launch, at: number, insert: readonly Word[], value: Word): Launch {
+/**
+ * Set the value in `slot` (keeping a `--name=value` word in that form), or insert `insert` before
+ * the prompt when there is no slot.
+ */
+function setValue(
+  launch: Launch,
+  slot: ValueSlot | null,
+  insert: readonly Word[],
+  value: string,
+): Launch {
   const words = [...launch.words];
-  if (at !== -1) {
-    words[at] = value;
+  if (slot !== null) {
+    words[slot.index] = word(slot.inline === undefined ? value : `${slot.inline}=${value}`);
     return { ...launch, words };
   }
   words.splice(launch.slot.insertAt, 0, ...insert);
@@ -223,22 +253,22 @@ export function isSafeValue(value: string): boolean {
 /** The launch with its model set to `model` (an id `isSafeValue` accepts). */
 export function withModel(launch: Launch, model: string): Launch {
   const flags = launch.agent === 'claude' ? CLAUDE_MODEL : CODEX_MODEL;
-  const at = valueIndex(launch.words, launch.slot.insertAt, flags);
+  const slot = valueSlot(launch.words, launch.slot.insertAt, flags);
   const flag = launch.agent === 'claude' ? '--model' : '-m';
-  return setValue(launch, at, [word(flag), word(model)], word(model));
+  return setValue(launch, slot, [word(flag), word(model)], model);
 }
 
 /** The launch with its reasoning effort set to `effort` (a level `isSafeValue` accepts). */
 export function withEffort(launch: Launch, effort: string): Launch {
   if (launch.agent === 'claude') {
-    const at = valueIndex(launch.words, launch.slot.insertAt, CLAUDE_EFFORT);
-    return setValue(launch, at, [word('--effort'), word(effort)], word(effort));
+    const slot = valueSlot(launch.words, launch.slot.insertAt, CLAUDE_EFFORT);
+    return setValue(launch, slot, [word('--effort'), word(effort)], effort);
   }
-  const value = word(`${EFFORT_KEY}=${effort}`);
+  const value = `${EFFORT_KEY}=${effort}`;
   return setValue(
     launch,
-    effortIndex(launch.words, launch.slot.insertAt),
-    [word('-c'), value],
+    effortSlot(launch.words, launch.slot.insertAt),
+    [word('-c'), word(value)],
     value,
   );
 }

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
+import { MAX_TRACKED } from '../src/bounded.ts';
 import type { DecideReply, Decision } from '../src/gateway.ts';
 import type { AgentStatusEvent } from '../src/orca-types.ts';
 import { DEFAULT_SETTINGS, type Settings } from '../src/settings.ts';
@@ -132,6 +133,17 @@ describe('turn watcher', () => {
     const r = rig(notify());
     r.onStatus(status({ paneKey: 'a', terminalId: 't-a' }));
     r.onStatus(status({ paneKey: 'b', terminalId: 't-b', state: 'done' }));
+    await settle();
+    assert.equal(r.gw.calls.length, 0);
+  });
+
+  it('forgets the oldest pane once MAX_TRACKED panes are tracked', async () => {
+    const r = rig(notify());
+    r.onStatus(status({ paneKey: 'p-first', terminalId: 't-first' }));
+    for (let i = 0; i < MAX_TRACKED; i += 1) {
+      r.onStatus(status({ paneKey: `p${String(i)}`, terminalId: `t${String(i)}` }));
+    }
+    r.onStatus(status({ paneKey: 'p-first', terminalId: 't-first', state: 'done' }));
     await settle();
     assert.equal(r.gw.calls.length, 0);
   });
