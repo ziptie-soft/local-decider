@@ -378,6 +378,12 @@ const routingAct: typeof fetch = async (url) => {
   );
 };
 
+/** A gateway whose turn-outcome policy is in act mode. */
+const turnOutcomeAct: typeof fetch = async (url, init) =>
+  (url instanceof Request ? url.url : String(url)).endsWith('/v1/policies')
+    ? new Response(JSON.stringify([{ id: 'turn-outcome', mode: 'act' }]))
+    : routingAct(url, init);
+
 const launch: LaunchBeforeEvent = {
   agent: 'claude',
   workspaceId: 'repo::/home/u/proj',
@@ -401,6 +407,30 @@ describe('worker launch routing', () => {
     assert.equal(out.command, "claude '--model' 'haiku' '--effort' 'low' '--' 'Rename foo'");
     assert.deepEqual(out.env, { A: '1' });
     assert.ok(f.logs.some((l) => l.includes('routing route:fast → claude/haiku')));
+  });
+
+  it('backs off after a refused route and shows the gateway as refusing', async () => {
+    const f = fakeOrca();
+    let decides = 0;
+    const refusingRoutes: typeof fetch = async (url, init) => {
+      if (init?.method === 'POST') decides += 1;
+      return routingAct(url, init).then((r) =>
+        init?.method === 'POST' ? new Response('{}', { status: 400 }) : r,
+      );
+    };
+    const rt = activateWith(f.orca, { fetch: refusingRoutes, root: root(), launch: failLaunch });
+    await settle();
+    assert.equal(await f.launchHooks[0]?.(launch, next), undefined);
+    assert.equal(await f.launchHooks[0]?.(launch, next), undefined);
+    assert.equal(decides, 1);
+    assert.equal(rt.health, 'rejected');
+  });
+
+  it('reads the turn-outcome mode for the panel', async () => {
+    const f = fakeOrca();
+    const rt = activateWith(f.orca, { fetch: turnOutcomeAct, root: root(), launch: failLaunch });
+    await settle();
+    assert.equal(rt.panelState().turnOutcomeMode, 'act');
   });
 
   it('passes the launch when routing is off in the settings', async () => {

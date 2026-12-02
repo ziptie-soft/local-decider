@@ -22,6 +22,7 @@ function state(over: Partial<PanelState> = {}): PanelState {
     askAction: 'pass',
     gatewayMode: 'shadow',
     routingMode: 'shadow',
+    turnOutcomeMode: 'shadow',
     url: 'http://127.0.0.1:8765',
     transport: 'tcp',
     control: 'ok',
@@ -40,9 +41,10 @@ function routing(over: Partial<PanelState>): string | undefined {
   return pluginRows(state(over)).find((r) => r.label === 'Routing')?.value;
 }
 
-function endOfTurn(turnOutcome: 'on' | 'off'): string | undefined {
+function endOfTurn(turnOutcome: 'on' | 'off', over: Partial<PanelState> = {}): string | undefined {
   return pluginRows(
     state({
+      ...over,
       settings: {
         timeoutMs: 1500,
         autoStart: true,
@@ -166,8 +168,11 @@ describe('panel model', () => {
     );
   });
 
-  it('shows the end-of-turn setting', () => {
-    assert.equal(endOfTurn('on'), 'on');
-    assert.equal(endOfTurn('off'), 'off');
+  it('shows the end-of-turn setting and the gateway mode behind it', () => {
+    assert.equal(endOfTurn('off', { turnOutcomeMode: 'act' }), 'off');
+    assert.match(endOfTurn('on', { turnOutcomeMode: 'act' }) ?? '', /^on \(.*act.*shown/);
+    assert.match(endOfTurn('on', { turnOutcomeMode: 'shadow' }) ?? '', /^on \(.*shadow.*recorded/);
+    assert.equal(endOfTurn('on', { turnOutcomeMode: 'off' }), 'on (gateway turn-outcome off)');
+    assert.equal(endOfTurn('on', { turnOutcomeMode: 'unknown' }), 'on');
   });
 });

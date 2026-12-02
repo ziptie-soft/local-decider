@@ -1,3 +1,4 @@
+import { createBreaker } from './breaker.ts';
 import { projectLabel } from './core/permission-input.ts';
 /**
  * `agent.launch.before` → the gateway's `routing` policy: pick the model (and reasoning effort)
@@ -9,12 +10,14 @@ import { projectLabel } from './core/permission-input.ts';
  * when the gateway's `routing` policy is in act mode and answers within `ROUTE_BUDGET_MS`. In
  * shadow (or an unknown mode) the decision is recorded without holding up the launch. A route only
  * changes the model and the effort: a preset's `mode` and `profile` are ignored, so a route can
- * never change the agent's permissions, and a target for another agent is skipped.
+ * never change the agent's permissions, and a target for another agent is skipped. After a reply
+ * that is not a decision, act routing is skipped for `BREAKER_MS` so launches are not slowed.
  */
 import { cutText } from './core/truncate.ts';
 import {
   isDecision,
   type DecideBody,
+  type DecideReply,
   type Decision,
   type GatewayClient,
   type PolicyMode,
@@ -52,6 +55,8 @@ export interface RouterDeps {
   readonly now: () => number;
   /** Told what routing did with one launch, for the panel and the log. Never holds the prompt. */
   readonly onRoute?: (note: string) => void;
+  /** Told what the gateway answered to an act-mode route (a decision, a refusal, or null). */
+  readonly onReply?: (reply: DecideReply) => void;
 }
 
 export interface Router {
@@ -116,6 +121,8 @@ function enforced(reply: Decision): boolean {
 }
 
 export function createRouter(deps: RouterDeps): Router {
+  const breaker = createBreaker(deps.now);
+
   function note(text: string): undefined {
     deps.onRoute?.(text);
     return undefined;
@@ -141,6 +148,8 @@ export function createRouter(deps: RouterDeps): Router {
     const left = ROUTE_BUDGET_MS - (deps.now() - started);
     if (left < MIN_DECIDE_MS) return note('skipped: no time left to decide');
     const reply = await deps.gateway().decide(ROUTING_POLICY, body, left);
+    if (!isDecision(reply)) breaker.trip();
+    deps.onReply?.(reply);
     if (!isDecision(reply)) return note('skipped: the gateway did not answer in time');
     if (!enforced(reply)) return note(`${reply.action} (not enforced)`);
     if (!reply.action.startsWith('route:')) return note(`${reply.action}: no route chosen`);
@@ -159,6 +168,9 @@ export function createRouter(deps: RouterDeps): Router {
     const mode = deps.routingMode();
     if (launch === null || mode === 'off') return undefined;
     const started = deps.now();
+    if (mode === 'act' && breaker.isOpen(started)) {
+      return note('skipped: the gateway failed a recent decision');
+    }
     const cwd = await deps.cwdFor(event.workspaceId, CWD_TIMEOUT_MS);
     const body = routeBody(event, launch, cwd);
     return mode === 'act' ? act(body, launch, started) : shadow(body);

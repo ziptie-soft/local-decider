@@ -8,6 +8,7 @@
  * redacts it before the engine); it never reaches a notification or a log line. The notification
  * carries the answer, the agent's title and the decision's reason.
  */
+import { setBounded } from './bounded.ts';
 import { cutText } from './core/truncate.ts';
 import { isDecision, type DecideBody, type Decision, type GatewayClient } from './gateway.ts';
 import type { AgentStatusEvent } from './orca-types.ts';
@@ -120,7 +121,7 @@ export function createTurnWatcher(deps: TurnWatcherDeps): TurnWatcher {
     const state = str(event.state);
     if (key === undefined || state === undefined) return false;
     const before = lastState.get(key);
-    lastState.set(key, state);
+    setBounded(lastState, key, state);
     if (before !== 'working' || (state !== 'done' && state !== 'waiting')) return false;
     const outcome = event.mainAgent?.outcome;
     return str(event.terminalId) !== undefined && !(outcome !== undefined && STOPPED.has(outcome));
@@ -147,7 +148,7 @@ export function createTurnWatcher(deps: TurnWatcherDeps): TurnWatcher {
     if (lines === undefined || lines.every((l) => l === '')) return;
     // Claim the slot before the awaits below, so a second event cannot ask for the same turn.
     if (cooling(terminalId)) return;
-    lastAsked.set(terminalId, deps.now());
+    setBounded(lastAsked, terminalId, deps.now());
     const cwd = await deps.cwdFor(event.workspaceId ?? null, CWD_TIMEOUT_MS);
     const reply = await deps
       .gateway()

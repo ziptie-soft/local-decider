@@ -27,6 +27,8 @@ export interface PanelState {
   readonly gatewayMode: PolicyMode | 'unknown';
   /** The gateway's `routing` mode: act applies routes to launches, shadow only records them. */
   readonly routingMode: PolicyMode | 'unknown';
+  /** The gateway's `turn-outcome` mode: act shows notifications, shadow only records decisions. */
+  readonly turnOutcomeMode: PolicyMode | 'unknown';
   readonly url: string;
   readonly transport: 'socket' | 'tcp';
   readonly control: ControlState;
