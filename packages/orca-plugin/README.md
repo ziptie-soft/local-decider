@@ -256,9 +256,18 @@ The plugin switches the base `command-risk` mode. That mode also governs an acti
 
 ## With the Claude Code plugin
 
-If Claude Code also loads the local-decider Claude Code plugin (`plugins/local-decider`), its
-`PreToolUse` hook checks the same calls, so each call is decided twice. Pick one: this plugin
-covers Claude Code only in Orca terminals, the Claude Code plugin covers it everywhere.
+Install both this plugin and the local-decider Claude Code and Codex plugin
+(`plugins/local-decider`). They cover different things:
+
+- This plugin adds launch routing, the `terminal.send` guard, end-of-turn checks, the panel and
+  the MCP server.
+- The Claude Code and Codex plugin checks tool calls inside the agent (its `PreToolUse` hook), so
+  it also covers agents typed into an Orca terminal and agents behind a PTY wrapper.
+
+Both ask the gateway about the same tool call and send the same call id, so the gateway decides
+it once: the second request reuses the first one's engine answer and there is no second model run.
+Each request still applies its own mode and rules. The decision log marks the reused request
+`sharedCall`, and stats count the tool call once.
 
 ## Troubleshooting
 
@@ -281,6 +290,10 @@ What the plugin does by itself:
 
 What is left to you:
 
+- Install the Claude Code and Codex plugin (`plugins/local-decider`) first, for agents you start
+  by typing `claude` or `codex` in an Orca terminal. Its hooks run inside the agent, so a wrapper
+  cannot hide them and tool calls stay checked. Orca's agent status, the end-of-turn checks and
+  the Orca-side guard still need the wrapper skipped (below).
 - Agents you start by typing `claude` in an Orca terminal do not go through the launch hook, so
   the plugin cannot set `LIG_DISABLE` for them.
 - Wrappers other than `lig`.

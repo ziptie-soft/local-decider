@@ -92,9 +92,18 @@ type a fingerprint yourself. The access is:
 In the Orca app the same approval is a dialog. An update that adds access asks again
 (`approval_stale`, exit code 3).
 
-If Claude Code also loads the local-decider Claude Code plugin, each call is checked twice. Tell
-the user to pick one: this plugin covers Claude Code in Orca terminals only, the Claude Code plugin
-covers it everywhere.
+Recommend installing both this plugin and the local-decider Claude Code and Codex plugin. They
+cover different things:
+
+- This plugin adds launch routing, the `terminal.send` guard, end-of-turn checks, the panel and
+  the MCP server.
+- The Claude Code and Codex plugin checks tool calls inside the agent, so it also covers agents
+  typed into an Orca terminal and agents behind a PTY wrapper.
+
+When both ask about a tool call (they send the same call id), the gateway decides it once: the
+second request reuses the first one's engine answer, so there is no second model run. Each request
+still applies its own mode and rules, and the log marks the reused one `sharedCall` so stats count
+the call once.
 
 ## 6. Set it up
 

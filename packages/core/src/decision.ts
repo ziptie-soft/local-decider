@@ -152,6 +152,11 @@ export interface ShadowRecord {
   readonly rule?: number;
   /** True when the engine answers came from the decision cache. */
   readonly cached?: boolean;
+  /**
+   * True when another request for the same tool call and policy supplied the engine answers
+   * (see `callId`): the call is counted once, by that request, in stats.
+   */
+  readonly sharedCall?: boolean;
   /** `[REDACTED:<kind>]` labels the redaction added to the input, per kind (approximate). */
   readonly redactions?: Readonly<Record<string, number>>;
   /** 16 hex of the rules in force (see `rulesHash`), to tell later whether they changed. */

@@ -107,6 +107,14 @@ Step by step:
    queue, an engine error or the deadline (`decisionTimeoutMs`, 30 s) returns an `error` with the
    policy default and `enforced: false`.
 
+   **One engine answer per tool call.** A decide request with `call.id` shares its engine answer
+   with every other request for the same `(call.id, policy)` for the call store's lifetime (10
+   minutes, 2000 entries): it joins the running engine call or reuses the finished answers
+   (`cached: true`), even when the two clients build different states (the Orca plugin and the
+   Claude Code hooks on one tool call). Rules, the truncation guard, mode and `enforced` are still
+   evaluated per request. The reused request is logged with `sharedCall: true` and stats skip it,
+   so the tool call counts once.
+
    **`budgetMs` admission.** A `POST /v1/decide/:policy` body may carry `budgetMs`, the time the
    caller will wait in milliseconds. The gateway estimates the queue wait as the full waves of
    jobs ahead (`depth / slots`, rounded down) times the rolling mean engine call time (the last 50
@@ -252,6 +260,8 @@ flowchart LR
     wait) and `engineMs`; cached answers omit both. Stats stream the window through
     `iterateRecent`, filtering probes and scope in SQL. `power` stays empty until there is a
     power-data source.
+  - *Shared calls.* `sharedCall` (schema v8) marks a row that reused another client's engine
+    answer for the same tool call; stats skip it in decision counts and savings.
 - **Statistics.** `GET /v1/stats?days=N` and `local-decider stats --days N` use a 30-day default;
   `N` must be from 1 through `logs.retainDays`. The gateway computes statistics in a worker
   thread using its own read-only SQLite connection. A 30-second timeout returns HTTP 503.
