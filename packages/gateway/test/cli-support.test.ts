@@ -8,6 +8,7 @@ import {
   parseAgentDecision,
   parseInputJson,
   runFlmStep,
+  startupBanner,
   UsageError,
 } from '../src/cli-support.ts';
 import { GATEWAY_VERSION } from '../src/version.ts';
@@ -134,6 +135,16 @@ describe('fetchAgentDecision', () => {
     await assert.rejects(
       fetchAgentDecision(async () => Promise.reject(new Error('ECONNREFUSED')), 'p', {}, 1, 'r'),
       /unreachable.*ECONNREFUSED/,
+    );
+  });
+});
+
+describe('startupBanner', () => {
+  it('names the engine and model in use, as /health does', () => {
+    const decider = { engine: { id: 'llama-vulkan', health: () => ({ model: 'kev-0.8b-q8_0' }) } };
+    assert.equal(
+      startupBanner('http://127.0.0.1:8765', decider),
+      'local-decider gateway on http://127.0.0.1:8765 (engine llama-vulkan, model kev-0.8b-q8_0)',
     );
   });
 });

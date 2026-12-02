@@ -162,3 +162,11 @@ export function runFlmStep(
     throw new Error(`flm ${args[0] ?? ''} ${how} (${flm})`, { cause: error });
   }
 }
+
+/** The start-up banner: the engine and model the gateway runs, as `/health` reports them. */
+export function startupBanner(
+  url: string,
+  decider: { readonly engine: { readonly id: string; health(): { readonly model: string } } },
+): string {
+  return `local-decider gateway on ${url} (engine ${decider.engine.id}, model ${decider.engine.health().model})`;
+}
