@@ -152,6 +152,7 @@ act (`local-decider policies mode routing act`) is gateway-wide, so **ask the us
 The plugin offers the gateway's MCP server (`decide` and `policies`, advisory only) to the agents
 Orca launches. It needs `local-decider` on the agents' `PATH` and a running gateway. To turn it off,
 the user switches the `local-decider` entry off under **Settings → MCP servers → From plugins**.
+[mcp.md](mcp.md) describes the tools.
 
 ## 7. Verify
 

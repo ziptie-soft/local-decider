@@ -3,7 +3,9 @@
 An [Orca](https://onorca.dev) plugin that checks every Claude Code tool call made in an Orca
 terminal and refuses the risky ones. Checks happen before the call runs, using a deterministic guard
 and the local-decider `command-risk` policy, which a small decision model answers on your own
-machine. It can also route each agent Orca launches to a model tier, using the `routing` policy.
+machine. It also refuses risky shell commands that Orca or another plugin types into a terminal,
+routes each agent Orca launches to a model tier (`routing`), notifies you when an agent's turn
+needs your attention (`turn-outcome`), and offers the local-decider MCP server to Orca's agents.
 
 > **Unofficial.** This plugin is not affiliated with, endorsed by, or sponsored by Stably (Orca),
 > Anthropic or the other projects named in [NOTICE](NOTICE).
