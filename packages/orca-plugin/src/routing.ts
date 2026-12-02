@@ -152,7 +152,8 @@ export function createRouter(deps: RouterDeps): Router {
   }
 
   async function route(event: LaunchBeforeEvent): Promise<string | undefined> {
-    if (deps.settings().routing === 'off') return undefined;
+    const settings = deps.settings();
+    if (settings.mode === 'off' || settings.routing === 'off') return undefined;
     const agent = routableAgent(event.agent);
     const launch = agent === null ? null : parseLaunch(agent, event.command);
     const mode = deps.routingMode();

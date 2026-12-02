@@ -126,13 +126,10 @@ export function createTurnWatcher(deps: TurnWatcherDeps): TurnWatcher {
     return str(event.terminalId) !== undefined && !(outcome !== undefined && STOPPED.has(outcome));
   }
 
-  /** Claims the terminal's slot; false while it is cooling down. */
-  function claim(terminalId: string): boolean {
-    const now = deps.now();
+  /** True while the terminal's last decision is within the cooldown. */
+  function cooling(terminalId: string): boolean {
     const last = lastAsked.get(terminalId);
-    if (last !== undefined && now - last < COOLDOWN_MS) return false;
-    lastAsked.set(terminalId, now);
-    return true;
+    return last !== undefined && deps.now() - last < COOLDOWN_MS;
   }
 
   async function notify(event: AgentStatusEvent, reply: Decision, answer: string): Promise<void> {
@@ -144,9 +141,13 @@ export function createTurnWatcher(deps: TurnWatcherDeps): TurnWatcher {
   }
 
   async function decide(event: AgentStatusEvent, terminalId: string): Promise<void> {
+    if (cooling(terminalId)) return;
     const read = await deps.call('terminal.read', { terminalId, maxLines: READ_LINES });
     const lines = linesOf(read);
     if (lines === undefined || lines.every((l) => l === '')) return;
+    // Claim the slot before the awaits below, so a second event cannot ask for the same turn.
+    if (cooling(terminalId)) return;
+    lastAsked.set(terminalId, deps.now());
     const cwd = await deps.cwdFor(event.workspaceId ?? null, CWD_TIMEOUT_MS);
     const reply = await deps
       .gateway()
@@ -162,7 +163,7 @@ export function createTurnWatcher(deps: TurnWatcherDeps): TurnWatcher {
   }
 
   async function handle(event: AgentStatusEvent): Promise<void> {
-    if (!turnEnded(event) || !enabled() || !claim(event.terminalId)) return;
+    if (!turnEnded(event) || !enabled()) return;
     await decide(event, event.terminalId);
   }
 
