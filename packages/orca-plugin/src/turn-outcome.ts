@@ -13,6 +13,7 @@ import { cutText } from './core/truncate.ts';
 import { isDecision, type DecideBody, type Decision, type GatewayClient } from './gateway.ts';
 import type { AgentStatusEvent } from './orca-types.ts';
 import type { Settings } from './settings.ts';
+import { turnKeyOfPane } from './turn-key.ts';
 import type { HostCall } from './workspaces.ts';
 
 export const TURN_POLICY = 'turn-outcome';
@@ -29,6 +30,11 @@ const DECIDE_TIMEOUT_MS = 10_000;
 const CWD_TIMEOUT_MS = 200;
 /** At most one decision per terminal in this time. */
 export const COOLDOWN_MS = 30_000;
+/**
+ * Wait this long after a turn ends before deciding, so the Claude Code or Codex `Stop` hook of the
+ * same pane usually decides first and this notification reuses its answer.
+ */
+export const TURN_SHARE_DELAY_MS = 1500;
 /** Outcomes where the person stopped the agent: nothing to tell them. */
 const STOPPED = new Set(['cancellation', 'superseded', 'interruption']);
 const ANSI = new RegExp(
@@ -43,6 +49,8 @@ export interface TurnWatcherDeps {
   /** Orca host call: `terminal.read` and `notifications.show`. */
   readonly call: HostCall;
   readonly now: () => number;
+  /** Resolves after `ms`; defaults to a timer. Tests inject their own. */
+  readonly delay?: (ms: number) => Promise<void>;
   /** Told what one turn came to, for the log. Never holds terminal text. */
   readonly onOutcome?: (note: string) => void;
 }
@@ -50,6 +58,10 @@ export interface TurnWatcherDeps {
 export interface TurnWatcher {
   /** Feed one `agent.status.changed`. Returns at once; never throws. */
   onStatus(event: AgentStatusEvent): void;
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 function str(value: unknown): string | undefined {
@@ -68,7 +80,9 @@ function turnBody(
   terminalId: string,
   lines: readonly string[],
   cwd: string | undefined,
+  paneKey: string | undefined,
 ): DecideBody {
+  const key = paneKey === undefined ? undefined : turnKeyOfPane(paneKey);
   return {
     harness: 'orca',
     sessionId: terminalId,
@@ -77,6 +91,7 @@ function turnBody(
       lastMessage: cutText(lines.slice(-LAST_LINES).join('\n').trim(), LAST_CHARS, 'tail'),
     },
     ...(cwd === undefined ? {} : { workspace: { cwd } }),
+    ...(key === undefined ? {} : { turn: { key } }),
   };
 }
 
@@ -152,7 +167,7 @@ export function createTurnWatcher(deps: TurnWatcherDeps): TurnWatcher {
     const cwd = await deps.cwdFor(event.workspaceId ?? null, CWD_TIMEOUT_MS);
     const reply = await deps
       .gateway()
-      .decide(TURN_POLICY, turnBody(terminalId, lines, cwd), DECIDE_TIMEOUT_MS);
+      .decide(TURN_POLICY, turnBody(terminalId, lines, cwd, str(event.paneKey)), DECIDE_TIMEOUT_MS);
     if (!isDecision(reply)) return;
     const answer = answerOf(reply) ?? 'unknown';
     if (!isNotify(reply)) {
@@ -165,6 +180,10 @@ export function createTurnWatcher(deps: TurnWatcherDeps): TurnWatcher {
 
   async function handle(event: AgentStatusEvent): Promise<void> {
     if (!turnEnded(event) || !enabled()) return;
+    const key = str(event.paneKey) ?? event.terminalId;
+    await (deps.delay ?? sleep)(TURN_SHARE_DELAY_MS);
+    // Working again: this was not the end of the turn after all.
+    if (lastState.get(key) === 'working') return;
     await decide(event, event.terminalId);
   }
 

@@ -5,7 +5,12 @@ import { MAX_TRACKED } from '../src/bounded.ts';
 import type { DecideReply, Decision } from '../src/gateway.ts';
 import type { AgentStatusEvent } from '../src/orca-types.ts';
 import { DEFAULT_SETTINGS, type Settings } from '../src/settings.ts';
-import { COOLDOWN_MS, createTurnWatcher, TURN_POLICY } from '../src/turn-outcome.ts';
+import {
+  COOLDOWN_MS,
+  createTurnWatcher,
+  TURN_POLICY,
+  TURN_SHARE_DELAY_MS,
+} from '../src/turn-outcome.ts';
 import { decision, fakeGateway } from './fixtures.ts';
 
 const SECRET_LINE = 'Shall I delete the production database? (y/n)';
@@ -36,13 +41,19 @@ interface Rig {
   readonly calls: { method: string; params: unknown }[];
   readonly notes: string[];
   readonly clock: { now: number };
+  /** Waits `delay` was asked for; with `manual`, the pending ones resolve on `release()`. */
+  readonly waits: number[];
+  readonly release: () => void;
 }
 
 function rig(
   reply: DecideReply,
   settings: Partial<Settings> = {},
   lines: string[] | Error | (() => string[]) = ['building…', SECRET_LINE],
+  manual = false,
 ): Rig {
+  const waits: number[] = [];
+  const pending: (() => void)[] = [];
   const gw = fakeGateway(reply);
   const calls: { method: string; params: unknown }[] = [];
   const notes: string[] = [];
@@ -60,9 +71,22 @@ function rig(
       return { delivered: true };
     },
     now: () => clock.now,
+    delay: (ms) => {
+      waits.push(ms);
+      if (!manual) return Promise.resolve();
+      return new Promise<void>((resolve) => pending.push(resolve));
+    },
     onOutcome: (n) => notes.push(n),
   });
-  return { onStatus: (e) => watcher.onStatus(e), gw, calls, notes, clock };
+  return {
+    onStatus: (e) => watcher.onStatus(e),
+    gw,
+    calls,
+    notes,
+    clock,
+    waits,
+    release: () => pending.splice(0).forEach((resolve) => resolve()),
+  };
 }
 
 async function settle(): Promise<void> {
@@ -78,6 +102,44 @@ async function ends(r: Rig, over: Partial<AgentStatusEvent> = {}): Promise<void>
 const shown = (r: Rig): { method: string; params: unknown }[] =>
   r.calls.filter((c) => c.method === 'notifications.show');
 
+describe('turn sharing', () => {
+  it('waits TURN_SHARE_DELAY_MS before reading the terminal and deciding', async () => {
+    const r = rig(notify(), {}, undefined, true);
+    r.onStatus(status());
+    r.onStatus(status({ state: 'done' }));
+    await settle();
+    assert.deepEqual(r.waits, [TURN_SHARE_DELAY_MS]);
+    assert.equal(TURN_SHARE_DELAY_MS, 1500);
+    assert.equal(r.calls.length, 0);
+    assert.equal(r.gw.calls.length, 0);
+    r.release();
+    await settle();
+    assert.equal(r.gw.calls.length, 1);
+  });
+
+  it('skips the decision when the agent is working again after the wait', async () => {
+    const r = rig(notify(), {}, undefined, true);
+    r.onStatus(status());
+    r.onStatus(status({ state: 'done' }));
+    await settle();
+    r.onStatus(status());
+    r.release();
+    await settle();
+    assert.equal(r.calls.length, 0);
+    assert.equal(r.gw.calls.length, 0);
+  });
+
+  it('sends no turn without a pane key', async () => {
+    const r = rig(notify());
+    const { paneKey: _p, ...noPane } = status();
+    r.onStatus(noPane);
+    r.onStatus({ ...noPane, state: 'done' });
+    await settle();
+    assert.equal(r.gw.calls.length, 1);
+    assert.equal(r.gw.calls[0]?.body.turn, undefined);
+  });
+});
+
 describe('turn watcher', () => {
   it('sends one decision with the expected body when a turn ends', async () => {
     const r = rig(notify());
@@ -91,6 +153,7 @@ describe('turn watcher', () => {
       sessionId: 'term-1',
       input: { history: `building…\n${SECRET_LINE}`, lastMessage: `building…\n${SECRET_LINE}` },
       workspace: { cwd: '/home/u/proj' },
+      turn: { key: 'orca-pane-6987a33e4fdcad9e13926abebbb92493b27e9939' },
     });
     assert.deepEqual(r.calls[0], {
       method: 'terminal.read',

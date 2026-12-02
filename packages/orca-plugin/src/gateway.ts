@@ -15,6 +15,8 @@ export interface DecideBody {
   readonly input: Readonly<Record<string, unknown>>;
   readonly workspace?: { readonly cwd: string };
   readonly call?: { readonly id: string };
+  /** The agent turn, so the gateway shares one answer with the hooks (see `turnKeyOfPane`). */
+  readonly turn?: { readonly key: string };
   /** Routing only: the model the launch asks for, `<agent>/<model>`, for savings stats. */
   readonly models?: { readonly requested: string };
 }

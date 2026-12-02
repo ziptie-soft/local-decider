@@ -35,7 +35,10 @@ const CWD_TIMEOUT_MS = 200;
 
 /** Tools the Claude Code PreToolUse hook gates (`plugins/local-decider/hooks/hooks.json`). */
 const GATED_TOOLS = new Set(['Bash', 'Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
-/** Only Claude Code waits for the hook; other agents' calls are reported after the fact. */
+/**
+ * Orca holds a tool call and lets a plugin refuse it only for Claude Code; it may report other
+ * agents' calls before they run but ignores the answer.
+ */
 const WAITING_AGENTS = new Set(['claude', 'claude-code']);
 
 export interface GateDeps {

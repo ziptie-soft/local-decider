@@ -11,6 +11,8 @@ import {
   MAX_COMMAND_CHARS,
   OVERSIZE_COMMAND,
   str,
+  turnKeyOfPane,
+  type DecideTurn,
   type DecideRequest,
   type DecideResponse,
   type GuardHit,
@@ -135,14 +137,24 @@ interface Context {
   readonly log: (msg: string) => void;
 }
 
+/** The Orca pane's turn key for a `Stop`, so the Orca plugin's check of the same turn shares it. */
+function turnOf(event: PolicyEvent, env: Env): DecideTurn | undefined {
+  if (event !== 'Stop') return undefined;
+  const pane = str(env['ORCA_PANE_KEY']) ?? str(env['ORCA_AGENT_PANE']);
+  const key = pane === undefined ? undefined : turnKeyOfPane(pane);
+  return key === undefined ? undefined : { key };
+}
+
 function requestOf(ctx: Context, call: ReturnType<typeof mapEvent>): DecideRequest {
   const sessionId = str(ctx.hook['session_id']);
   const toolCall = callOf(ctx.harness, ctx.event, ctx.hook);
+  const turn = turnOf(ctx.event, ctx.env);
   const budget = budgetFor(timeoutOf(ctx.env));
   return {
     harness: ctx.harness === 'claude' ? 'claude-code' : 'codex',
     ...(sessionId === undefined ? {} : { sessionId }),
     ...(toolCall === undefined ? {} : { call: toolCall }),
+    ...(turn === undefined ? {} : { turn }),
     ...(call.workspace === undefined ? {} : { workspace: call.workspace }),
     ...(budget === undefined ? {} : { budgetMs: budget }),
     input: call.input,

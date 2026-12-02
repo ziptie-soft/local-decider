@@ -116,8 +116,9 @@ Step by step:
    so the tool call counts once.
 
    **One engine answer per agent turn.** A request with `turn.key` and no `call` (for Orca, a hash
-   of the pane key) shares its engine answer under `(turn.key, policy)` with a request from a
-   *different* harness: joining a running call or reusing a finished answer for 20 s, once per
+   of the pane key; the Claude Code and Codex `Stop` hook and the Orca plugin both send it, the
+   plugin after a 1.5 s wait) shares its engine answer under `(turn.key, policy)` with a request
+   from a *different* harness: joining a running call or reusing a finished answer for 20 s, once per
    harness, so the hooks' next turn on the pane never reuses their own previous answer. The
    reused request is logged like a shared call.
 
