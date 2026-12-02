@@ -88,7 +88,7 @@ describe('decide call and scope fields', () => {
     }
   });
 
-  it('accepts the pi harness and rejects an unknown one', async () => {
+  it('accepts the pi and orca harnesses and rejects an unknown one', async () => {
     const gw = await startGateway({
       config: testConfig({ policies: { permission: { mode: 'act' } } }),
       paths: tempPaths(),
@@ -98,6 +98,8 @@ describe('decide call and scope fields', () => {
     try {
       const pi = await post(gw, '/v1/decide/permission', { harness: 'pi', input });
       assert.equal(pi['action'], 'allow');
+      const orca = await post(gw, '/v1/decide/permission', { harness: 'orca', input });
+      assert.equal(orca['action'], 'allow');
       const bogus = await fetch(`${gw.url}/v1/decide/permission`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },

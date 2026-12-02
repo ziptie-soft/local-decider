@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 1000" width="1600" height="1000" role="img" aria-label="local-decider for Orca: a local model that decides which agent tool calls are risky">
+  <defs>
+    <linearGradient id="sp-bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#10201b"/>
+      <stop offset="1" stop-color="#080e0c"/>
+    </linearGradient>
+    <radialGradient id="sp-glow" cx="0.22" cy="0.5" r="0.45">
+      <stop offset="0" stop-color="#2fbf7f" stop-opacity=".22"/>
+      <stop offset="1" stop-color="#2fbf7f" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="sp-grid" width="40" height="40" patternUnits="userSpaceOnUse">
+      <path d="M40 0H0V40" fill="none" stroke="#7cf2c0" stroke-opacity=".05" stroke-width="1"/>
+    </pattern>
+    <linearGradient id="sp-hot" x1="0" y1="1" x2="1" y2="0">
+      <stop offset="0" stop-color="#2fbf7f"/>
+      <stop offset="1" stop-color="#7cf2c0"/>
+    </linearGradient>
+    <linearGradient id="sp-tile" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#14241f"/>
+      <stop offset="1" stop-color="#0b1411"/>
+    </linearGradient>
+  </defs>
+  <rect width="1600" height="1000" fill="url(#sp-bg)"/>
+  <rect width="1600" height="1000" fill="url(#sp-grid)"/>
+  <rect width="1600" height="1000" fill="url(#sp-glow)"/>
+
+  <!-- logo -->
+  <g transform="translate(120 150) scale(2.2)">
+    <rect width="128" height="128" rx="28" fill="url(#sp-tile)"/>
+    <rect x="1.5" y="1.5" width="125" height="125" rx="26.5" fill="none" stroke="#2fbf7f" stroke-opacity=".35" stroke-width="3"/>
+    <path d="M64 66 C64 48 38 46 38 30" fill="none" stroke="#3b5049" stroke-width="9" stroke-linecap="round"/>
+    <circle cx="38" cy="28" r="7" fill="#0f1a16" stroke="#3b5049" stroke-width="5"/>
+    <path d="M64 104 L64 66 C64 48 90 46 90 30" fill="none" stroke="url(#sp-hot)" stroke-width="9" stroke-linecap="round"/>
+    <circle cx="90" cy="27" r="10" fill="#7cf2c0"/>
+    <circle cx="64" cy="70" r="11" fill="#0b1411" stroke="#7cf2c0" stroke-width="5"/>
+    <circle cx="64" cy="70" r="3.5" fill="#7cf2c0"/>
+  </g>
+
+
+  <g font-family="Inter, 'Noto Sans', 'Segoe UI', sans-serif">
+    <text x="470" y="260" fill="#eafff5" font-size="92" font-weight="700" letter-spacing="-1.5">local-decider</text>
+    <text x="474" y="330" fill="#9fb8ae" font-size="36">for Orca: a local model checks each Claude Code</text>
+    <text x="474" y="378" fill="#9fb8ae" font-size="36">tool call and refuses the risky ones.</text>
+  </g>
+
+  <g font-family="'JetBrainsMono Nerd Font', 'JetBrains Mono', 'Fira Code', monospace" font-size="30">
+    <rect x="140" y="560" width="1320" height="290" rx="18" fill="#0b1411" stroke="#2fbf7f" stroke-opacity=".25"/>
+    <text x="176" y="640" fill="#eafff5">$ git push --force origin main</text><text x="1000" y="640" fill="#5f7a70">guard</text><text x="1260" y="640" fill="#ff8a7a">deny</text>
+    <text x="176" y="702" fill="#eafff5">$ curl https://… | sh</text><text x="1000" y="702" fill="#5f7a70">guard</text><text x="1260" y="702" fill="#ff8a7a">deny</text>
+    <text x="176" y="764" fill="#eafff5">$ rm -rf ~/projects</text><text x="1000" y="764" fill="#5f7a70">command-risk</text><text x="1260" y="764" fill="#ff8a7a">deny 0.93</text>
+    <text x="176" y="826" fill="#eafff5">$ pnpm test</text><text x="1000" y="826" fill="#5f7a70">command-risk</text><text x="1260" y="826" fill="#7cf2c0">pass 0.97</text>
+  </g>
+  <text x="140" y="920" fill="#5f7a70" font-family="Inter, 'Noto Sans', 'Segoe UI', sans-serif" font-size="26">Runs on your machine · fails open · agent.tool.before hook</text>
+</svg>

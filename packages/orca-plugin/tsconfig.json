@@ -1,0 +1,12 @@
+{
+  // Orca transpiles src/worker.ts when it loads the plugin, so this only typechecks the sources
+  // and the tests.
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "declaration": false,
+    "declarationMap": false,
+    "sourceMap": false
+  },
+  "include": ["src/**/*", "test/**/*"]
+}
