@@ -7,7 +7,13 @@ describe('parseSettings', () => {
   it('uses the defaults for missing or unusable values', () => {
     assert.deepEqual(parseSettings(undefined), DEFAULT_SETTINGS);
     assert.deepEqual(
-      parseSettings({ mode: 'approve', askAction: 1, timeoutMs: 5000, autoStart: 'no' }),
+      parseSettings({
+        mode: 'approve',
+        askAction: 1,
+        timeoutMs: 5000,
+        autoStart: 'no',
+        preloadModel: 'yes',
+      }),
       DEFAULT_SETTINGS,
     );
   });
@@ -20,6 +26,7 @@ describe('parseSettings', () => {
         gatewayUrl: ' http://127.0.0.1:9000 ',
         timeoutMs: 800,
         autoStart: false,
+        preloadModel: true,
       }),
       {
         mode: 'off',
@@ -28,8 +35,14 @@ describe('parseSettings', () => {
         defaultEndpoint: false,
         timeoutMs: 800,
         autoStart: false,
+        preloadModel: true,
       },
     );
+  });
+
+  it('defaults preloadModel to false', () => {
+    assert.equal(DEFAULT_SETTINGS.preloadModel, false);
+    assert.equal(parseSettings({ preloadModel: 1 }).preloadModel, false);
   });
 
   it('treats an empty URL as the default endpoint', () => {

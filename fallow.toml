@@ -11,6 +11,7 @@ entry = [
   "scripts/pi-pack-smoke.mjs",
   "packages/pi-plugin/extension/index.ts",
   "packages/orca-plugin/src/worker.ts",
+  "packages/orca-plugin/src/panel/panel.tsx",
   "scripts/orca-catalog.mjs",
   "packages/gateway/test/eval-live.ts",
   "packages/gateway/test/eval-compare.ts",
@@ -31,6 +32,10 @@ ignorePatterns = [
   "packages/orca-plugin/src/core/**",
   "packages/orca-plugin/src/launcher/**",
 ]
+
+# Orca supplies the `orca` module (and its JSX runtime) to panel TSX at runtime;
+# test/package-deps.test.ts allows it only in packages/orca-plugin/src/panel/*.tsx.
+ignoreDependencies = ["orca"]
 
 [health]
 maxCyclomatic = 15

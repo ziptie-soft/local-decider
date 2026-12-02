@@ -27,3 +27,4 @@ plugins/local-decider/hooks/local-decider-auto-mode.mjs
 docs/research/
 docs/review/
 docs/adr/
+packages/orca-plugin/.orca/

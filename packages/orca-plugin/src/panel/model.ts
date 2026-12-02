@@ -1,0 +1,149 @@
+/**
+ * The panel's view model: pure functions from the worker's `PanelState` to plain rows. No `orca`
+ * import, so node --test covers it; `panel.tsx` only draws what these return.
+ */
+import type { PolicyMode } from '../gateway.ts';
+import type { CommandRiskStats, ControlState, PanelState } from '../panel-protocol.ts';
+import { modeMeaning, statusView, type Tone } from '../status.ts';
+
+export interface Row {
+  readonly label: string;
+  readonly value: string;
+}
+
+export interface ModeOption {
+  readonly value: PolicyMode;
+  readonly label: string;
+  readonly description: string;
+}
+
+export interface StatsView {
+  readonly rows: readonly Row[];
+  /** Shown instead of the rows when there is nothing to show yet. */
+  readonly empty?: string;
+}
+
+const MODE_OPTIONS: readonly ModeOption[] = [
+  {
+    value: 'off',
+    label: 'Off',
+    description:
+      'Adds no prompts. Claude Code, Codex and pi still ask by their own permission rules.',
+  },
+  {
+    value: 'shadow',
+    label: 'Shadow',
+    description: 'Rates every call and records it; nothing is asked or blocked.',
+  },
+  {
+    value: 'act',
+    label: 'Act',
+    description:
+      'Asks you before calls it rates risky and blocks ones it rates dangerous. It never approves anything.',
+  },
+];
+
+const BADGE_TEXT: Readonly<Record<PanelState['health'], string>> = {
+  ok: 'Gateway ok',
+  degraded: 'Gateway degraded',
+  down: 'Gateway down',
+  offline: 'Gateway offline',
+  rejected: 'Gateway refuses this plugin',
+  unknown: 'Checking the gateway',
+};
+
+export function healthBadge(state: PanelState): { text: string; tone: Tone } {
+  return { text: BADGE_TEXT[state.health], tone: statusView(state).tone };
+}
+
+export function modeOptions(): readonly ModeOption[] {
+  return MODE_OPTIONS;
+}
+
+const CONTROL_REASONS: Readonly<Record<ControlState, string | undefined>> = {
+  'ok': undefined,
+  'no-token': 'Needs the local control token. Run `local-decider gateway ensure` on this machine.',
+  'remote':
+    'Needs a local gateway. Run `local-decider policies mode command-risk act` on the gateway host.',
+};
+
+/** Why control buttons are disabled, or undefined when they are not. */
+export function controlReason(control: ControlState): string | undefined {
+  return CONTROL_REASONS[control];
+}
+
+export function modeLine(mode: PolicyMode | 'unknown'): string {
+  return `${mode} (${modeMeaning(mode)})`;
+}
+
+function fixed(label: string, value: string | undefined): Row[] {
+  return value === undefined || value === '' ? [] : [{ label, value }];
+}
+
+function ms(value: number | undefined): string | undefined {
+  return value === undefined ? undefined : `${String(Math.round(value))} ms`;
+}
+
+function engineValue(state: PanelState): string | undefined {
+  const { engine, model, engineState } = state.gateway ?? {};
+  const parts = [engine, model].filter((p) => p !== undefined);
+  if (parts.length === 0) return undefined;
+  return engineState === undefined ? parts.join(' · ') : `${parts.join(' · ')} (${engineState})`;
+}
+
+function latency(p50: number | undefined, p95: number | undefined): string | undefined {
+  const parts = [
+    p50 === undefined ? undefined : `p50 ${ms(p50) ?? ''}`,
+    p95 === undefined ? undefined : `p95 ${ms(p95) ?? ''}`,
+  ].filter((p) => p !== undefined);
+  return parts.length === 0 ? undefined : parts.join(' · ');
+}
+
+/** The gateway card's rows; a field the gateway did not report is left out. */
+export function gatewayRows(state: PanelState): Row[] {
+  const transport = state.transport === 'socket' ? 'unix socket' : 'tcp';
+  return [
+    { label: 'URL', value: `${state.url} (${transport})` },
+    ...fixed('Version', state.gateway?.version),
+    ...fixed('Engine', engineValue(state)),
+    ...fixed('Latency', latency(state.gateway?.p50Ms, state.gateway?.p95Ms)),
+    ...fixed('Last decision', state.lastDecision),
+    ...fixed('Last start', state.launch),
+  ];
+}
+
+function actionsValue(actions: Readonly<Record<string, number>>): string {
+  const parts = Object.entries(actions)
+    .toSorted(([, a], [, b]) => b - a)
+    .map(([action, n]) => `${action} ${String(n)}`);
+  return parts.length === 0 ? 'none' : parts.join(' · ');
+}
+
+/** The last-7-days rows; `null` (not loaded, or the gateway has no row) gives an empty state. */
+export function statsRows(stats: CommandRiskStats | null): StatsView {
+  if (stats === null) return { rows: [], empty: 'No stats loaded yet.' };
+  return {
+    rows: [
+      { label: 'Decisions', value: String(stats.decisions) },
+      { label: 'Enforced', value: String(stats.enforced) },
+      { label: 'Actions', value: actionsValue(stats.actions) },
+      { label: 'Errors', value: `${String(stats.errors)} (busy ${String(stats.busy)})` },
+      ...fixed('Latency', latency(stats.p50Ms, stats.p95Ms)),
+    ],
+  };
+}
+
+function on(flag: boolean): string {
+  return flag ? 'on' : 'off';
+}
+
+/** The read-only "This plugin" rows. */
+export function pluginRows(state: PanelState): Row[] {
+  return [
+    { label: 'Mode', value: state.mode },
+    { label: 'When unsure', value: state.askAction },
+    { label: 'Decision timeout', value: `${String(state.settings.timeoutMs)} ms` },
+    { label: 'Start the gateway', value: on(state.settings.autoStart) },
+    { label: 'Load the model at start-up', value: on(state.settings.preloadModel) },
+  ];
+}

@@ -13,10 +13,22 @@ import {
   type DecideReply,
   type Decision,
   type GatewayClient,
+  type GatewayHealth,
+  type PolicyMode,
   type Rejected,
 } from './gateway.ts';
 import { launchGateway, type LaunchResult } from './launcher/launch.ts';
+import { gatewaySocketPathForEnv } from './launcher/socket-path.ts';
 import type { Disposable, OrcaWorker } from './orca-types.ts';
+import { registerPanelApi, statsRow } from './panel-api.ts';
+import {
+  PANEL_CHANGED,
+  type ActionResult,
+  type CommandRiskStats,
+  type EngineInput,
+  type PanelState,
+  type PolicyModeInput,
+} from './panel-protocol.ts';
 import { DEFAULT_SETTINGS, parseSettings, type Settings } from './settings.ts';
 import {
   healthOf,
@@ -32,7 +44,14 @@ import { createWorkspacePaths } from './workspaces.ts';
 export const STATUS_ITEM = 'status';
 export const STATUS_COMMAND = 'local-decider.status';
 export const START_COMMAND = 'local-decider.start-gateway';
+export const ACT_COMMAND = 'local-decider.command-risk-act';
+export const SHADOW_COMMAND = 'local-decider.command-risk-shadow';
 const HEALTH_TIMEOUT_MS = 1500;
+const POLICY = 'command-risk';
+const CONTROL_TIMEOUT_MS = 5000;
+const STATS_DAYS = 7;
+/** At most one `ld.changed` post per interval; Orca allows 200 per 10 s. */
+const PANEL_POST_MS = 250;
 const POLL_MS = 60_000;
 const GUIDE_URL =
   'https://github.com/ziptie-soft/local-decider/blob/master/packages/orca-plugin/README.md';
@@ -43,6 +62,8 @@ export interface WorkerOptions {
   readonly env?: NodeJS.ProcessEnv;
   readonly fetch?: typeof fetch;
   readonly now?: () => number;
+  /** Runs `fn` after `ms`; returns a cancel function. Defaults to an unref'd `setTimeout`. */
+  readonly after?: (fn: () => void, ms: number) => () => void;
   readonly launch?: typeof launchGateway;
   /** The plugin folder; defaults to the folder above `src/`. */
   readonly root?: string;
@@ -73,12 +94,23 @@ function replyLabel(reply: Decision | Rejected): string {
     : `${reply.action} (${reply.decisionId})`;
 }
 
+function defaultAfter(fn: () => void, ms: number): () => void {
+  const handle = setTimeout(fn, ms);
+  handle.unref();
+  return () => clearTimeout(handle);
+}
+
 /** The worker's state: settings, gateway client, gate and what the status bar shows. */
 class Runtime {
   settings: Settings = DEFAULT_SETTINGS;
   health: Health = 'unknown';
+  gatewayMode: PolicyMode | 'unknown' = 'unknown';
+  gateway: GatewayHealth | undefined;
   lastDecision: string | undefined;
   launch: string | undefined;
+  lastPostAt = Number.NEGATIVE_INFINITY;
+  postTimer: (() => void) | undefined;
+  disposed = false;
   client: GatewayClient;
   readonly gate: Gate;
   readonly orca: OrcaWorker;
@@ -117,6 +149,8 @@ class Runtime {
     return {
       mode: this.settings.mode,
       health: this.health,
+      gatewayMode: this.health === 'offline' ? 'unknown' : this.gatewayMode,
+      gateway: this.gateway,
       url: this.settings.url,
       lastDecision: this.lastDecision,
       launch: this.launch,
@@ -133,7 +167,94 @@ class Runtime {
     }
   }
 
+  /** What the panel shows. Never holds a token: it only says whether control calls can go out. */
+  panelState(): PanelState {
+    const { gateway, lastDecision, launch } = this;
+    const socket = this.settings.defaultEndpoint && gatewaySocketPathForEnv(this.env) !== null;
+    return {
+      health: this.health,
+      mode: this.settings.mode,
+      askAction: this.settings.askAction,
+      gatewayMode: this.health === 'offline' ? 'unknown' : this.gatewayMode,
+      url: this.settings.url,
+      transport: socket ? 'socket' : 'tcp',
+      control: this.client.control(),
+      ...(gateway === undefined ? {} : { gateway }),
+      ...(lastDecision === undefined ? {} : { lastDecision }),
+      ...(launch === undefined ? {} : { launch }),
+      settings: {
+        timeoutMs: this.settings.timeoutMs,
+        autoStart: this.settings.autoStart,
+        preloadModel: this.settings.preloadModel,
+      },
+    };
+  }
+
+  async refresh(): Promise<PanelState> {
+    await this.checkHealth();
+    return this.panelState();
+  }
+
+  async startForPanel(): Promise<PanelState> {
+    await this.start();
+    return this.panelState();
+  }
+
+  async applyMode(input: PolicyModeInput): Promise<ActionResult> {
+    const result = await this.client.setPolicyMode(POLICY, input.mode, CONTROL_TIMEOUT_MS);
+    await this.checkHealth();
+    return result.ok
+      ? { ok: true, message: `command-risk is now ${input.mode} for every client of this gateway` }
+      : { ok: false, message: result.message };
+  }
+
+  async loadEngine(input: EngineInput): Promise<ActionResult> {
+    const result = await this.client.engineLoad(input.action, CONTROL_TIMEOUT_MS);
+    await this.checkHealth();
+    return result.ok
+      ? { ok: true, message: `model ${input.action} requested` }
+      : { ok: false, message: result.message };
+  }
+
+  async stats(): Promise<CommandRiskStats | null> {
+    return statsRow(await this.client.stats(STATS_DAYS, CONTROL_TIMEOUT_MS));
+  }
+
+  /** Post the latest state now, or once the interval since the last post has passed. */
+  postPanel(): void {
+    if (this.disposed || this.postTimer !== undefined || this.orca.panels === undefined) return;
+    const now = this.options.now ?? Date.now;
+    const wait = PANEL_POST_MS - (now() - this.lastPostAt);
+    if (wait <= 0) {
+      this.flushPanel();
+      return;
+    }
+    const after = this.options.after ?? defaultAfter;
+    this.postTimer = after(() => {
+      this.postTimer = undefined;
+      this.flushPanel();
+    }, wait);
+  }
+
+  flushPanel(): void {
+    if (this.disposed) return;
+    this.lastPostAt = (this.options.now ?? Date.now)();
+    try {
+      this.orca.panels?.post(PANEL_CHANGED, this.panelState());
+    } catch {
+      // a failing post never reaches the hook or the status bar
+    }
+  }
+
+  /** Stop posting: cancel the pending post. */
+  dispose(): void {
+    this.disposed = true;
+    this.postTimer?.();
+    this.postTimer = undefined;
+  }
+
   showStatus(): void {
+    this.postPanel();
     const view = statusView(this.state());
     this.orca.host
       .call('statusBar.update', { id: STATUS_ITEM, ...view, visible: true })
@@ -152,7 +273,12 @@ class Runtime {
   }
 
   async checkHealth(): Promise<Health> {
-    this.health = polledHealth(healthOf(await this.client.health(HEALTH_TIMEOUT_MS)), this.health);
+    const gateway = await this.client.health(HEALTH_TIMEOUT_MS);
+    this.gateway = gateway ?? undefined;
+    this.health = polledHealth(healthOf(gateway?.status ?? null), this.health);
+    if (gateway !== null) {
+      this.gatewayMode = await this.client.policyMode(POLICY, HEALTH_TIMEOUT_MS);
+    }
     if (this.health !== 'offline') this.gate.reset();
     this.showStatus();
     return this.health;
@@ -174,12 +300,36 @@ class Runtime {
     return result;
   }
 
-  /** On activation: start the gateway once if it is not running and auto-start is on. */
+  /** Switch the gateway's command-risk mode (gateway-wide) and report what happened. */
+  async setGatewayMode(mode: PolicyMode): Promise<string> {
+    const result = await this.client.setPolicyMode(POLICY, mode, CONTROL_TIMEOUT_MS);
+    if (!result.ok) return `could not switch command-risk: ${result.message}`;
+    await this.checkHealth();
+    return `command-risk is now ${mode} on ${this.settings.url} (applies to every client of this gateway)`;
+  }
+
+  /** Load the model once, without holding up start-up. Logs only the outcome. */
+  preload(): void {
+    this.client
+      .engineLoad('load', CONTROL_TIMEOUT_MS)
+      .then((result) => {
+        this.orca.log(`local-decider: preload: ${result.ok ? 'ok' : result.message}`);
+      })
+      .catch(() => {});
+  }
+
+  /**
+   * On activation: start the gateway once if it is not running and auto-start is on, then load
+   * the model when asked to.
+   */
   async boot(): Promise<void> {
     await this.loadSettings();
     const health = await this.checkHealth();
     if (health === 'offline' && this.settings.mode !== 'off' && this.settings.autoStart) {
       await this.start();
+    }
+    if (this.settings.preloadModel && this.settings.mode !== 'off' && this.health === 'ok') {
+      this.preload();
     }
   }
 }
@@ -191,14 +341,25 @@ const disposables: Disposable[] = [];
 export function activateWith(orca: OrcaWorker, options: WorkerOptions = {}): Runtime {
   const rt = new Runtime(orca, options);
   disposables.push(
+    { dispose: () => rt.dispose() },
     orca.hooks.on('agent.tool.before', (event) => rt.gate.check(event)),
     orca.commands.register(STATUS_COMMAND, async () => {
       await rt.checkHealth();
       return statusReport(rt.state());
     }),
+    orca.commands.register(ACT_COMMAND, () => rt.setGatewayMode('act')),
+    orca.commands.register(SHADOW_COMMAND, () => rt.setGatewayMode('shadow')),
     orca.commands.register(START_COMMAND, async () => {
       const result = await rt.start();
       return `local-decider gateway: ${result.message}`;
+    }),
+    ...registerPanelApi(orca, {
+      panelState: () => rt.panelState(),
+      refresh: () => rt.refresh(),
+      start: () => rt.startForPanel(),
+      applyMode: (input) => rt.applyMode(input),
+      loadEngine: (input) => rt.loadEngine(input),
+      stats: () => rt.stats(),
     }),
     orca.settings.onDidChange(() => {
       void rt.loadSettings().then(() => rt.checkHealth());

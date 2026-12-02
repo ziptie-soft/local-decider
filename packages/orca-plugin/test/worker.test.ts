@@ -7,8 +7,10 @@ import { afterEach, describe, it } from 'node:test';
 import type { LaunchOptions, LaunchResult } from '../src/launcher/launch.ts';
 import type { OrcaWorker, ToolBeforeEvent, ToolBeforeResult } from '../src/orca-types.ts';
 import {
+  ACT_COMMAND,
   activateWith,
   deactivate,
+  SHADOW_COMMAND,
   START_COMMAND,
   STATUS_COMMAND,
   STATUS_ITEM,
@@ -69,15 +71,15 @@ const offline: typeof fetch = async () => {
   throw new Error('ECONNREFUSED');
 };
 
-function answering(): typeof fetch {
-  return async (url) =>
-    new Response(
-      JSON.stringify(
-        (url instanceof Request ? url.url : url.toString()).endsWith('/health')
-          ? { status: 'ok' }
-          : decision(),
-      ),
-    );
+function answering(mode = 'shadow'): typeof fetch {
+  return async (url) => {
+    const path = url instanceof Request ? url.url : url.toString();
+    if (path.endsWith('/health')) return new Response(JSON.stringify({ status: 'ok' }));
+    if (path.endsWith('/v1/policies')) {
+      return new Response(JSON.stringify([{ id: 'command-risk', mode }]));
+    }
+    return new Response(JSON.stringify(decision()));
+  };
 }
 
 const refusing: typeof fetch = async (url) =>
@@ -93,7 +95,112 @@ async function settle(): Promise<void> {
   for (let i = 0; i < 5; i += 1) await new Promise((r) => setImmediate(r));
 }
 
+function withToken(): string {
+  const dir = mkdtempSync(join(tmpdir(), 'orca-plugin-cfg-'));
+  writeFileSync(join(dir, 'control-token'), 'a'.repeat(43));
+  return dir;
+}
+
+/** A gateway that records POSTs and reports the mode it was last switched to. */
+function controllable(posts: string[]): typeof fetch {
+  let mode = 'shadow';
+  return async (url, init) => {
+    const path = url instanceof Request ? url.url : url.toString();
+    if (init?.method === 'POST') {
+      posts.push(new URL(path).pathname);
+      if (path.endsWith('/mode'))
+        mode = (JSON.parse(typeof init.body === 'string' ? init.body : '{}') as { mode: string })
+          .mode;
+      return new Response('{}');
+    }
+    return answering(mode)(url, init);
+  };
+}
+
 afterEach(() => deactivate());
+
+describe('worker commands and preload', () => {
+  it('switches command-risk to act and back through the commands', async () => {
+    const posts: string[] = [];
+    const f = fakeOrca();
+    activateWith(f.orca, {
+      fetch: controllable(posts),
+      root: root(),
+      env: { LOCAL_DECIDER_CONFIG_DIR: withToken() },
+    });
+    await settle();
+    const act = await f.commands.get(ACT_COMMAND)?.({});
+    assert.match(String(act), /command-risk is now act/);
+    const shadow = await f.commands.get(SHADOW_COMMAND)?.({});
+    assert.match(String(shadow), /command-risk is now shadow/);
+    assert.deepEqual(posts, ['/v1/policies/command-risk/mode', '/v1/policies/command-risk/mode']);
+  });
+
+  it('explains a mode switch that needs a token the plugin does not have', async () => {
+    const f = fakeOrca();
+    activateWith(f.orca, {
+      fetch: answering(),
+      root: root(),
+      env: { LOCAL_DECIDER_CONFIG_DIR: mkdtempSync(join(tmpdir(), 'orca-plugin-none-')) },
+    });
+    await settle();
+    const result = await f.commands.get(ACT_COMMAND)?.({});
+    assert.match(String(result), /could not switch command-risk/);
+  });
+
+  it('survives a preload that rejects or whose log throws', async () => {
+    const rejections: unknown[] = [];
+    const onRejection = (reason: unknown): void => {
+      rejections.push(reason);
+    };
+    process.on('unhandledRejection', onRejection);
+    try {
+      const throwing: typeof fetch = async (url, init) => {
+        if (init?.method === 'POST') throw new Error('boom');
+        return answering()(url, init);
+      };
+      const f = fakeOrca({ preloadModel: true });
+      f.orca.log = (m) => {
+        f.logs.push(m);
+        if (m.includes('preload')) throw new Error('log failed');
+      };
+      activateWith(f.orca, {
+        fetch: throwing,
+        root: root(),
+        env: { LOCAL_DECIDER_CONFIG_DIR: withToken() },
+      });
+      await settle();
+      await new Promise((r) => setTimeout(r, 20));
+      assert.deepEqual(rejections, []);
+    } finally {
+      process.off('unhandledRejection', onRejection);
+    }
+  });
+
+  it('loads the model at start-up only when preloadModel is on', async () => {
+    const off: string[] = [];
+    const a = fakeOrca();
+    activateWith(a.orca, {
+      fetch: controllable(off),
+      root: root(),
+      env: { LOCAL_DECIDER_CONFIG_DIR: withToken() },
+    });
+    await settle();
+    assert.deepEqual(off, []);
+    deactivate();
+
+    const on: string[] = [];
+    const b = fakeOrca({ preloadModel: true });
+    activateWith(b.orca, {
+      fetch: controllable(on),
+      root: root(),
+      env: { LOCAL_DECIDER_CONFIG_DIR: withToken() },
+    });
+    await settle();
+    assert.deepEqual(on, ['/v1/engine/load']);
+    assert.ok(b.logs.some((l) => l.includes('preload: ok')));
+  });
+});
 
 describe('worker', () => {
   it('denies through the hook and shows the status', async () => {
@@ -107,12 +214,23 @@ describe('worker', () => {
       id: STATUS_ITEM,
       text: 'ld: guard',
       tone: 'success',
-      tooltip: 'local-decider: guarding Claude Code tool calls, gateway ok',
+      tooltip: 'local-decider: guard on; command-risk in shadow (model only records)',
       visible: true,
     });
     const report = String(await f.commands.get(STATUS_COMMAND)?.(undefined));
     assert.match(report, /mode: guard/);
     assert.match(report, /last decision: deny/);
+  });
+
+  it('shows guard+model and the mode in the report when the gateway enforces', async () => {
+    const f = fakeOrca();
+    activateWith(f.orca, { fetch: answering('act'), root: root(), env: {} });
+    await settle();
+    const update = f.calls.find((c) => c.method === 'statusBar.update');
+    const params = update?.params as { text: string } | undefined;
+    assert.equal(params?.text, 'ld: guard+model');
+    const report = String(await f.commands.get(STATUS_COMMAND)?.(undefined));
+    assert.match(report, /command-risk: act/);
   });
 
   it('shows a gateway that refuses decide calls as rejected, across health polls', async () => {

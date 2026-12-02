@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { createGatewayClient, type GatewayClient } from '../src/gateway.ts';
+import { createGatewayClient, type ControlResult, type GatewayClient } from '../src/gateway.ts';
 import { decision } from './fixtures.ts';
 
 interface Seen {
@@ -91,10 +91,148 @@ describe('gateway client', () => {
   });
 
   it('reads the health status', async () => {
-    assert.equal(
+    assert.deepEqual(
       await client('http://127.0.0.1:1', fetchReturning(200, { status: 'ok' })).health(100),
-      'ok',
+      { status: 'ok' },
     );
     assert.equal(await client('http://127.0.0.1:1', fetchReturning(200, [])).health(100), null);
+  });
+});
+
+const TOKEN = 'T'.repeat(43);
+
+function recording(status: number, body: unknown): { f: typeof fetch; reqs: Request[] } {
+  const reqs: Request[] = [];
+  const f: typeof fetch = async (url, init) => {
+    reqs.push(new Request(url, init));
+    return new Response(JSON.stringify(body), { status });
+  };
+  return { f, reqs };
+}
+
+function controlClient(
+  url: string,
+  f: typeof fetch,
+  controlToken?: () => string | undefined,
+): GatewayClient {
+  return createGatewayClient({
+    url,
+    defaultEndpoint: false,
+    clientId: 'orca/0.1.0',
+    env: {},
+    fetch: f,
+    controlToken: controlToken ?? ((): string => TOKEN),
+  });
+}
+
+function modeOf(status: number, body: unknown): Promise<unknown> {
+  return client('http://127.0.0.1:1', fetchReturning(status, body)).policyMode('command-risk', 100);
+}
+
+function loadWith(status: number, body: unknown): Promise<ControlResult> {
+  return controlClient('http://127.0.0.1:8765', fetchReturning(status, body)).engineLoad(
+    'load',
+    100,
+  );
+}
+
+describe('gateway client reads and control', () => {
+  it('parses health fields and ignores wrong types', async () => {
+    const body = {
+      status: 'ok',
+      version: '3.5.0',
+      engine: 'llama',
+      model: 'qwen',
+      engineState: 'ready',
+      p50Ms: 120,
+      p95Ms: 'slow',
+    };
+    const health = await client('http://127.0.0.1:1', fetchReturning(200, body)).health(100);
+    assert.deepEqual(health, {
+      status: 'ok',
+      version: '3.5.0',
+      engine: 'llama',
+      model: 'qwen',
+      engineState: 'ready',
+      p50Ms: 120,
+    });
+  });
+
+  it('reads a policy mode and falls back to unknown', async () => {
+    assert.equal(await modeOf(200, [{ id: 'command-risk', mode: 'act' }]), 'act');
+    assert.equal(await modeOf(200, [{ id: 'other', mode: 'act' }]), 'unknown');
+    assert.equal(await modeOf(200, [{ id: 'command-risk', mode: 'bogus' }]), 'unknown');
+    assert.equal(await modeOf(200, { id: 'command-risk' }), 'unknown');
+    assert.equal(await modeOf(500, []), 'unknown');
+  });
+
+  it('sends the control token to a loopback gateway', async () => {
+    const { f, reqs } = recording(200, { id: 'command-risk', mode: 'act' });
+    const gw = controlClient('http://127.0.0.1:8765', f);
+    assert.equal(gw.control(), 'ok');
+    assert.deepEqual(await gw.setPolicyMode('command-risk', 'act', 100), { ok: true });
+    assert.equal(reqs[0]?.url, 'http://127.0.0.1:8765/v1/policies/command-risk/mode');
+    assert.equal(reqs[0]?.headers.get('x-local-decider-control'), TOKEN);
+    assert.equal(await reqs[0]?.text(), '{"mode":"act"}');
+  });
+
+  it('never puts the control token in an error message', async () => {
+    const { f } = recording(403, { error: `bad token ${TOKEN} and again ${TOKEN}` });
+    const gw = controlClient('http://127.0.0.1:8765', f);
+    const result = await gw.setPolicyMode('command-risk', 'act', 100);
+    assert.equal(result.ok, false);
+    assert.equal(JSON.stringify(result).includes(TOKEN), false);
+    assert.match(result.ok ? '' : result.message, /bad token \[redacted\] and again \[redacted\]/);
+  });
+
+  it('sends nothing to a remote gateway', async () => {
+    const { f, reqs } = recording(200, {});
+    const gw = controlClient('https://gw.example', f);
+    assert.equal(gw.control(), 'remote');
+    const result = await gw.setPolicyMode('command-risk', 'act', 100);
+    assert.deepEqual(result, { ok: false, message: 'needs a local gateway' });
+    assert.equal(reqs.length, 0);
+  });
+
+  it('needs the token and says so without a request', async () => {
+    const { f, reqs } = recording(200, {});
+    const gw = controlClient('http://127.0.0.1:8765', f, () => undefined);
+    assert.equal(gw.control(), 'no-token');
+    assert.deepEqual(await gw.engineLoad('load', 100), {
+      ok: false,
+      message: 'needs the local control token',
+    });
+    assert.equal(reqs.length, 0);
+  });
+
+  it('treats 202 as ok for engine load and reports refusals and outages', async () => {
+    assert.deepEqual(await loadWith(202, { state: 'loading' }), { ok: true });
+    const denied = await loadWith(403, { error: 'x'.repeat(500) });
+    assert.equal(denied.ok, false);
+    assert.equal(denied.ok ? 0 : denied.message.length, 200);
+    const down = await controlClient('http://127.0.0.1:8765', failing).engineLoad('unload', 100);
+    assert.deepEqual(down, { ok: false, message: 'gateway unreachable' });
+  });
+
+  it('reads stats rows and never logs the token', async () => {
+    const logged: string[] = [];
+    const methods = ['log', 'warn', 'error', 'info', 'debug'] as const;
+    const saved = methods.map((m) => console[m]);
+    for (const m of methods) console[m] = (...a: unknown[]): void => void logged.push(a.join(' '));
+    try {
+      const gw = controlClient('http://127.0.0.1:8765', failing);
+      assert.equal((await gw.setPolicyMode('command-risk', 'act', 100)).ok, false);
+      assert.deepEqual(logged, []);
+    } finally {
+      methods.forEach((m, i) => {
+        console[m] = saved[i] as never;
+      });
+    }
+    const rows = await client('http://127.0.0.1:1', fetchReturning(200, [{ policy: 'x' }])).stats(
+      7,
+      100,
+    );
+    assert.deepEqual(rows, [{ policy: 'x' }]);
+    assert.equal(await client('http://127.0.0.1:1', fetchReturning(200, {})).stats(7, 100), null);
   });
 });

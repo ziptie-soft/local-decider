@@ -26,9 +26,26 @@
   "capabilities": [{ "kind": "workspace:read" }, { "kind": "settings:own" }],
   "contributes": {
     "hooks": [{ "event": "agent.tool.before", "onError": "pass" }],
+    "panels": [
+      {
+        "id": "local-decider",
+        "title": "local-decider",
+        "icon": "zap",
+        "entry": "src/panel/panel.tsx",
+        "ui": "components"
+      }
+    ],
     "commands": [
       { "id": "local-decider.status", "title": "local-decider: Show status" },
-      { "id": "local-decider.start-gateway", "title": "local-decider: Start the gateway" }
+      { "id": "local-decider.start-gateway", "title": "local-decider: Start the gateway" },
+      {
+        "id": "local-decider.command-risk-act",
+        "title": "local-decider: Enforce command-risk (act)"
+      },
+      {
+        "id": "local-decider.command-risk-shadow",
+        "title": "local-decider: Record command-risk only (shadow)"
+      }
     ],
     "statusBarItems": [
       {
@@ -43,7 +60,7 @@
       {
         "key": "mode",
         "title": "Mode",
-        "description": "guard refuses risky Claude Code tool calls; off turns the plugin off.",
+        "description": "guard: refuse calls the built-in guard flags, and ask the gateway's command-risk decision. Whether that decision can refuse is set in the gateway (panel: Command risk). off: the plugin does nothing.",
         "type": "string",
         "default": "guard",
         "enum": ["guard", "off"],
@@ -52,7 +69,7 @@
       {
         "key": "askAction",
         "title": "When unsure",
-        "description": "What to do when the guard or the model would ask: pass leaves it to Claude Code's own prompt, deny refuses the call.",
+        "description": "What to do when a call can't be checked (a shell command too large or nested too deeply) or when the gateway's command-risk, in act mode, would ask. pass leaves it to Claude Code's prompt; deny refuses it.",
         "type": "string",
         "default": "pass",
         "enum": ["pass", "deny"],
@@ -82,6 +99,13 @@
         "description": "Start an installed gateway when Orca loads the plugin and it is not running. Set LOCAL_DECIDER_AUTOINSTALL=1 to let it also install one.",
         "type": "boolean",
         "default": true
+      },
+      {
+        "key": "preloadModel",
+        "title": "Load the model when Orca starts",
+        "description": "Load the gateway's model at start-up, so the first decision is not slowed by a cold model. Needs a local gateway (it uses the local control token) and does nothing for a remote URL.",
+        "type": "boolean",
+        "default": false
       }
     ]
   }

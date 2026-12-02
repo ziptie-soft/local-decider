@@ -6,7 +6,9 @@
     "noEmit": true,
     "declaration": false,
     "declarationMap": false,
-    "sourceMap": false
+    "sourceMap": false,
+    "jsx": "react-jsx",
+    "jsxImportSource": "orca"
   },
   "include": ["src/**/*", "test/**/*"]
 }

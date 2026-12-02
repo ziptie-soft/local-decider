@@ -18,6 +18,8 @@ export interface Settings {
   /** Time the gateway gets for one decision; Orca stops waiting for a hook after 2 s. */
   readonly timeoutMs: number;
   readonly autoStart: boolean;
+  /** Load the gateway's model when the plugin starts, so the first decision is not cold. */
+  readonly preloadModel: boolean;
 }
 
 export const DEFAULT_URL = 'http://127.0.0.1:8765';
@@ -32,6 +34,7 @@ export const DEFAULT_SETTINGS: Settings = {
   defaultEndpoint: true,
   timeoutMs: DEFAULT_TIMEOUT_MS,
   autoStart: true,
+  preloadModel: false,
 };
 
 function pick<T extends string>(value: unknown, allowed: readonly T[], fallback: T): T {
@@ -59,5 +62,6 @@ export function parseSettings(raw: unknown): Settings {
     defaultEndpoint: url === '',
     timeoutMs: timeoutOf(values['timeoutMs']),
     autoStart: typeof values['autoStart'] === 'boolean' ? values['autoStart'] : true,
+    preloadModel: values['preloadModel'] === true,
   };
 }
