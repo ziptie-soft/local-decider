@@ -124,7 +124,7 @@ describe('queue slots follow engine concurrency', () => {
 async function loaded(
   ms: number,
   held: number,
-): Promise<{ decider: Decider; done: () => Promise<void> }> {
+): Promise<{ decider: Decider; engine: FakeEngine; done: () => Promise<void> }> {
   const engine = slowEngine(ms);
   const decider = deciderOn(engine);
   await decider.decide('permission', request(0), signal());
@@ -132,7 +132,7 @@ async function loaded(
     decider.decide('permission', request(n + 1), signal()),
   );
   await flush();
-  return { decider, done: async (): Promise<void> => void (await Promise.all(pending)) };
+  return { decider, engine, done: async (): Promise<void> => void (await Promise.all(pending)) };
 }
 
 describe('budgetMs admission', () => {
@@ -145,8 +145,7 @@ describe('budgetMs admission', () => {
   });
 
   it('refuses at once, fail open as busy, when the estimated wait exceeds the budget', async () => {
-    const { decider, done } = await loaded(60, 3);
-    const calls = decider.engine as FakeEngine;
+    const { decider, engine, done } = await loaded(60, 3);
     let failures = 0;
     decider.onEngineFailure(() => {
       failures += 1;
@@ -159,7 +158,7 @@ describe('budgetMs admission', () => {
     assert.equal(res.latencyMs, 0);
     assert.equal(failures, 0, 'busy is not an engine failure');
     await done();
-    assert.equal(calls.requests.length, 4, 'the refused request never reached the engine');
+    assert.equal(engine.requests.length, 4, 'the refused request never reached the engine');
   });
 
   it("forgets the old engine's timings on replaceEngine", async () => {

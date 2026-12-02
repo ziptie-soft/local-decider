@@ -277,25 +277,31 @@ describe('GET /v1/calls/:id', () => {
   it('records a shadow decision that finishes after its caller timed out', async () => {
     const engine = new FakeEngine({ allow: 0.97, ask: 0.02, deny: 0.01 });
     const inner = engine.respond;
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
     engine.respond = async (request, signal) => {
-      await new Promise((resolve) => setTimeout(resolve, 250));
+      entered.resolve();
+      await release.promise;
       return inner(request, signal);
     };
     const { gw } = await start(engine, { permission: { mode: 'shadow' } });
     try {
-      await assert.rejects(
-        fetch(`${gw.url}/v1/decide/permission`, {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({
-            harness: 'claude-code',
-            input,
-            call: { id: 'toolu_slow', permissionMode: 'auto' },
-          }),
-          signal: AbortSignal.timeout(50),
+      const controller = new AbortController();
+      const pending = fetch(`${gw.url}/v1/decide/permission`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          harness: 'claude-code',
+          input,
+          call: { id: 'toolu_slow', permissionMode: 'auto' },
         }),
-      );
+        signal: controller.signal,
+      });
+      await entered.promise;
+      controller.abort();
+      await assert.rejects(pending);
       assert.equal((await getCall(gw, 'toolu_slow')).status, 404, 'not decided yet');
+      release.resolve();
       let status = 404;
       for (let attempt = 0; attempt < 40 && status === 404; attempt += 1) {
         await new Promise((resolve) => setTimeout(resolve, 50));
@@ -308,6 +314,7 @@ describe('GET /v1/calls/:id', () => {
       assert.equal(body.decisions['permission']?.answered, true);
       assert.equal(body.decisions['permission']?.action, 'allow');
     } finally {
+      release.resolve();
       await gw.close();
     }
   });

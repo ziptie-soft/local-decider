@@ -659,8 +659,12 @@ export class EngineControl implements BenchmarkHost {
 
   bind(decider: Decider): void {
     this.#decider = decider;
-    decider.onEngineFailure((engine) => this.#engineFailed(engine as ManagedEngine));
-    decider.onEngineSuccess((engine) => this.#engineSucceeded(engine as ManagedEngine));
+    decider.onEngineFailure((engine) => {
+      if (engine instanceof ManagedEngine) this.#engineFailed(engine);
+    });
+    decider.onEngineSuccess((engine) => {
+      if (engine instanceof ManagedEngine) this.#engineSucceeded(engine);
+    });
     if (this.#auto) {
       void this.#queueReconcile();
     }
