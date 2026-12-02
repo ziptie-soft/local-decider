@@ -35,7 +35,14 @@ const presetTargetSchema = z
       .max(300)
       .optional()
       .describe(
-        'Model the harness switches to or is told about. Paseo: `provider/model` (e.g. `claude/haiku`); Orca: `<agent>/<model>` (e.g. `claude/sonnet`, `codex/gpt-6.1-sol`), a target for another agent is skipped; Claude Code: `haiku`, `sonnet`, `opus` or a full id; Codex: a model id.',
+        'Model the harness switches to or is told about. Paseo: `provider/model` (e.g. `claude/haiku`); Orca: `<agent>/<model>` (e.g. `claude/sonnet`, `codex/gpt-6.1-sol`), `models` adds entries for more agents; Claude Code: `haiku`, `sonnet`, `opus` or a full id; Codex: a model id.',
+      ),
+    models: z
+      .array(z.string().min(1).max(300))
+      .max(8)
+      .optional()
+      .describe(
+        'Orca only: further `<agent>/<model>` entries after `model`, so one preset can route more than one agent (e.g. `model: claude/haiku`, `models: [codex/gpt-6.1-mini]`). A launch uses the first of `model` then `models` whose agent matches the agent being started; `thinking` is shared.',
       ),
     mode: z
       .string()
@@ -59,8 +66,8 @@ const presetTargetSchema = z
         'Paseo only (Orca ignores it): id of a Paseo agent profile (provider, model, mode, thinking, features). Fields set here override the profile.',
       ),
   })
-  .refine((t) => t.model !== undefined || t.profile !== undefined, {
-    message: 'a preset target needs a model or a profile',
+  .refine((t) => t.model !== undefined || t.profile !== undefined || (t.models?.length ?? 0) > 0, {
+    message: 'a preset target needs a model, models or a profile',
   })
   .describe('Where one routing preset sends a task in one harness.');
 
@@ -71,6 +78,14 @@ const routingSchema = z
     presets: z
       .partialRecord(z.enum(HARNESSES), z.record(presetName, presetTargetSchema))
       .default({})
+      .refine(
+        (presets) =>
+          Object.entries(presets).every(
+            ([harness, targets]) =>
+              harness === 'orca' || Object.values(targets).every((t) => t.models === undefined),
+          ),
+        { message: '`models` is Orca only (routing.presets.orca)' },
+      )
       .describe(
         'Harness id → preset name → target. Preset names come from the routing policy in use (`local-decider policies`). A preset without a target changes nothing.',
       ),

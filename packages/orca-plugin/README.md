@@ -62,16 +62,24 @@ for the `orca` harness in `~/.config/local-decider/config.yaml`:
 routing:
   presets:
     orca:
-      fast: { model: claude/haiku, thinking: low }
-      standard: { model: claude/sonnet }
+      fast: { model: claude/haiku, models: [codex/gpt-6.1-mini], thinking: low }
+      standard: { model: claude/sonnet, models: [codex/gpt-6.1] }
       deep: { model: claude/opus, thinking: high }
 ```
 
-or with the CLI: `local-decider routing map orca fast claude/haiku --thinking low`. The model is
-written `<agent>/<model>`: `claude/…` targets apply to Claude Code launches and `codex/…` targets
-to Codex launches. A target for the other agent is skipped, because routing never switches the
-CLI. `thinking` becomes `--effort` for Claude Code and `model_reasoning_effort` for Codex. A
-preset's `mode` and `profile` are ignored, so a route never changes the agent's permissions.
+or with the CLI (repeat `--also` for more models):
+
+```sh
+local-decider routing map orca fast claude/haiku --also codex/gpt-6.1-mini --thinking low
+```
+
+A model is written `<agent>/<model>`. `models` lists up to 8 further `<agent>/<model>` entries, so
+one preset can route both agents: a launch takes the first of `model`, then `models`, whose agent
+is the one being started (`claude/…` for Claude Code, `codex/…` for Codex). A preset with no entry
+for the launching agent is skipped, because routing never switches the CLI (`deep` above routes
+Claude Code only). `thinking` is shared by both agents and becomes `--effort` for Claude Code and
+`model_reasoning_effort` for Codex. A preset's `mode` and `profile` are ignored, so a route never
+changes the agent's permissions.
 
 A route is applied only when:
 

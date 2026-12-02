@@ -131,6 +131,7 @@ Usage:
   local-decider policies prompt [policy]            AI prompt for writing your own variant (routing)
   local-decider routing                             preset → model per harness
   local-decider routing map <harness> <preset> [model] [--thinking <level>] [--mode <mode>] [--profile <id>]
+                                                    [--also <agent>/<model>]...  (orca: more agents)
   local-decider routing unmap <harness> <preset>
   local-decider config [path|schema [dir]|check|reload]  config.yaml location, JSON Schemas, validation
   local-decider --version                           print the gateway version

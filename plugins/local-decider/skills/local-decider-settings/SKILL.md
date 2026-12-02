@@ -23,12 +23,13 @@ changes. Paseo's settings page writes to the same file.
      <model> [--thinking <level>] [--mode <mode>]` and `local-decider routing unmap <harness>
      <preset>` change them. Harness ids are `paseo` (model as `provider/model`, plus optional
      `--mode <mode-id>` and `--profile <paseo-profile-id>`), `claude-code` (`haiku`, `sonnet`,
-     `opus` or a full model id) and `codex` (a model id). `--thinking` sets a thinking or
+     `opus` or a full model id), `codex` (a model id) and `orca` (`<agent>/<model>`, plus `--also
+     <agent>/<model>` once per further agent). `--thinking` sets a thinking or
      reasoning level such as `low`, `medium`, `high`, `xhigh` or `max`.
 4. Or edit `config.yaml` directly, keeping its comments, then run `local-decider config check`.
    The keys are `policies.<id>.mode`, `policies.<id>.variant` and
-   `routing.presets.<harness>.<preset>.model`/`.thinking`/`.mode`/`.profile` (`mode` and
-   `profile` apply to Paseo only).
+   `routing.presets.<harness>.<preset>.model`/`.models`/`.thinking`/`.mode`/`.profile` (`mode` and
+   `profile` apply to Paseo only, `models` to Orca only).
 5. Engines, models and devices (and the `engines:` options map) are described in `docs/engines.md`
    in the local-decider repository; `local-decider engine list` shows what the gateway offers.
 6. Changes to `host`, `port`, `engine` or `decisionTimeoutMs` need

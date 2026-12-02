@@ -26,10 +26,11 @@ function routeOf(
   if (target === undefined) {
     return undefined;
   }
-  const { model, mode, thinking, profile } = target;
+  const { model, models, mode, thinking, profile } = target;
   return {
     preset,
     ...(model === undefined ? {} : { model }),
+    ...(models === undefined ? {} : { models }),
     ...(mode === undefined ? {} : { mode }),
     ...(thinking === undefined ? {} : { thinking }),
     ...(profile === undefined ? {} : { profile }),
@@ -45,6 +46,7 @@ export function withConfiguredRoutes(config: GatewayConfig, request: DecideReque
   const entries = Object.entries(targetsOf(config, request.harness)).flatMap(([preset, t]) => {
     const model =
       t.model ??
+      t.models?.[0] ??
       (t.profile !== undefined && Object.hasOwn(profiles, t.profile)
         ? profiles[t.profile]
         : undefined);

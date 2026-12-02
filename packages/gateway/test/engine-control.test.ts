@@ -2178,6 +2178,56 @@ describe('control routes', () => {
         fast: { profile: 'implementer-luna', thinking: 'xhigh' },
       });
       await post('/v1/routing/presets', { harness: 'paseo', preset: 'fast' });
+      const both = await post('/v1/routing/presets', {
+        harness: 'orca',
+        preset: 'fast',
+        model: 'claude/haiku',
+        models: ['codex/gpt-6.1-mini'],
+        thinking: 'low',
+      });
+      assert.deepEqual(((await both.json()) as { presets: unknown }).presets, {
+        fast: { model: 'claude/haiku', models: ['codex/gpt-6.1-mini'], thinking: 'low' },
+      });
+      const modelsOnly = await post('/v1/routing/presets', {
+        harness: 'orca',
+        preset: 'deep',
+        models: ['codex/gpt-6.1-sol'],
+      });
+      assert.deepEqual(
+        ((await modelsOnly.json()) as { presets: Record<string, unknown> }).presets['deep'],
+        {
+          models: ['codex/gpt-6.1-sol'],
+        },
+      );
+      for (const models of [
+        ['a/b'].concat(Array(8).fill('c/d')),
+        [''],
+        ['x'.repeat(301)],
+        'a/b',
+        [1],
+      ]) {
+        assert.equal(
+          (await post('/v1/routing/presets', { harness: 'orca', preset: 'bad', models })).status,
+          400,
+        );
+      }
+      const refused = await post('/v1/routing/presets', {
+        harness: 'paseo',
+        preset: 'fast',
+        model: 'a/b',
+        models: ['c/d'],
+      });
+      assert.equal(refused.status, 400);
+      assert.match(JSON.stringify(await refused.json()), /Orca only/);
+      assert.deepEqual(
+        (control.settings.routing.presets as Record<string, unknown>)['paseo'],
+        undefined,
+      );
+      await post('/v1/routing/presets', { harness: 'orca', preset: 'deep', models: [] });
+      await post('/v1/routing/presets', { harness: 'orca', preset: 'fast', models: null });
+      assert.deepEqual(control.settings.routing.presets, {
+        'claude-code': { deep: { model: 'opus' } },
+      });
       assert.equal(
         (
           await post('/v1/routing/presets', {

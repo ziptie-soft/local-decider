@@ -119,6 +119,36 @@ describe('routing in act mode', () => {
     assert.match(bare.notes[0] ?? '', /names no agent \(use claude\/haiku\)/);
   });
 
+  it('routes Claude and Codex launches from one preset', async () => {
+    const route = {
+      preset: 'fast',
+      model: 'claude/haiku',
+      models: ['codex/gpt-6.1-mini'],
+      thinking: 'low',
+    };
+    const claude = await rig(routed({ route })).router.route(launchEvent());
+    assert.match(claude ?? '', /'--model' 'haiku'/);
+    const codex = await rig(routed({ route })).router.route(
+      launchEvent({ agent: 'codex', command: "codex '--' 'Rename foo to bar'" }),
+    );
+    assert.match(codex ?? '', /gpt-6\.1-mini/);
+  });
+
+  it('names the agents a preset covers when none matches', async () => {
+    const none = rig(
+      routed({
+        route: { preset: 'fast', model: 'codex/a', models: ['pi/b', 'codex/c'] },
+      }),
+    );
+    assert.equal(await none.router.route(launchEvent()), undefined);
+    assert.deepEqual(none.notes, ['route:fast: preset is for codex, pi']);
+  });
+
+  it('refuses a models entry that is not a plain id', async () => {
+    const route = { preset: 'fast', model: 'codex/a', models: ["claude/x' ; rm -rf ~ '"] };
+    assert.equal(await rig(routed({ route })).router.route(launchEvent()), undefined);
+  });
+
   it('refuses a model or effort that is not a plain id', async () => {
     for (const route of [
       { model: "claude/x' ; rm -rf ~ '" },
@@ -253,5 +283,14 @@ describe('targetFor', () => {
     });
     assert.equal(typeof targetFor(undefined, 'claude'), 'string');
     assert.equal(typeof targetFor({ profile: 'x' }, 'claude'), 'string');
+  });
+
+  it('takes the first entry of model, models for the agent', () => {
+    const route = { model: 'claude/haiku', models: ['codex/a', 'codex/b', 'claude/c'] };
+    assert.deepEqual(targetFor(route, 'codex'), { model: 'a' });
+    assert.deepEqual(targetFor(route, 'claude'), { model: 'haiku' });
+    assert.deepEqual(targetFor({ models: ['codex/a'] }, 'codex'), { model: 'a' });
+    assert.equal(targetFor(route, 'pi'), 'preset is for claude, codex');
+    assert.equal(targetFor({ models: ['codex/a', 7] }, 'claude'), 'preset is for codex');
   });
 });

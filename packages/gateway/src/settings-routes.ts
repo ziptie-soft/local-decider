@@ -49,21 +49,49 @@ function optionalText(
   return value;
 }
 
-/** A target needs a model or a profile; with neither, the mapping is removed. */
-function parseTarget(record: Record<string, unknown>): PresetTarget | null {
+const MAX_MODELS = 8;
+
+/** Orca only: up to 8 further `<agent>/<model>` strings; null, undefined and [] count as unset. */
+function optionalModels(record: Record<string, unknown>, harness: string): string[] | undefined {
+  const value = record['models'];
+  if (value === undefined || value === null) {
+    return undefined;
+  }
+  if (harness !== 'orca') {
+    throw new EngineSwitchError(400, 'models is Orca only');
+  }
+  if (
+    !Array.isArray(value) ||
+    value.length > MAX_MODELS ||
+    !value.every((m) => typeof m === 'string' && m.length >= 1 && m.length <= LIMITS.model)
+  ) {
+    throw new EngineSwitchError(
+      400,
+      `models must be at most ${String(MAX_MODELS)} strings of 1 to ${String(LIMITS.model)} characters`,
+    );
+  }
+  return value.length === 0 ? undefined : (value as string[]);
+}
+
+/** A target needs a model, models or a profile; with none of them, the mapping is removed. */
+function parseTarget(record: Record<string, unknown>, harness: string): PresetTarget | null {
   const fields = {
     model: optionalText(record, 'model'),
+    models: optionalModels(record, harness),
     mode: optionalText(record, 'mode'),
     thinking: optionalText(record, 'thinking'),
     profile: optionalText(record, 'profile'),
   };
-  if (fields.model === undefined && fields.profile === undefined) {
+  if (fields.model === undefined && fields.models === undefined && fields.profile === undefined) {
     return null;
   }
   return Object.fromEntries(Object.entries(fields).filter(([, v]) => v !== undefined));
 }
 
-/** `{harness, preset, model?, profile?, mode?, thinking?}`; no model and no profile removes it. */
+/**
+ * `{harness, preset, model?, models?, profile?, mode?, thinking?}`; `models` (Orca only) lists
+ * further `<agent>/<model>` entries. No model, models or profile removes the mapping.
+ */
 function parsePresetUpdate(body: unknown): PresetUpdate {
   const record = isRecord(body) ? body : {};
   const { harness, preset } = record;
@@ -73,7 +101,7 @@ function parsePresetUpdate(body: unknown): PresetUpdate {
   if (typeof preset !== 'string' || !PRESET.test(preset)) {
     throw new EngineSwitchError(400, 'preset must match [a-z0-9][a-z0-9_.-]*');
   }
-  return { harness, preset, target: parseTarget(record) };
+  return { harness, preset, target: parseTarget(record, harness) };
 }
 
 const ROUTES: Readonly<Record<string, SettingsHandler>> = {

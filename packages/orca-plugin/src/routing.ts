@@ -4,13 +4,15 @@ import { projectLabel } from './core/permission-input.ts';
  * `agent.launch.before` → the gateway's `routing` policy: pick the model (and reasoning effort)
  * an agent Orca is about to start gets, from its launch prompt. The gateway maps the chosen
  * `route:<preset>` through config.yaml `routing.presets.orca`, whose `model` is `<agent>/<model>`
- * (`claude/sonnet`, `codex/gpt-6.1-sol`) and whose `thinking` becomes the reasoning effort.
+ * (`claude/sonnet`, `codex/gpt-6.1-sol`), whose optional `models` add more `<agent>/<model>`
+ * entries (so one preset can route both agents) and whose `thinking` becomes the reasoning effort.
  *
  * Fail-open like Paseo's routing: Orca waits at most 2 s for a hook, so a route is applied only
  * when the gateway's `routing` policy is in act mode and answers within `ROUTE_BUDGET_MS`. In
  * shadow (or an unknown mode) the decision is recorded without holding up the launch. A route only
  * changes the model and the effort: a preset's `mode` and `profile` are ignored, so a route can
- * never change the agent's permissions, and a target for another agent is skipped. After a reply
+ * never change the agent's permissions, and a launch takes the first entry for its own agent (a
+ * preset with none for it is skipped). After a reply
  * that is not a decision, act routing is skipped for `BREAKER_MS` so launches are not slowed.
  */
 import { cutText } from './core/truncate.ts';
@@ -74,19 +76,33 @@ function str(value: unknown): string | undefined {
   return typeof value === 'string' && value.trim() !== '' ? value.trim() : undefined;
 }
 
+/** The `<agent>/<model>` entries of a route: `model`, then `models`; non-strings are dropped. */
+function entriesOf(r: Record<string, unknown>): string[] {
+  const extra = Array.isArray(r['models']) ? (r['models'] as unknown[]) : [];
+  return [r['model'], ...extra].flatMap((v) => {
+    const entry = str(v);
+    return entry === undefined ? [] : [entry];
+  });
+}
+
 /**
- * The target in the gateway's `route`, for `agent`; a string says why there is none. A model
- * without an agent prefix, or for another agent, is skipped: routing never switches the CLI.
+ * The target in the gateway's `route`, for `agent`; a string says why there is none. The first of
+ * `model`, then `models`, whose agent prefix is `agent` is used. An entry without an agent prefix
+ * is refused when nothing else matches: routing never switches the CLI.
  */
 export function targetFor(route: unknown, agent: string): LaunchTarget | string {
   if (typeof route !== 'object' || route === null) return 'no preset is mapped';
   const r = route as Record<string, unknown>;
-  const model = str(r['model']);
-  if (model === undefined) return 'the preset sets no model';
-  const slash = model.indexOf('/');
-  if (slash === -1) return `preset model ${model} names no agent (use ${agent}/${model})`;
-  if (model.slice(0, slash) !== agent) return `preset is for ${model.slice(0, slash)}`;
-  const id = model.slice(slash + 1);
+  const entries = entriesOf(r);
+  if (entries.length === 0) return 'the preset sets no model';
+  const own = entries.find((e) => e.indexOf('/') !== -1 && e.slice(0, e.indexOf('/')) === agent);
+  if (own === undefined) {
+    const bare = entries.find((e) => !e.includes('/'));
+    if (bare !== undefined) return `preset model ${bare} names no agent (use ${agent}/${bare})`;
+    const agents = [...new Set(entries.map((e) => e.slice(0, e.indexOf('/'))))];
+    return `preset is for ${agents.join(', ')}`;
+  }
+  const id = own.slice(own.indexOf('/') + 1);
   const effort = str(r['thinking']);
   if (!isSafeValue(id) || (effort !== undefined && !isSafeValue(effort))) {
     return 'preset model or thinking has unsupported characters';

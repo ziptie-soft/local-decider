@@ -94,12 +94,19 @@ export function configCommand(paths: Paths, args: readonly string[]): string {
   throw new SettingsUsageError();
 }
 
-type Target = { model?: string; mode?: string; thinking?: string; profile?: string };
+type Target = {
+  model?: string;
+  models?: string[];
+  mode?: string;
+  thinking?: string;
+  profile?: string;
+};
 
 const MAP_OPTIONS = {
   thinking: { type: 'string' },
   mode: { type: 'string' },
   profile: { type: 'string' },
+  also: { type: 'string', multiple: true },
 } as const;
 
 /** Fields only Paseo can apply (it starts the agent); other harnesses only get a hint. */
@@ -110,7 +117,7 @@ const PASEO_ONLY = {
 
 function parseMapArgs(args: readonly string[]): {
   positionals: string[];
-  values: Partial<Record<keyof typeof MAP_OPTIONS, string>>;
+  values: Partial<Record<'thinking' | 'mode' | 'profile', string>> & { also?: string[] };
 } {
   try {
     return parseArgs({
@@ -124,7 +131,10 @@ function parseMapArgs(args: readonly string[]): {
   }
 }
 
-/** `<harness> <preset> [model] [mode] [--thinking l] [--mode m] [--profile id]` → a target. */
+/**
+ * `<harness> <preset> [model] [mode] [--thinking l] [--mode m] [--profile id] [--also a/m]...`
+ * → a target.
+ */
 function mapTarget(args: readonly string[]): { harness: string; preset: string; target: Target } {
   const { positionals, values } = parseMapArgs(args);
   const [harnessArg, preset, model, positionalMode, ...extra] = positionals;
@@ -133,8 +143,12 @@ function mapTarget(args: readonly string[]): { harness: string; preset: string; 
   if (positionalMode !== undefined && values.mode !== undefined) {
     throw new SettingsUsageError('give the mode either positionally or with --mode, not both');
   }
-  const target = definedFields({ model, ...values, mode: values.mode ?? positionalMode });
-  if (target.model === undefined && target.profile === undefined) {
+  const { also, ...single } = values;
+  const target: Target = {
+    ...definedFields({ model, ...single, mode: single.mode ?? positionalMode }),
+    ...(also === undefined || also.length === 0 ? {} : { models: also }),
+  };
+  if (target.model === undefined && target.profile === undefined && target.models === undefined) {
     throw new SettingsUsageError('routing map needs a model or --profile <id>');
   }
   checkHarnessFields(harness, target);
@@ -146,6 +160,11 @@ function definedFields(target: Record<string, string | undefined>): Target {
 }
 
 function checkHarnessFields(harness: string, target: Target): void {
+  if (harness !== 'orca' && target.models !== undefined) {
+    throw new SettingsUsageError(
+      `--also is Orca only (one preset names a model per agent), not for ${harness}`,
+    );
+  }
   if (harness === 'paseo') return;
   for (const [field, why] of Object.entries(PASEO_ONLY)) {
     if (target[field as keyof typeof PASEO_ONLY] !== undefined) {
@@ -154,11 +173,12 @@ function checkHarnessFields(harness: string, target: Target): void {
   }
 }
 
-/** `codex/gpt-6-luna (thinking xhigh)` or `profile design-opus`. */
-function describeTarget({ model, profile, mode, thinking }: Target): string {
-  const head = model ?? `profile ${String(profile)}`;
+/** `codex/gpt-6-luna (thinking xhigh)`, `claude/haiku | codex/gpt-6.1-mini` or `profile design-opus`. */
+function describeTarget({ model, models, profile, mode, thinking }: Target): string {
+  const named = [model, ...(models ?? [])].filter((m) => m !== undefined);
+  const head = named.length > 0 ? named.join(' | ') : `profile ${String(profile)}`;
   const extras = [
-    model !== undefined && profile !== undefined ? `profile ${profile}` : undefined,
+    named.length > 0 && profile !== undefined ? `profile ${profile}` : undefined,
     mode === undefined ? undefined : `mode ${mode}`,
     thinking === undefined ? undefined : `thinking ${thinking}`,
   ].filter((part) => part !== undefined);
@@ -173,7 +193,7 @@ function mapPreset(paths: Paths, args: readonly string[]): string {
 
 /**
  * `routing [map <harness> <preset> [model] [--thinking l] [--mode m] [--profile id]
- * | unmap <harness> <preset>]`. The old positional `[mode]` after the model still works.
+ * [--also agent/model]... | unmap <harness> <preset>]`. The old positional `[mode]` after the model still works.
  */
 export function routingCommand(paths: Paths, args: readonly string[]): string {
   const [sub, harness, preset] = args;
