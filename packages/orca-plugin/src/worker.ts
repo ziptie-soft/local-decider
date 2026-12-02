@@ -7,7 +7,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { addBounded } from './bounded.ts';
+import { createAgentTerminals, type AgentTerminals } from './agent-terminals.ts';
 import { createGate, type Gate } from './gate.ts';
 import {
   createGatewayClient,
@@ -130,8 +130,8 @@ class Runtime {
   client: GatewayClient;
   readonly gate: Gate;
   readonly sendGuard: SendGuard;
-  /** Terminals an agent runs in, from `agent.status.changed`. */
-  readonly agentTerminals = new Set<string>();
+  /** Terminals an agent runs in, from `agent.status.changed`, confirmed by `agents.list`. */
+  readonly agentTerminals: AgentTerminals;
   readonly router: Router;
   readonly hookWatch: HookWatch;
   readonly turns: TurnWatcher;
@@ -154,9 +154,10 @@ class Runtime {
       now: options.now ?? Date.now,
       onReply: (reply) => this.onReply(reply),
     });
+    this.agentTerminals = createAgentTerminals((method, params) => orca.host.call(method, params));
     this.sendGuard = createSendGuard({
       settings: () => this.settings,
-      isAgentTerminal: (id) => this.agentTerminals.has(id),
+      isAgentTerminal: (id) => this.agentTerminals.isAgent(id),
     });
     this.router = createRouter({
       settings: () => this.settings,
@@ -447,8 +448,10 @@ function trackAgentTerminals(orca: OrcaWorker, rt: Runtime): Disposable[] {
   if (orca.events === undefined) return [];
   return [
     orca.events.on('agent.status.changed', (event) => {
-      if (typeof event.terminalId === 'string') addBounded(rt.agentTerminals, event.terminalId);
-      if (typeof event.terminalId === 'string') rt.hookWatch.seen(event.terminalId);
+      if (typeof event.terminalId === 'string') {
+        rt.agentTerminals.remember(event.terminalId, event.workspaceListId ?? event.workspaceId);
+        rt.hookWatch.seen(event.terminalId);
+      }
       rt.turns.onStatus(event);
     }),
   ];

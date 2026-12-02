@@ -14,7 +14,7 @@ function send(over: Partial<TerminalSendEvent> = {}): TerminalSendEvent {
 function guard(settings: Partial<Settings> = {}, agents: readonly string[] = []): SendGuard {
   return createSendGuard({
     settings: () => ({ ...DEFAULT_SETTINGS, ...settings }),
-    isAgentTerminal: (id) => agents.includes(id),
+    isAgentTerminal: async (id) => agents.includes(id),
   });
 }
 
@@ -65,7 +65,7 @@ describe('send guard', () => {
       settings: () => {
         throw new Error('boom');
       },
-      isAgentTerminal: () => false,
+      isAgentTerminal: async () => false,
     });
     assert.equal(await throwing.check(send()), undefined);
     const badAgents = createSendGuard({
