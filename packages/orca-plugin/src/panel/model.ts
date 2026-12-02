@@ -182,5 +182,6 @@ export function pluginRows(state: PanelState): Row[] {
     { label: 'Start the gateway', value: on(state.settings.autoStart) },
     { label: 'Load the model at start-up', value: on(state.settings.preloadModel) },
     { label: 'Routing', value: routingValue(state) },
+    { label: 'End of turn', value: on(state.settings.turnOutcome === 'on') },
   ];
 }

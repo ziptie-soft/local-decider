@@ -26,6 +26,8 @@
   "capabilities": [
     { "kind": "workspace:read" },
     { "kind": "agent:read" },
+    { "kind": "terminal:read" },
+    { "kind": "notifications:show" },
     { "kind": "settings:own" }
   ],
   "contributes": {
@@ -87,6 +89,15 @@
         "key": "routing",
         "title": "Routing",
         "description": "on: send each Claude Code or Codex launch prompt to the gateway's routing policy. In act mode the agent starts on the model and effort of the chosen preset (config.yaml routing.presets.orca, model as claude/sonnet or codex/<id>); in shadow the choice is only recorded. A route never changes permission flags. off: launches are left alone.",
+        "type": "string",
+        "default": "on",
+        "enum": ["on", "off"],
+        "enumLabels": ["On", "Off"]
+      },
+      {
+        "key": "turnOutcome",
+        "title": "End of turn",
+        "description": "on: when an agent in an Orca terminal ends its turn, send the end of its terminal to the gateway's turn-outcome policy. In act mode, a turn that needs input, is stuck or failed shows an Orca notification; in shadow the answer is only recorded. off: turns are not checked.",
         "type": "string",
         "default": "on",
         "enum": ["on", "off"],

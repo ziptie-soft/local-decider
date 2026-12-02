@@ -434,3 +434,61 @@ describe('worker terminal sends', () => {
     assert.equal(await hook?.({ ...risky, inputKind: 'driving' }), undefined);
   });
 });
+
+/** Answers `/v1/decide/turn-outcome` with an enforced notify and records the POSTed bodies. */
+function turning(bodies: unknown[]): typeof fetch {
+  return async (url, init) => {
+    const path = url instanceof Request ? url.url : url.toString();
+    if (path.endsWith('/v1/decide/turn-outcome')) {
+      bodies.push(JSON.parse(typeof init?.body === 'string' ? init.body : '{}'));
+      return new Response(
+        JSON.stringify(
+          decision({
+            action: 'notify',
+            answers: { outcome: { answer: 'stuck', confidence: 0.8 } },
+          }),
+        ),
+      );
+    }
+    return answering()(url, init);
+  };
+}
+
+describe('worker end of turn', () => {
+  const working = { workspaceId: 'repo-1::/home/u/proj', paneKey: 'p', terminalId: 'term-1' };
+
+  it('classifies a turn that ends, notifies, and logs no terminal text', async () => {
+    const bodies: unknown[] = [];
+    const f = fakeOrca();
+    f.orca.host.call = async (method, params) => {
+      f.calls.push({ method, params });
+      return method === 'terminal.read' ? { lines: ['secret-token-xyz', 'gave up'] } : {};
+    };
+    activateWith(f.orca, { fetch: turning(bodies), root: root(), launch: failLaunch });
+    await settle();
+    f.statusHandlers[0]?.({ ...working, state: 'working' });
+    f.statusHandlers[0]?.({ ...working, title: 'Build', state: 'done' });
+    await settle();
+    assert.equal(bodies.length, 1);
+    assert.equal((bodies[0] as { harness: string }).harness, 'orca');
+    const shown = f.calls.filter((c) => c.method === 'notifications.show');
+    assert.deepEqual(
+      shown.map((c) => (c.params as { title: string }).title),
+      ['local-decider: Build stuck'],
+    );
+    assert.ok(f.logs.includes('local-decider: turn-outcome stuck (notified)'));
+    assert.ok(f.logs.every((l) => !l.includes('secret-token-xyz')));
+  });
+
+  it('still tracks the agent terminal for the send guard', async () => {
+    const f = fakeOrca({ turnOutcome: 'off' });
+    activateWith(f.orca, { fetch: offline, root: root(), launch: failLaunch });
+    await settle();
+    f.statusHandlers[0]?.({ ...working, state: 'working' });
+    f.statusHandlers[0]?.({ ...working, state: 'done' });
+    await settle();
+    assert.equal(f.calls.filter((c) => c.method === 'terminal.read').length, 0);
+    const risky = { terminalId: 'term-1', text: 'git push --force origin main', enter: true };
+    assert.equal(await f.sendHooks[0]?.({ ...risky, inputKind: 'driving' }), undefined);
+  });
+});

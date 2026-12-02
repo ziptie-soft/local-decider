@@ -81,6 +81,8 @@ type a fingerprint yourself. The access is:
 - `trusted-worker`: it runs its own code in a worker.
 - `workspace:read`: it maps a workspace to its folder.
 - `agent:read`: it follows which terminals agents run in.
+- `terminal:read`: it reads the last lines of an agent's terminal when its turn ends.
+- `notifications:show`: it shows a notification when a turn needs the user's attention.
 - `settings:own`: it reads its own settings.
 - A **local-decider** panel in the right sidebar.
 - Hooks on tool calls, agent launches and `terminal.send`: it also refuses a risky shell command
@@ -108,6 +110,7 @@ The settings are under **Settings → Plugins → local-decider**:
 | Start the gateway | on | Turn off if the gateway runs as a service you manage. |
 | Load the model when Orca starts | off | Turn on so the first decision isn't slow. A cold model can exceed Orca's 2 s hook limit, and the call then passes unchecked. |
 | Routing | `on` | `off` stops the plugin from changing the model of agents Orca launches. |
+| End of turn | `on` | `off` stops the plugin from reading a terminal when an agent's turn ends. `turn-outcome` ships in `shadow`, so no notification appears until it is in `act` (`local-decider policies mode turn-outcome act`, gateway-wide: ask the user first). |
 
 For a remote gateway that needs a bearer token, set `LOCAL_DECIDER_TOKEN` in Orca's environment.
 Never put a token in a setting.
