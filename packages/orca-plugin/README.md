@@ -47,9 +47,10 @@ checks it against the same deterministic guard and refuses a hit, so a script or
 cannot push a risky shell command into a terminal. The guard only checks: the model is not asked.
 Text that goes to a terminal an agent runs in, and orchestration or launch text, is a prompt for an
 agent and is skipped; the other hooks cover it. The plugin learns which terminals run an agent from
-`agent.status.changed`; Orca sends no event when an agent leaves a terminal, so a terminal stays
-exempt after its agent exits, until the plugin reloads. **Mode** `off` turns this off too, and any
-failure passes the send.
+`agent.status.changed` and, before skipping one, confirms with `agents.list` that its agent is
+still there: once the agent has exited, the terminal is a shell again and its text is checked.
+That lookup waits 300 ms at most and keeps the skip on any failure. **Mode** `off` turns this off
+too, and any failure passes the send.
 
 ## Routing
 

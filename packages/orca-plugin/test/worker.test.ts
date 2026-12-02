@@ -556,6 +556,25 @@ describe('worker agent hook watch', () => {
 });
 
 describe('worker terminal sends', () => {
+  it('guards a terminal again once agents.list no longer shows its agent', async () => {
+    const f = fakeOrca();
+    let listed: { terminalId: string }[] = [{ terminalId: 'term-1' }];
+    f.orca.host.call = async (method, params) => {
+      f.calls.push({ method, params });
+      return method === 'agents.list' ? { agents: listed } : {};
+    };
+    activateWith(f.orca, { fetch: offline, root: root(), launch: failLaunch });
+    await settle();
+    const risky = { terminalId: 'term-1', text: 'git push --force origin main', enter: true };
+    const hook = f.sendHooks[0];
+    f.statusHandlers[0]?.({ terminalId: 'term-1', workspaceListId: 'ws-1', workspaceId: 'ws-0' });
+    assert.equal(await hook?.({ ...risky, inputKind: 'driving' }), undefined);
+    listed = [];
+    assert.match((await hook?.({ ...risky, inputKind: 'driving' }))?.deny ?? '', /force-push/);
+    const lists = f.calls.filter((c) => c.method === 'agents.list');
+    assert.deepEqual(lists[0]?.params, { workspaceId: 'ws-1' });
+  });
+
   it('refuses a risky shell command, skips agent terminals and logs no text', async () => {
     const f = fakeOrca();
     activateWith(f.orca, { fetch: offline, root: root(), launch: failLaunch });

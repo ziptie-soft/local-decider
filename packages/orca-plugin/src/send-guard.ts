@@ -10,8 +10,8 @@ import type { Settings } from './settings.ts';
 
 export interface SendGuardDeps {
   readonly settings: () => Settings;
-  /** True for a terminal an agent runs in. */
-  readonly isAgentTerminal: (terminalId: string) => boolean;
+  /** True for a terminal an agent still runs in. */
+  readonly isAgentTerminal: (terminalId: string) => Promise<boolean>;
 }
 
 export interface SendGuard {
@@ -30,7 +30,7 @@ export function createSendGuard(deps: SendGuardDeps): SendGuard {
       try {
         const settings = deps.settings();
         if (settings.mode === 'off' || !isChecked(event)) return undefined;
-        if (typeof event.text !== 'string' || deps.isAgentTerminal(event.terminalId)) {
+        if (typeof event.text !== 'string' || (await deps.isAgentTerminal(event.terminalId))) {
           return undefined;
         }
         const hit = guardHit(event.text);

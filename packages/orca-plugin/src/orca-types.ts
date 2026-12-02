@@ -49,6 +49,8 @@ export interface TerminalSendEvent {
 /** `agent.status.changed`: an agent's status changed; `terminalId` names its terminal, if any. */
 export interface AgentStatusEvent {
   readonly workspaceId?: string | null;
+  /** Host API 1.7+: the id `workspace.list` gives, which `agents.list` takes. */
+  readonly workspaceListId?: string;
   readonly paneKey?: string;
   readonly terminalId?: string;
   readonly title?: string;
