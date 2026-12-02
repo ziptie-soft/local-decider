@@ -1,0 +1,63 @@
+/**
+ * The plugin's settings, as declared in `orca-plugin.json` `contributes.settings`. Orca checks the
+ * declared types, but a value is still parsed defensively: anything unusable falls back to its
+ * default. The token is never a setting; it comes from `LOCAL_DECIDER_TOKEN`.
+ */
+
+export type GateMode = 'off' | 'guard';
+/** What the plugin does when the guard or the model says "ask the person". */
+export type AskAction = 'pass' | 'deny';
+
+export interface Settings {
+  readonly mode: GateMode;
+  readonly askAction: AskAction;
+  /** Gateway base URL. */
+  readonly url: string;
+  /** True when no URL was set, so the gateway's local socket may be used. */
+  readonly defaultEndpoint: boolean;
+  /** Time the gateway gets for one decision; Orca stops waiting for a hook after 2 s. */
+  readonly timeoutMs: number;
+  readonly autoStart: boolean;
+}
+
+export const DEFAULT_URL = 'http://127.0.0.1:8765';
+const MIN_TIMEOUT_MS = 200;
+const MAX_TIMEOUT_MS = 1700;
+const DEFAULT_TIMEOUT_MS = 1500;
+
+export const DEFAULT_SETTINGS: Settings = {
+  mode: 'guard',
+  askAction: 'pass',
+  url: DEFAULT_URL,
+  defaultEndpoint: true,
+  timeoutMs: DEFAULT_TIMEOUT_MS,
+  autoStart: true,
+};
+
+function pick<T extends string>(value: unknown, allowed: readonly T[], fallback: T): T {
+  return allowed.find((a) => a === value) ?? fallback;
+}
+
+function timeoutOf(value: unknown): number {
+  return typeof value === 'number' &&
+    Number.isInteger(value) &&
+    value >= MIN_TIMEOUT_MS &&
+    value <= MAX_TIMEOUT_MS
+    ? value
+    : DEFAULT_TIMEOUT_MS;
+}
+
+/** Settings from what `orca.settings.get()` returned; never throws. */
+export function parseSettings(raw: unknown): Settings {
+  const values: Record<string, unknown> =
+    typeof raw === 'object' && raw !== null ? (raw as Record<string, unknown>) : {};
+  const url = typeof values['gatewayUrl'] === 'string' ? values['gatewayUrl'].trim() : '';
+  return {
+    mode: pick(values['mode'], ['off', 'guard'], DEFAULT_SETTINGS.mode),
+    askAction: pick(values['askAction'], ['pass', 'deny'], DEFAULT_SETTINGS.askAction),
+    url: url === '' ? DEFAULT_URL : url,
+    defaultEndpoint: url === '',
+    timeoutMs: timeoutOf(values['timeoutMs']),
+    autoStart: typeof values['autoStart'] === 'boolean' ? values['autoStart'] : true,
+  };
+}

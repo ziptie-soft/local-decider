@@ -21,7 +21,7 @@
 them. local-decider lets a small decision model on your own machine answer the routine ones, and
 leaves everything uncertain to you or to the large model.**
 
-It works with [Paseo](https://paseo.sh), Claude Code and Codex.
+It works with [Paseo](https://paseo.sh), Claude Code, Codex and [Orca](https://onorca.dev).
 
 > **Status:** early development, in daily use. Policies enforce in `act` mode: auto-allowing
 > permission prompts, routing new agents to presets, flagging turns that need you. New installs
@@ -70,6 +70,7 @@ See [docs/architecture.md](docs/architecture.md) for the full pipeline.
 | [`packages/gateway`](packages/gateway) | `@ziptie-soft/local-decider`: the local HTTP service, engine adapters, MCP server and CLI |
 | [`packages/hooks`](packages/hooks) | The Claude Code and Codex hook runner, bundled into `plugins/local-decider/dist/local-decider-hook.mjs` at release and published to npm |
 | [`packages/paseo-plugin`](packages/paseo-plugin) | `@ziptie-soft/paseo-plugin-local-decider`: the Paseo plugin, with settings, chat rows and sidebar status |
+| [`packages/orca-plugin`](packages/orca-plugin) | The Orca plugin: refuses risky Claude Code tool calls in Orca terminals with the guard and `command-risk` |
 | [`plugins/local-decider`](plugins/local-decider) | One plugin directory for both Claude Code and Codex (both manifests) |
 | [`policies/`](policies) | Default policies: `turn-outcome`, `permission`, `routing` (plus two variants), `command-risk`; fixtures in `policies/fixtures/` |
 | [`schemas/`](schemas) | JSON Schemas for `config.yaml` and policy files |
@@ -200,6 +201,16 @@ untrusted plugin hooks.
 Inside Paseo, Claude Code and Codex agents load their plugin too. The Paseo plugin tells the
 hooks which policies it already runs, so each event is decided once. See
 [plugins/local-decider/README.md](plugins/local-decider/README.md).
+
+### 4. Orca
+
+```sh
+orca plugin install https://github.com/ziptie-soft/local-decider/tree/master/packages/orca-plugin
+```
+
+The Orca plugin checks Claude Code tool calls in Orca terminals and refuses risky ones; it can
+only refuse, never approve. Use it or the Claude Code plugin, not both. See
+[packages/orca-plugin/README.md](packages/orca-plugin/README.md).
 
 ## What it looks like
 
@@ -412,6 +423,7 @@ Latency of one 4-option question, measured at the client (p50):
 - [Benchmarks](docs/benchmarks.md) and [end-to-end demos](docs/demos.md)
 - [Paseo plugin](packages/paseo-plugin/README.md) and its [settings overview](packages/paseo-plugin/OVERVIEW.md)
 - [Claude Code and Codex plugin](plugins/local-decider/README.md)
+- [Orca plugin](packages/orca-plugin/README.md) and [publishing it](docs/publish-orca.md)
 
 ## Prior art and credits
 

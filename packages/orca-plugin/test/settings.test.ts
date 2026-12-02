@@ -1,0 +1,40 @@
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+
+import { DEFAULT_SETTINGS, DEFAULT_URL, parseSettings } from '../src/settings.ts';
+
+describe('parseSettings', () => {
+  it('uses the defaults for missing or unusable values', () => {
+    assert.deepEqual(parseSettings(undefined), DEFAULT_SETTINGS);
+    assert.deepEqual(
+      parseSettings({ mode: 'approve', askAction: 1, timeoutMs: 5000, autoStart: 'no' }),
+      DEFAULT_SETTINGS,
+    );
+  });
+
+  it('reads set values', () => {
+    assert.deepEqual(
+      parseSettings({
+        mode: 'off',
+        askAction: 'deny',
+        gatewayUrl: ' http://127.0.0.1:9000 ',
+        timeoutMs: 800,
+        autoStart: false,
+      }),
+      {
+        mode: 'off',
+        askAction: 'deny',
+        url: 'http://127.0.0.1:9000',
+        defaultEndpoint: false,
+        timeoutMs: 800,
+        autoStart: false,
+      },
+    );
+  });
+
+  it('treats an empty URL as the default endpoint', () => {
+    const s = parseSettings({ gatewayUrl: '  ' });
+    assert.equal(s.url, DEFAULT_URL);
+    assert.equal(s.defaultEndpoint, true);
+  });
+});
