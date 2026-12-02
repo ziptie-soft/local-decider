@@ -85,7 +85,7 @@ For a step-by-step setup, including the gateway and an engine, see
 
 ## Requirements
 
-- Orca 1.4.248 or newer.
+- Orca 1.4.276 or newer.
 - The local-decider gateway on the same machine, with an engine. The `orca` harness needs a
   gateway released after 3.4.0. See the [install guide](../../docs/install.md). With an
   older gateway, only the guard works and the status bar shows `ld: rejected`.
@@ -124,12 +124,28 @@ Orca shows what the plugin needs before enabling it:
 - It runs its own code in a worker (`trusted-worker`).
 - `workspace:read` maps a workspace to its folder, to tell the policy which project a call belongs
   to.
+- `agent:read` follows which terminals agents run in (the `agent.status.changed` event).
 - `settings:own` reads the settings below.
 - A **local-decider** panel in the right sidebar (see Panel).
+- An MCP server, `local-decider`, offered to the agents Orca launches (see MCP server).
 
 An update that adds access or contributions, such as the panel and the two mode commands, asks for
 approval again before Orca enables it. The CLI reports `approval_stale` and exits with code 3; the
 app shows the dialog.
+
+## MCP server
+
+The plugin offers the gateway's MCP server to the agents Orca launches. Orca lists it as
+`local-decider` under **From plugins** in Settings → MCP servers and starts it with
+`local-decider mcp`, a stdio server that proxies to the running gateway. Agents get two tools:
+
+- `decide` asks the local decision model a fixed-choice question through a policy. The answer is
+  advisory and never enforced.
+- `policies` lists the policies an agent can call, with the input keys and questions of each.
+
+The server needs `local-decider` on the agent's `PATH` and a running gateway. To turn it off, switch
+the `local-decider` entry off in Orca's Settings → MCP servers. The plugin's own checks are
+unaffected.
 
 ## Settings
 

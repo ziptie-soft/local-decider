@@ -23,7 +23,7 @@ there, a bare `orca` usually starts the GNOME screen reader.
 
 ## 1. Prerequisites
 
-- Orca 1.4.248 or newer (Help → About, or `orca status --json`).
+- Orca 1.4.276 or newer (Help → About, or `orca status --json`).
 - Node >= 24.15 and npm on `PATH` for the gateway:
 
   ```sh
@@ -80,10 +80,12 @@ type a fingerprint yourself. The access is:
 
 - `trusted-worker`: it runs its own code in a worker.
 - `workspace:read`: it maps a workspace to its folder.
+- `agent:read`: it follows which terminals agents run in.
 - `settings:own`: it reads its own settings.
 - A **local-decider** panel in the right sidebar.
 - Hooks on tool calls, agent launches and `terminal.send`: it also refuses a risky shell command
   that Orca's CLI or another plugin types into a plain terminal.
+- An MCP server, `local-decider` (`local-decider mcp`), offered to the agents Orca launches.
 
 In the Orca app the same approval is a dialog. An update that adds access asks again
 (`approval_stale`, exit code 3).
@@ -141,6 +143,12 @@ local-decider routing map orca deep claude/opus --thinking high
 Models are `<agent>/<model>`; a `codex/…` target applies only to Codex launches. Leave `routing`
 in `shadow` for a while: the panel's **Last route** row shows what it would pick. The switch to
 act (`local-decider policies mode routing act`) is gateway-wide, so **ask the user first**.
+
+### MCP server
+
+The plugin offers the gateway's MCP server (`decide` and `policies`, advisory only) to the agents
+Orca launches. It needs `local-decider` on the agents' `PATH` and a running gateway. To turn it off,
+the user switches the `local-decider` entry off under **Settings → MCP servers → From plugins**.
 
 ## 7. Verify
 
