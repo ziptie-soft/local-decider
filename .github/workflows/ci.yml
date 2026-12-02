@@ -109,6 +109,8 @@ jobs:
         run: scripts/check-plugin-pack.sh
       - name: pi package contents
         run: scripts/check-pi-pack.sh
+      - name: Orca plugin package contents
+        run: scripts/check-orca-pack.sh
       - name: Test
         run: pnpm -r test
 

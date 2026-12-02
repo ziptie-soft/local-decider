@@ -88,6 +88,8 @@ jobs:
         run: scripts/check-plugin-pack.sh
       - name: pi package contents
         run: scripts/check-pi-pack.sh
+      - name: Orca plugin package contents
+        run: scripts/check-orca-pack.sh
       # Publishes only package versions not yet on the registry; private packages are skipped.
       - name: Publish
         run: pnpm -r publish --access public --provenance --no-git-checks

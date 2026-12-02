@@ -151,6 +151,15 @@ orca plugin install ziptie-soft.local-decider
 Once the plugin is listed in Orca's community catalog, `orca plugin install
 ziptie-soft.local-decider` works without `catalog add`.
 
+Each release is also published to npm as `@ziptie-soft/orca-local-decider`. To install from npm,
+unpack it and install the folder:
+
+```sh
+npm pack @ziptie-soft/orca-local-decider
+tar -xzf ziptie-soft-orca-local-decider-*.tgz
+orca plugin install ./package
+```
+
 The plugin runs code, so a CLI install stops with `approval_required` and prints the same
 command with `--approve <fingerprint>`. Run that command once you have checked the access
 below. `catalog add` asks for its own approval the same way. The Orca app asks in a dialog
