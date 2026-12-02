@@ -76,6 +76,8 @@ export interface RouteTarget {
   readonly preset: string;
   /** Paseo: `provider/model`; Claude Code and Codex: a model name or id. Absent with a profile. */
   readonly model?: string;
+  /** Orca only: further `<agent>/<model>` entries after `model`; a launch uses the first for its agent. */
+  readonly models?: readonly string[];
   /** Paseo only: provider mode id. */
   readonly mode?: string;
   /** Thinking or reasoning level (Paseo: thinking option id). */

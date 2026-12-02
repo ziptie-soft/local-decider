@@ -132,6 +132,43 @@ describe('settings commands', () => {
     });
   });
 
+  it('maps one Orca preset to a model per agent with --also', () => {
+    const paths = tempPaths();
+    assert.equal(
+      routingCommand(paths, [
+        'map',
+        'orca',
+        'fast',
+        'claude/haiku',
+        '--also',
+        'codex/gpt-6.1-mini',
+        '--thinking',
+        'low',
+      ]),
+      'route:fast → claude/haiku | codex/gpt-6.1-mini (thinking low) for orca',
+    );
+    assert.deepEqual(ConfigFile.open(paths).current.routing.presets, {
+      orca: { fast: { model: 'claude/haiku', models: ['codex/gpt-6.1-mini'], thinking: 'low' } },
+    });
+    assert.equal(
+      routingCommand(paths, ['map', 'orca', 'deep', '--also', 'claude/opus', '--also', 'codex/x']),
+      'route:deep → claude/opus | codex/x for orca',
+    );
+  });
+
+  it('refuses --also for a harness other than Orca', () => {
+    const paths = tempPaths();
+    assert.throws(
+      () => routingCommand(paths, ['map', 'paseo', 'x', 'claude/haiku', '--also', 'codex/y']),
+      (error) => error instanceof SettingsUsageError && /--also is Orca only/.test(error.message),
+    );
+    assert.throws(
+      () => routingCommand(paths, ['map', 'paseo', 'x', '--also', 'codex/y']),
+      /Orca only/,
+    );
+    assert.deepEqual(ConfigFile.open(paths).current.routing.presets, {});
+  });
+
   it('reject Paseo-only fields elsewhere, missing targets and bad flags', () => {
     const paths = tempPaths();
     assert.throws(

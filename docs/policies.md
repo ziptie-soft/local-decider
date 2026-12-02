@@ -321,6 +321,7 @@ local-decider routing map paseo fast codex/gpt-6-luna --thinking xhigh      # th
 local-decider routing map paseo deep --profile design-opus                  # Paseo agent profile
 local-decider routing map claude-code cheap haiku
 local-decider routing map orca fast claude/haiku --thinking low                # agent/model
+local-decider routing map orca fast claude/haiku --also codex/gpt-6.1-mini     # both agents
 local-decider routing unmap paseo fast
 ```
 
@@ -332,8 +333,11 @@ local-decider routing unmap paseo fast
   keeps its own; on another provider the route is skipped. An agent created by another agent
   (`create_agent`) keeps its creator's model and is not routed.
 - **Orca** sets the model and reasoning effort of a Claude Code or Codex agent it is about to
-  launch, from the launch prompt. The target is `<agent>/<model>` (`claude/sonnet`,
-  `codex/gpt-6.1-sol`); a target for another agent is skipped, so routing never switches the CLI.
+  launch, from the launch prompt. A model is `<agent>/<model>` (`claude/sonnet`,
+  `codex/gpt-6.1-sol`). `model` plus up to 8 `models` entries (repeat `--also <agent>/<model>`)
+  let one preset name a model per agent; a launch takes the first entry for its own agent and
+  `thinking` is shared. A preset with no entry for the launching agent is skipped, so routing
+  never switches the CLI. `models` and `--also` are Orca only.
   `--mode` and `--profile` are ignored, so a route never changes the agent's permissions. The
   route is applied only while `routing` is in act mode and the gateway answers within 1.8 s.
 - **Claude Code and Codex** cannot switch the session model from a hook. Their hint names the

@@ -858,10 +858,20 @@
               "type": "object",
               "properties": {
                 "model": {
-                  "description": "Model the harness switches to or is told about. Paseo: `provider/model` (e.g. `claude/haiku`); Orca: `<agent>/<model>` (e.g. `claude/sonnet`, `codex/gpt-6.1-sol`), a target for another agent is skipped; Claude Code: `haiku`, `sonnet`, `opus` or a full id; Codex: a model id.",
+                  "description": "Model the harness switches to or is told about. Paseo: `provider/model` (e.g. `claude/haiku`); Orca: `<agent>/<model>` (e.g. `claude/sonnet`, `codex/gpt-6.1-sol`), `models` adds entries for more agents; Claude Code: `haiku`, `sonnet`, `opus` or a full id; Codex: a model id.",
                   "type": "string",
                   "minLength": 1,
                   "maxLength": 300
+                },
+                "models": {
+                  "description": "Orca only: further `<agent>/<model>` entries after `model`, so one preset can route more than one agent (e.g. `model: claude/haiku`, `models: [codex/gpt-6.1-mini]`). A launch uses the first of `model` then `models` whose agent matches the agent being started; `thinking` is shared.",
+                  "maxItems": 8,
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 300
+                  }
                 },
                 "mode": {
                   "description": "Paseo only (Orca ignores it): provider mode id for the new agent; unset keeps the provider default.",

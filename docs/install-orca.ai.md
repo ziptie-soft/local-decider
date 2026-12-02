@@ -138,12 +138,14 @@ launches, from the gateway's `routing` policy. Nothing changes until the presets
 `orca` and `routing` is in `act`. **Ask the user first** which model each preset should use, then:
 
 ```sh
-local-decider routing map orca fast claude/haiku --thinking low
+local-decider routing map orca fast claude/haiku --also codex/gpt-6.1-mini --thinking low
 local-decider routing map orca standard claude/sonnet
 local-decider routing map orca deep claude/opus --thinking high
 ```
 
-Models are `<agent>/<model>`; a `codex/…` target applies only to Codex launches. Leave `routing`
+Models are `<agent>/<model>`. Each `--also <agent>/<model>` adds a model for another agent to the
+same preset (up to 8), so one preset can route both Claude Code and Codex; a launch takes the
+first entry for its own agent, and a preset with none for it is skipped. Leave `routing`
 in `shadow` for a while: the panel's **Last route** row shows what it would pick. The switch to
 act (`local-decider policies mode routing act`) is gateway-wide, so **ask the user first**.
 
@@ -183,7 +185,7 @@ orca plugin logs ziptie-soft.local-decider
 | `ld: rejected` | Gateway 3.4.0 or older, or a wrong token | Upgrade the gateway (step 2); check `LOCAL_DECIDER_TOKEN` |
 | item hidden | Normal while all is well, or Mode is `off`, or Status bar item is `off` | Set Status bar item to `always` to see it |
 | Tool calls never checked, agent status empty; the panel says `Agent hooks: not seen` or the log says `no agent status from terminal` | A PTY wrapper in the shell start-up (such as `lig`) sits between the pane and the agent, so Orca drops its hooks. The plugin sets `LIG_DISABLE=1` for agents Orca launches; agents typed into an Orca terminal and other wrappers are not covered | For `lig`, put `set -q ORCA_PANE_KEY; and set -gx LIG_DISABLE 1` before the line that starts it; for others, skip the wrapper when `ORCA_PANE_KEY` is set (see the plugin README, Troubleshooting). **Ask the user before editing their shell files** |
-| Last route says `preset is for …` or `names no agent` | The `orca` preset targets the other agent, or lacks the `claude/` / `codex/` prefix | Map it as `<agent>/<model>` |
+| Last route says `preset is for …` or `names no agent` | The `orca` preset names no model for this agent, or lacks the `claude/` / `codex/` prefix | Add one with `--also <agent>/<model>`, or map it as `<agent>/<model>` |
 | Panel buttons disabled | Remote gateway, or no control token | Mode changes and model loading need a local gateway; use the CLI on the gateway's host |
 
 Logs: `orca plugin logs ziptie-soft.local-decider`, and `~/.local/share/local-decider/logs/`.
