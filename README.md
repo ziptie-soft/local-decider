@@ -99,6 +99,8 @@ See [docs/architecture.md](docs/architecture.md) for the full pipeline.
   before the decider has answered, so the orchestrator should wait and answer only what is still
   pending. See [docs/supervised-subagents.md](docs/supervised-subagents.md).
 - **Policies are data.** Change questions, thresholds and actions in YAML, without code.
+- **An MCP server for agents.** `local-decider mcp` gives any MCP client advisory `decide` and
+  `policies` tools. See [docs/mcp.md](docs/mcp.md).
 
 ## Drawbacks and limits
 
