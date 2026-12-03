@@ -49,6 +49,25 @@ describe('plugin sources', () => {
     assert.equal(plugin.version, pkg.version);
     assert.ok(statSync(join(root, plugin.main)).isFile());
   });
+
+  // Orca's Git install reads orca-plugin.json at the repository root and cannot take a subfolder,
+  // so the root holds this manifest with its file paths pointing into packages/orca-plugin.
+  it('match the repository root manifest, with paths into packages/orca-plugin', () => {
+    type Manifest = {
+      icon: string;
+      main: string;
+      cover: { path: string };
+      contributes: { panels: { entry: string }[] };
+    };
+    const read = (path: string): Manifest => JSON.parse(readFileSync(path, 'utf8')) as Manifest;
+    const expected = read(join(root, 'orca-plugin.json'));
+    const prefix = 'packages/orca-plugin/';
+    expected.icon = prefix + expected.icon;
+    expected.main = prefix + expected.main;
+    expected.cover.path = prefix + expected.cover.path;
+    for (const panel of expected.contributes.panels) panel.entry = prefix + panel.entry;
+    assert.deepEqual(read(join(root, '..', '..', 'orca-plugin.json')), expected);
+  });
 });
 
 for (const [dir, origin] of [

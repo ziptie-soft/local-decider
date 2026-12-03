@@ -50,6 +50,11 @@
           "type": "json",
           "path": "orca-plugin.json",
           "jsonpath": "$.version"
+        },
+        {
+          "type": "json",
+          "path": "/orca-plugin.json",
+          "jsonpath": "$.version"
         }
       ]
     },
