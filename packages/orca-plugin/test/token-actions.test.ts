@@ -61,13 +61,14 @@ describe('token actions', () => {
   it('reports a store failure with fixed text', async () => {
     const { deps: dependencies, rec } = deps({
       set: async () => {
-        throw new Error('store-error-marker-7f3');
+        throw new Error(`keyring said store-error-marker-7f3 ${SECRET}`);
       },
     });
     const out = await saveToken(dependencies, SECRET);
     assert.deepEqual(out.notice, { ok: false, message: TOKEN_NOT_STORED });
     assert.equal(JSON.stringify(out.notice).includes('keyring'), false);
     assert.equal(JSON.stringify(out).includes('store-error-marker-7f3'), false);
+    assert.equal(JSON.stringify(out).includes(SECRET), false);
     assert.deepEqual(rec.requests, [['ld.token']]);
   });
 
