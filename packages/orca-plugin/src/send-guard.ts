@@ -10,7 +10,7 @@ import type { Settings } from './settings.ts';
 
 export interface SendGuardDeps {
   readonly settings: () => Settings;
-  /** True for a terminal an agent still runs in. */
+  /** True for a terminal an agent still runs in. Asked only after the guard flagged the text. */
   readonly isAgentTerminal: (terminalId: string) => Promise<boolean>;
 }
 
@@ -29,12 +29,14 @@ export function createSendGuard(deps: SendGuardDeps): SendGuard {
     async check(event) {
       try {
         const settings = deps.settings();
-        if (settings.mode === 'off' || !isChecked(event)) return undefined;
-        if (typeof event.text !== 'string' || (await deps.isAgentTerminal(event.terminalId))) {
+        if (settings.mode === 'off' || !isChecked(event) || typeof event.text !== 'string') {
           return undefined;
         }
         const hit = guardHit(event.text);
-        return hit === null ? undefined : guardResult(hit, settings);
+        // Only a hit pays for the agent lookup (`agents.list`, at most 300 ms): text for an agent's
+        // own TUI is a prompt, not a shell command.
+        if (hit === null || (await deps.isAgentTerminal(event.terminalId))) return undefined;
+        return guardResult(hit, settings);
       } catch {
         return undefined;
       }

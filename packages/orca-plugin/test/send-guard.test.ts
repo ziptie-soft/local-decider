@@ -18,7 +18,37 @@ function guard(settings: Partial<Settings> = {}, agents: readonly string[] = [])
   });
 }
 
+function counted(agents: readonly string[] = []): { guard: SendGuard; lookups: () => number } {
+  let n = 0;
+  const sendGuard = createSendGuard({
+    settings: () => DEFAULT_SETTINGS,
+    isAgentTerminal: async (id) => {
+      n += 1;
+      return agents.includes(id);
+    },
+  });
+  return { guard: sendGuard, lookups: () => n };
+}
+
 describe('send guard', () => {
+  it('does not look up agents for text the guard passes', async () => {
+    const { guard: sendGuard, lookups } = counted();
+    assert.equal(await sendGuard.check(send({ text: 'ls -la' })), undefined);
+    assert.equal(lookups(), 0);
+    assert.equal(await sendGuard.check(send({ enter: false })), undefined);
+    assert.equal(lookups(), 0);
+  });
+
+  it('looks up agents only on a guard hit', async () => {
+    const { guard: sendGuard, lookups } = counted();
+    assert.match((await sendGuard.check(send()))?.deny ?? '', /force-push/);
+    assert.equal(lookups(), 1);
+
+    const { guard: agentGuard, lookups: agentLookups } = counted(['term-1']);
+    assert.equal(await agentGuard.check(send()), undefined);
+    assert.equal(agentLookups(), 1);
+  });
+
   it('refuses a risky shell command typed with enter', async () => {
     const result = await guard().check(send());
     assert.match(result?.deny ?? '', /^local-decider guard: force-push to main or master\./);
