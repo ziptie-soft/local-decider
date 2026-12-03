@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.1.1](https://github.com/ziptie-soft/local-decider/compare/orca-plugin-v1.1.0...orca-plugin-v1.1.1) (2026-12-03)
+
+
+### Bug Fixes
+
+* **orca-plugin:** drop the deprecated publisher; Orca takes it from the repository owner ([17a2097](https://github.com/ziptie-soft/local-decider/commit/17a20977a8f1ec911c7d3c5100c87141563b8f94))
+* **orca-plugin:** install from GitHub through a root manifest and a release branch tagged vX.Y.Z ([5161298](https://github.com/ziptie-soft/local-decider/commit/51612984439e242f106c7f71e31a60fce87447d1))
+
 ## [1.1.0](https://github.com/ziptie-soft/local-decider/compare/orca-plugin-v1.0.0...orca-plugin-v1.1.0) (2026-12-03)
 
 
