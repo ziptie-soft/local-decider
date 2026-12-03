@@ -55,7 +55,7 @@ jobs:
       - name: Checks
         run: >-
           mise run --jobs 4
-          lint ::: typecheck ::: lint:pins ::: lint:lockfile ::: lint:actions ::: lint:shell :::
+          lint ::: typecheck ::: lint:pins ::: lint:lockfile ::: lint:symlinks ::: lint:actions ::: lint:shell :::
           test:shim ::: test:scripts ::: md-check ::: lint:complexity ::: lint:fallow
 
   build:
