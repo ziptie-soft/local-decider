@@ -3,6 +3,7 @@
   "manifestVersion": 2,
   "id": "local-decider",
   "name": "local-decider",
+  "publisher": "ziptie-soft",
   "version": "1.1.0",
   "description": "Refuses risky Claude Code tool calls and terminal sends in Orca, routes new agents to a model tier and flags turns that need you, using a deterministic guard and a local decision model.",
   "author": {

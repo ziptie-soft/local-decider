@@ -1,0 +1,229 @@
+{
+  "$schema": "https://raw.githubusercontent.com/stablyai/orca/main/docs/schemas/plugins/orca-plugin.v2.schema.json",
+  "manifestVersion": 2,
+  "id": "local-decider",
+  "name": "local-decider",
+  "publisher": "ziptie-soft",
+  "version": "1.1.0",
+  "description": "Refuses risky Claude Code tool calls and terminal sends in Orca, routes new agents to a model tier and flags turns that need you, using a deterministic guard and a local decision model.",
+  "author": {
+    "name": "ziptie-soft",
+    "url": "https://github.com/ziptie-soft"
+  },
+  "repository": "https://github.com/ziptie-soft/local-decider",
+  "homepage": "https://github.com/ziptie-soft/local-decider/tree/master/packages/orca-plugin#readme",
+  "license": "Apache-2.0",
+  "icon": "packages/orca-plugin/images/icon.png",
+  "cover": {
+    "path": "packages/orca-plugin/images/cover.png",
+    "alt": "local-decider: a local model that decides which agent tool calls are risky"
+  },
+  "engines": {
+    "orca": ">=1.4.276"
+  },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "packages/orca-plugin/src/worker.ts",
+  "capabilities": [
+    {
+      "kind": "workspace:read"
+    },
+    {
+      "kind": "agent:read"
+    },
+    {
+      "kind": "terminal:read"
+    },
+    {
+      "kind": "notifications:show"
+    },
+    {
+      "kind": "settings:own"
+    },
+    {
+      "kind": "secrets:own"
+    }
+  ],
+  "contributes": {
+    "hooks": [
+      {
+        "event": "agent.tool.before",
+        "onError": "pass"
+      },
+      {
+        "event": "agent.launch.before",
+        "onError": "pass"
+      },
+      {
+        "event": "terminal.send",
+        "onError": "pass"
+      }
+    ],
+    "events": [
+      {
+        "on": "agent.status.changed"
+      }
+    ],
+    "mcpServers": [
+      {
+        "name": "local-decider",
+        "command": "local-decider",
+        "args": [
+          "mcp"
+        ]
+      }
+    ],
+    "panels": [
+      {
+        "id": "local-decider",
+        "title": "local-decider",
+        "icon": "zap",
+        "entry": "packages/orca-plugin/src/panel/panel.tsx",
+        "ui": "components"
+      }
+    ],
+    "commands": [
+      {
+        "id": "local-decider.status",
+        "title": "local-decider: Show status"
+      },
+      {
+        "id": "local-decider.start-gateway",
+        "title": "local-decider: Start the gateway"
+      },
+      {
+        "id": "local-decider.command-risk-act",
+        "title": "local-decider: Enforce command-risk (act)"
+      },
+      {
+        "id": "local-decider.command-risk-shadow",
+        "title": "local-decider: Record command-risk only (shadow)"
+      }
+    ],
+    "statusBarItems": [
+      {
+        "id": "status",
+        "tooltip": "local-decider",
+        "command": "local-decider.status"
+      }
+    ],
+    "settings": [
+      {
+        "key": "mode",
+        "title": "Mode",
+        "description": "guard: refuse calls the built-in guard flags, and ask the gateway's command-risk decision. Whether that decision can refuse is set in the gateway (panel: Command risk). off: the plugin does nothing.",
+        "type": "string",
+        "default": "guard",
+        "enum": [
+          "guard",
+          "off"
+        ],
+        "enumLabels": [
+          "Guard",
+          "Off"
+        ]
+      },
+      {
+        "key": "askAction",
+        "title": "When unsure",
+        "description": "What to do when a call can't be checked (a shell command too large or nested too deeply) or when the gateway's command-risk, in act mode, would ask. pass leaves it to Claude Code's prompt; deny refuses it.",
+        "type": "string",
+        "default": "pass",
+        "enum": [
+          "pass",
+          "deny"
+        ],
+        "enumLabels": [
+          "Pass to Claude Code",
+          "Refuse"
+        ]
+      },
+      {
+        "key": "routing",
+        "title": "Routing",
+        "description": "on: send each Claude Code or Codex launch prompt to the gateway's routing policy. In act mode the agent starts on the model and effort of the chosen preset (config.yaml routing.presets.orca, model as claude/sonnet or codex/<id>); in shadow the choice is only recorded. A route never changes permission flags. off: launches are left alone.",
+        "type": "string",
+        "default": "on",
+        "enum": [
+          "on",
+          "off"
+        ],
+        "enumLabels": [
+          "On",
+          "Off"
+        ]
+      },
+      {
+        "key": "turnOutcome",
+        "title": "End of turn",
+        "description": "on: when an agent in an Orca terminal ends its turn, send the end of its terminal to the gateway's turn-outcome policy. In act mode, a turn that needs input, is stuck or failed shows an Orca notification; in shadow the answer is only recorded. off: turns are not checked.",
+        "type": "string",
+        "default": "on",
+        "enum": [
+          "on",
+          "off"
+        ],
+        "enumLabels": [
+          "On",
+          "Off"
+        ]
+      },
+      {
+        "key": "statusBar",
+        "title": "Status bar item",
+        "description": "When the local-decider item shows in the status bar. The panel and the commands work in every mode.",
+        "type": "string",
+        "default": "problems",
+        "enum": [
+          "problems",
+          "always",
+          "off"
+        ],
+        "enumLabels": [
+          "Only on a problem",
+          "Always (icon)",
+          "Never"
+        ]
+      },
+      {
+        "key": "gatewayUrl",
+        "title": "Gateway URL",
+        "description": "Empty uses the local gateway (its socket, or http://127.0.0.1:8765). A gateway that needs a bearer token gets it from the Gateway token card in the plugin's panel, which keeps it in Orca's secret store.",
+        "type": "string",
+        "default": "",
+        "maxLength": 2048,
+        "placeholder": "http://127.0.0.1:8765"
+      },
+      {
+        "key": "timeoutMs",
+        "title": "Decision timeout (ms)",
+        "description": "How long one decision may take. Orca stops waiting for a hook after 2 s, and a slow answer lets the call through.",
+        "type": "integer",
+        "default": 1500,
+        "minimum": 200,
+        "maximum": 1700
+      },
+      {
+        "key": "autoStart",
+        "title": "Start the gateway",
+        "description": "Start an installed gateway when Orca loads the plugin and it is not running. Whether a missing gateway is installed first is the Install the gateway setting.",
+        "type": "boolean",
+        "default": true
+      },
+      {
+        "key": "autoInstall",
+        "title": "Install the gateway",
+        "description": "When no gateway is installed, let the plugin install the version it pins from registry.npmjs.org, only once that release is 72 hours old and with install scripts off. Off: it shows the npm command to run instead. Read docs/security.md (Automatic install) first.",
+        "type": "boolean",
+        "default": false
+      },
+      {
+        "key": "preloadModel",
+        "title": "Load the model when Orca starts",
+        "description": "Load the gateway's model at start-up, so the first decision is not slowed by a cold model. Needs a local gateway (it uses the local control token) and does nothing for a remote URL.",
+        "type": "boolean",
+        "default": false
+      }
+    ]
+  }
+}

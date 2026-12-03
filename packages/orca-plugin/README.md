@@ -118,38 +118,35 @@ terminal text is sent only to the gateway, which redacts secrets before it reach
 that cannot be read, drops the turn without a notification.
 
 For a step-by-step setup, including the gateway and an engine, see
-[docs/install-orca.ai.md](../../docs/install-orca.ai.md).
+[docs/install-orca.ai.md](https://github.com/ziptie-soft/local-decider/blob/master/docs/install-orca.ai.md).
 
 ## Requirements
 
 - Orca 1.4.276 or newer.
 - The local-decider gateway on the same machine, with an engine. The `orca` harness needs a
-  gateway released after 3.4.0. See the [install guide](../../docs/install.md). With an
+  gateway released after 3.4.0. See the [install guide](https://github.com/ziptie-soft/local-decider/blob/master/docs/install.md). With an
   older gateway, only the guard works and the status bar shows `ld: rejected`.
 
 ## Install
 
-Before the first release, or to try unreleased changes, install from `master`:
-
-```sh
-orca plugin install https://github.com/ziptie-soft/local-decider/tree/master/packages/orca-plugin
-```
-
-After a release, install the newest release:
+Install the newest release:
 
 ```sh
 orca plugin install ziptie-soft/local-decider
 ```
 
-Or add this repository's catalog, which Orca then installs and updates from:
+Orca installs Git plugins from a repository root, so each release is also committed at the root
+of this repository's `orca-plugin` branch and tagged `vX.Y.Z` there; the command above picks the
+newest of those tags. To pin a release, add it: `ziptie-soft/local-decider@v1.2.0`. To follow the
+newest release branch instead, use `ziptie-soft/local-decider@orca-plugin`. To try unreleased
+changes, install `master`, whose root `orca-plugin.json` points into `packages/orca-plugin`:
 
 ```sh
-orca plugin catalog add ziptie-soft/local-decider
-orca plugin install ziptie-soft.local-decider
+orca plugin install ziptie-soft/local-decider@master
 ```
 
-Once the plugin is listed in Orca's community catalog, `orca plugin install
-ziptie-soft.local-decider` works without `catalog add`.
+Orca's community catalog lists each `vX.Y.Z` release as `ziptie-soft.local-decider`, so it shows
+in Settings → Plugins and installs with `orca plugin install ziptie-soft.local-decider`.
 
 Each release is also published to npm as `@ziptie-soft/orca-local-decider`. To install from npm,
 unpack it and install the folder:
@@ -162,7 +159,7 @@ orca plugin install ./package
 
 The plugin runs code, so a CLI install stops with `approval_required` and prints the same
 command with `--approve <fingerprint>`. Run that command once you have checked the access
-below. `catalog add` asks for its own approval the same way. The Orca app asks in a dialog
+below. The Orca app asks in a dialog
 instead.
 
 Orca shows what the plugin needs before enabling it:
@@ -196,7 +193,7 @@ The plugin offers the gateway's MCP server to the agents Orca launches. Orca lis
 
 The server needs `local-decider` on the agent's `PATH` and a running gateway. To turn it off, switch
 the `local-decider` entry off in Orca's Settings → MCP servers. The plugin's own checks are
-unaffected. [docs/mcp.md](../../docs/mcp.md) describes the tools, their inputs and results.
+unaffected. [docs/mcp.md](https://github.com/ziptie-soft/local-decider/blob/master/docs/mcp.md) describes the tools, their inputs and results.
 
 ## Settings
 
@@ -210,7 +207,7 @@ The plugin's settings are on its page in Orca's plugin settings:
 | Gateway URL | empty | Empty uses the local gateway: its socket under `~/.local/share/local-decider/run/`, else `http://127.0.0.1:8765`. A bearer token for it comes from the panel's Gateway token card. |
 | Decision timeout (ms) | `1500` | How long one decision may take, from 200 to 1700 ms. |
 | Start the gateway | on | Start an installed gateway when the plugin loads and the gateway is not running. Off if the gateway runs as a service you manage. |
-| Install the gateway | off | When no gateway is installed, install the version the plugin pins from registry.npmjs.org, only once that release is 72 hours old, with install scripts off. Off shows the npm command to run instead. Read [security.md](../../docs/security.md#automatic-install) first. |
+| Install the gateway | off | When no gateway is installed, install the version the plugin pins from registry.npmjs.org, only once that release is 72 hours old, with install scripts off. Off shows the npm command to run instead. Read [security.md](https://github.com/ziptie-soft/local-decider/blob/master/docs/security.md#automatic-install) first. |
 | Load the model when Orca starts | off | Load the gateway's model at start-up so the first decision is not cold. Needs a local gateway and its control token. |
 | Routing | `on` | `on` asks the gateway's `routing` policy for the model of each agent Orca launches (see Routing); `off` never changes a launch. |
 | End of turn | `on` | `on` asks the gateway's `turn-outcome` policy how each agent turn ended (see End of turn); `off` never reads a terminal. |

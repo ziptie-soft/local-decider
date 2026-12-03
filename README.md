@@ -208,7 +208,7 @@ hooks which policies it already runs, so each event is decided once. See
 ### 4. Orca
 
 ```sh
-orca plugin install https://github.com/ziptie-soft/local-decider/tree/master/packages/orca-plugin
+orca plugin install ziptie-soft/local-decider
 ```
 
 The Orca plugin checks Claude Code tool calls in Orca terminals and refuses risky ones; it can

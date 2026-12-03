@@ -35,6 +35,11 @@ tarball URL off registry.npmjs.org.
   Orca's secret store (`secrets:own`), and don't tell Orca users to set environment variables.
   Every host call is a literal `orca.host.call('name')` so `orca plugin validate` can check it.
   Hooks decide before any other awaited host call.
+  Orca's Git install reads `orca-plugin.json` at a commit's root and cannot take a subfolder: the
+  root `orca-plugin.json` is a copy with paths into `packages/orca-plugin` (a test keeps it in
+  step), and releases are committed at the root of the `orca-plugin` branch and tagged `vX.Y.Z`
+  (`scripts/orca-mirror.sh`), which the community catalog lists. The git tree must hold no
+  symlink (`mise run lint:symlinks`): Orca refuses the install.
 - `policies/` — default policy YAMLs. `docs/` — human-facing docs.
   Research notes, reviews and ADRs stay local in the git-ignored `docs/research/`,
   `docs/review/` and `docs/adr/`.

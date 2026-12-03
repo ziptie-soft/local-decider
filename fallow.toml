@@ -12,7 +12,6 @@ entry = [
   "packages/pi-plugin/extension/index.ts",
   "packages/orca-plugin/src/worker.ts",
   "packages/orca-plugin/src/panel/panel.tsx",
-  "scripts/orca-catalog.mjs",
   "packages/gateway/test/eval-live.ts",
   "packages/gateway/test/eval-compare.ts",
 ]

@@ -68,10 +68,10 @@ The plugin runs its own code in Orca, so Orca asks for approval. **Ask the user 
 orca plugin install ziptie-soft/local-decider
 ```
 
-Until the first release is out, install from `master` instead:
+That installs the newest `vX.Y.Z` tag. To try unreleased changes, install `master` instead:
 
 ```sh
-orca plugin install https://github.com/ziptie-soft/local-decider/tree/master/packages/orca-plugin
+orca plugin install ziptie-soft/local-decider@master
 ```
 
 The CLI stops with `approval_required` and prints the same command with `--approve <fingerprint>`.
