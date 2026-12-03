@@ -1,5 +1,20 @@
 # Changelog
 
+## [1.1.0](https://github.com/ziptie-soft/local-decider/compare/orca-plugin-v1.0.0...orca-plugin-v1.1.0) (2026-12-03)
+
+
+### Features
+
+* **orca-plugin:** add an Install the gateway setting and keep the token out of the launcher env ([b0d6aec](https://github.com/ziptie-soft/local-decider/commit/b0d6aecb43290d89955c216ada5cd941297cffb5))
+* **orca-plugin:** read the gateway bearer token from Orca's secret store ([7f5407b](https://github.com/ziptie-soft/local-decider/commit/7f5407be88ee65e5e37fd4e87f6459bf14638207))
+* **orca-plugin:** report the gateway token state to the panel and add ld.token ([303ad3d](https://github.com/ziptie-soft/local-decider/commit/303ad3d2bae924e2a3c7db2a31cc32960caa64b6))
+* **orca-plugin:** set the gateway token from the panel ([2b273e1](https://github.com/ziptie-soft/local-decider/commit/2b273e1b405559119f32dddab37d41562cf03849))
+
+
+### Bug Fixes
+
+* **orca-plugin:** run the terminal.send guard before the agents.list lookup ([7eace5e](https://github.com/ziptie-soft/local-decider/commit/7eace5e30d88ae7f5248e03d4da58fb7d299c38c))
+
 ## 1.0.0 (2026-12-02)
 
 

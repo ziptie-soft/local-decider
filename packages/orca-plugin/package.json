@@ -1,6 +1,6 @@
 {
   "name": "@ziptie-soft/orca-local-decider",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Orca plugin for local-decider: refuses risky Claude Code tool calls in Orca terminals, using a local decision model.",
   "keywords": [
     "ai-agents",
