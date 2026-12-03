@@ -175,12 +175,14 @@ Orca shows what the plugin needs before enabling it:
   needs you (see End of turn). The text goes only to the local gateway.
 - `notifications:show` shows an Orca notification when a turn needs your attention.
 - `settings:own` reads the settings below.
+- `secrets:own` keeps the gateway bearer token you enter in the panel in Orca's secret store (see Panel).
 - A **local-decider** panel in the right sidebar (see Panel).
 - An MCP server, `local-decider`, offered to the agents Orca launches (see MCP server).
 
 An update that adds access or contributions, such as the panel and the two mode commands, asks for
 approval again before Orca enables it. The CLI reports `approval_stale` and exits with code 3; the
-app shows the dialog.
+app shows the dialog. The release that adds the Gateway token card adds `secrets:own`, so it asks
+once: approve it in the app's dialog, or run the `--approve <fingerprint>` command the CLI prints.
 
 ## MCP server
 
@@ -205,27 +207,38 @@ The plugin's settings are on its page in Orca's plugin settings:
 | Mode | `guard` | `guard` refuses what the built-in guard flags and asks the gateway's `command-risk` decision; whether that decision can refuse is the gateway's mode. `off` turns the plugin off. |
 | When unsure | `pass` | What to do when a call can't be checked (a shell command too large or nested too deeply) or when the gateway's `command-risk`, in `act` mode, would ask. `pass` leaves it to Claude Code's prompt; `deny` refuses it. |
 | Status bar item | `problems` | `problems` shows the item only when the gateway is offline, down, degraded or refusing the plugin; `always` shows an icon while all is well; `off` never shows it. The panel and the commands work in every mode. |
-| Gateway URL | empty | Empty uses the local gateway: its socket under `~/.local/share/local-decider/run/`, else `http://127.0.0.1:8765`. |
+| Gateway URL | empty | Empty uses the local gateway: its socket under `~/.local/share/local-decider/run/`, else `http://127.0.0.1:8765`. A bearer token for it comes from the panel's Gateway token card. |
 | Decision timeout (ms) | `1500` | How long one decision may take, from 200 to 1700 ms. |
-| Start the gateway | on | Start an installed gateway when the plugin loads and the gateway is not running. |
+| Start the gateway | on | Start an installed gateway when the plugin loads and the gateway is not running. Off if the gateway runs as a service you manage. |
+| Install the gateway | off | When no gateway is installed, install the version the plugin pins from registry.npmjs.org, only once that release is 72 hours old, with install scripts off. Off shows the npm command to run instead. Read [security.md](../../docs/security.md#automatic-install) first. |
 | Load the model when Orca starts | off | Load the gateway's model at start-up so the first decision is not cold. Needs a local gateway and its control token. |
 | Routing | `on` | `on` asks the gateway's `routing` policy for the model of each agent Orca launches (see Routing); `off` never changes a launch. |
 | End of turn | `on` | `on` asks the gateway's `turn-outcome` policy how each agent turn ended (see End of turn); `off` never reads a terminal. |
 
-The bearer token, if your gateway needs one, comes from `LOCAL_DECIDER_TOKEN` in Orca's
-environment. It is sent only to https or loopback URLs, never logged and never stored in settings.
-The plugin installs a gateway only when `LOCAL_DECIDER_AUTOINSTALL=1` is set; read the risk in
-[security.md](../../docs/security.md) first.
+Orca does not pass environment variables such as `LOCAL_DECIDER_TOKEN` or
+`LOCAL_DECIDER_AUTOINSTALL` to plugins, so the plugin uses its own settings and panel instead:
+
+- A gateway bearer token goes in the panel's **Gateway token** card. Orca keeps it in its secret
+  store. The plugin sends it only to https or loopback URLs and never logs it or puts it in a
+  setting. It must be 16 to 4096 characters with no spaces: that limit is the plugin's own rule.
+- **Install the gateway** replaces `LOCAL_DECIDER_AUTOINSTALL=1`, and **Start the gateway**
+  replaces `LOCAL_DECIDER_AUTOSTART=0`.
+- The control token is read from `~/.config/local-decider/control-token`. A custom
+  `XDG_CONFIG_HOME` or `LOCAL_DECIDER_CONFIG_DIR` does not reach the plugin.
 
 ## Panel
 
 The **local-decider** panel sits in the right sidebar (the lightning-bolt icon). It talks to the
-gateway only through the plugin's worker, so it never sees a token. Its sections:
+gateway only through the plugin's worker. It never reads a token back: a token typed into Gateway
+token goes straight to Orca's secret store. Its sections:
 
 - **Header:** the gateway's health and a Refresh button.
 - **Offline:** a Start button and the last launch message, when the gateway is not running.
 - **Gateway:** URL and transport, version, engine and model, latency, the last decision, the last
   route and the last start, with **Load model** and **Unload model** buttons.
+- **Gateway token:** where the bearer token comes from (saved in Orca, or none), whether Orca can
+  store one here, a field to save a new one, and **Remove token**. Without an OS key store (on
+  Linux, a Secret Service such as GNOME Keyring or KWallet) Save is disabled.
 - **Command risk:** the gateway's mode (off, shadow or act) with an Apply button.
 - **Last 7 days:** decisions, enforced, actions, errors and latency, loaded on demand.
 - **This plugin:** the plugin's own settings, read-only, and an **Agent hooks** row while a launched
@@ -242,7 +255,8 @@ for every client of this gateway, including Claude Code hooks, Codex, pi and Pas
 The status bar item follows the **Status bar item** setting. By default (`problems`) it stays
 hidden while all is well (the gateway answers, or has not been checked yet) and appears only on a
 problem: `ld: offline`, `ld: down` or `ld: degraded` when the gateway doesn't answer well,
-`ld: rejected` when it answers but refuses the plugin's calls (an old gateway, or a wrong token).
+`ld: rejected` when it answers but refuses the plugin's calls (an old gateway, or a wrong token:
+check the Gateway token card).
 With `always` it shows an icon alone while all is well, green while the gateway only records
 (`shadow`) and accent-coloured while it enforces (`act`); hover it to see that the guard is on and
 the gateway's `command-risk` mode. With `off`, or while the plugin's Mode is `off`, it never
