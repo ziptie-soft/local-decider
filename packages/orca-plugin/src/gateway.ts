@@ -167,13 +167,14 @@ function modeIn(rows: unknown, policy: string): PolicyMode | 'unknown' {
   return typeof mode === 'string' && POLICY_MODES.includes(mode) ? (mode as PolicyMode) : 'unknown';
 }
 
-/** The gateway's error text, with every copy of the control token taken out. */
-function errorText(body: unknown, secret: string): string {
+/** The gateway's error text, with every copy of the control token and the bearer token taken out. */
+function errorText(body: unknown, secrets: readonly string[]): string {
   const text =
     typeof body === 'object' && body !== null
       ? str((body as { error?: unknown }).error)
       : undefined;
-  const clean = (text ?? 'the gateway refused the request').replaceAll(secret, '[redacted]');
+  const raw = text ?? 'the gateway refused the request';
+  const clean = secrets.reduce((t, s) => (s === '' ? t : t.replaceAll(s, '[redacted]')), raw);
   return clean.slice(0, MESSAGE_CHARS);
 }
 
@@ -255,7 +256,11 @@ export function createGatewayClient(options: ClientOptions): GatewayClient {
     });
     if (reply === null) return { ok: false, message: 'gateway unreachable' };
     if (reply.status >= 200 && reply.status < 300) return { ok: true };
-    return { ok: false, status: reply.status, message: errorText(reply.body, secret) };
+    return {
+      ok: false,
+      status: reply.status,
+      message: errorText(reply.body, [secret, ...(token === undefined ? [] : [token])]),
+    };
   }
 
   return {

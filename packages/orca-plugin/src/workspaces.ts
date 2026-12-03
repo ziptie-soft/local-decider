@@ -5,6 +5,7 @@
  * it longer than the timeout it passes. Only local workspaces get a path: the gateway runs on this
  * machine, and Orca does not hook SSH or WSL agents yet.
  */
+import { within } from './bounded.ts';
 
 const REFRESH_MS = 30_000;
 const WSL_PATH = /^(?:\\\\wsl\.localhost\\|\\\\wsl\$\\|\/\/wsl\.localhost\/)/i;
@@ -40,14 +41,6 @@ export function pathsOf(reply: unknown): Map<string, string> {
     if (path !== '' && !WSL_PATH.test(path)) paths.set(row.id, path);
   }
   return paths;
-}
-
-function within<T>(promise: Promise<T>, ms: number): Promise<T | undefined> {
-  let timer: NodeJS.Timeout | undefined;
-  const timeout = new Promise<undefined>((resolve) => {
-    timer = setTimeout(() => resolve(undefined), ms);
-  });
-  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
 }
 
 export interface WorkspacePaths {

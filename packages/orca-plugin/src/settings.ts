@@ -1,7 +1,8 @@
 /**
  * The plugin's settings, as declared in `orca-plugin.json` `contributes.settings`. Orca checks the
  * declared types, but a value is still parsed defensively: anything unusable falls back to its
- * default. The token is never a setting; it comes from `LOCAL_DECIDER_TOKEN`.
+ * default. The token is never a setting: it is kept in Orca's secret store (`secrets:own`, see
+ * `gateway-token.ts`), with `LOCAL_DECIDER_TOKEN` as the fallback outside Orca.
  */
 
 export type GateMode = 'off' | 'guard';

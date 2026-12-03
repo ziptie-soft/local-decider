@@ -11,6 +11,8 @@ const LISTED = [
   'terminal.read',
   'notifications.show',
   'statusBar.update',
+  'secrets.get',
+  'secrets.protection',
 ] as const;
 
 /** Host method → the capability it needs; null for methods every plugin may call. */
@@ -20,6 +22,8 @@ const CAPABILITY: Readonly<Record<string, string | null>> = {
   'terminal.read': 'terminal:read',
   'notifications.show': 'notifications:show',
   'statusBar.update': null,
+  'secrets.get': 'secrets:own',
+  'secrets.protection': 'secrets:own',
 };
 
 const SRC = join(import.meta.dirname, '..', 'src');

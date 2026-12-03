@@ -20,6 +20,10 @@ export function hostCalls(orca: Pick<OrcaWorker, 'host'>): HostCall {
         return orca.host.call('notifications.show', params);
       case 'statusBar.update':
         return orca.host.call('statusBar.update', params);
+      case 'secrets.get':
+        return orca.host.call('secrets.get', params);
+      case 'secrets.protection':
+        return orca.host.call('secrets.protection', params);
       default:
         return Promise.reject(new Error(`local-decider: host method ${method} is not listed`));
     }
