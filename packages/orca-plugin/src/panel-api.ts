@@ -1,7 +1,7 @@
 /**
- * The worker's side of the panel: `orca.panels.handle` for the six requests the panel makes. Each
+ * The worker's side of the panel: `orca.panels.handle` for every request the panel makes. Each
  * handler validates its input, calls a `Runtime`-style method and returns plain JSON. The panel
- * never sees a token and never reaches the gateway itself.
+ * never sees a token value and never reaches the gateway itself; `ld.token` ignores its input.
  */
 import type { Disposable, OrcaWorker } from './orca-types.ts';
 import {
@@ -19,6 +19,8 @@ import {
 export interface PanelRuntime {
   panelState(): PanelState;
   refresh(): Promise<PanelState>;
+  /** Re-read the stored bearer token; takes no input. */
+  token(): Promise<PanelState>;
   start(): Promise<PanelState>;
   applyMode(input: PolicyModeInput): Promise<ActionResult>;
   loadEngine(input: EngineInput): Promise<ActionResult>;
@@ -79,5 +81,6 @@ export function registerPanelApi(orca: OrcaWorker, rt: PanelRuntime): Disposable
       isEngineInput(input) ? rt.loadEngine(input) : REJECTED,
     ),
     panels.handle(PANEL_REQUESTS.stats, () => rt.stats()),
+    panels.handle(PANEL_REQUESTS.token, () => rt.token()),
   ];
 }

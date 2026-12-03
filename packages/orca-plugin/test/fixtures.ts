@@ -55,5 +55,8 @@ export function fakeGateway(reply: DecideReply): GatewayClient & {
     control() {
       return 'no-token';
     },
+    bearer() {
+      return false;
+    },
   };
 }

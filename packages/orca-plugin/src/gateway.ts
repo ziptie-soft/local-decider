@@ -78,6 +78,8 @@ export interface GatewayClient {
   stats(days: number, timeoutMs: number): Promise<unknown[] | null>;
   /** Whether control calls can be sent: `remote` URLs never get the control token. */
   control(): 'ok' | 'no-token' | 'remote';
+  /** Whether requests carry the bearer token: one is set and the URL is https or loopback. */
+  bearer(): boolean;
 }
 
 export interface ClientOptions {
@@ -290,5 +292,6 @@ export function createGatewayClient(options: ClientOptions): GatewayClient {
       return Array.isArray(rows) ? (rows as unknown[]) : null;
     },
     control,
+    bearer: () => token !== undefined,
   };
 }
