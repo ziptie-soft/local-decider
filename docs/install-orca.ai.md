@@ -84,13 +84,15 @@ type a fingerprint yourself. The access is:
 - `terminal:read`: it reads the last lines of an agent's terminal when its turn ends.
 - `notifications:show`: it shows a notification when a turn needs the user's attention.
 - `settings:own`: it reads its own settings.
+- `secrets:own`: it keeps the gateway bearer token the user enters in its panel in Orca's secret store.
 - A **local-decider** panel in the right sidebar.
 - Hooks on tool calls, agent launches and `terminal.send`: it also refuses a risky shell command
   that Orca's CLI or another plugin types into a plain terminal.
 - An MCP server, `local-decider` (`local-decider mcp`), offered to the agents Orca launches.
 
 In the Orca app the same approval is a dialog. An update that adds access asks again
-(`approval_stale`, exit code 3).
+(`approval_stale`, exit code 3). Updating from a release without the Gateway token card asks once
+for `secrets:own`. Show the user the new access before running the printed `--approve` command.
 
 Recommend installing both this plugin and the local-decider Claude Code and Codex plugin. They
 cover different things:
@@ -120,15 +122,20 @@ The settings are under **Settings → Plugins → local-decider**:
 | Mode | `guard` | `off` turns the plugin off. |
 | When unsure | `pass` | `deny` refuses calls that can't be checked, and calls the model would ask about in `act` mode. |
 | Status bar item | `problems` | `always` shows an icon while all is well; `off` hides the item. The panel and commands work in every mode. |
-| Gateway URL | empty | Leave empty for the local gateway. Set it only for a remote gateway. |
+| Gateway URL | empty | Leave empty for the local gateway. Set it only for a remote gateway. Its bearer token goes in the panel's Gateway token card. |
 | Decision timeout (ms) | `1500` | 200–1700. Lower it if a slow model makes agents wait. |
 | Start the gateway | on | Turn off if the gateway runs as a service you manage. |
+| Install the gateway | off | Turn on to let the plugin install the gateway it pins when none is installed (registry.npmjs.org, release at least 72 h old, no install scripts). Ask the user first; see [security.md](security.md#automatic-install). |
 | Load the model when Orca starts | off | Turn on so the first decision isn't slow. A cold model can exceed Orca's 2 s hook limit, and the call then passes unchecked. |
 | Routing | `on` | `off` stops the plugin from changing the model of agents Orca launches. |
 | End of turn | `on` | `off` stops the plugin from reading a terminal when an agent's turn ends. `turn-outcome` ships in `shadow`, so no notification appears until it is in `act` (`local-decider policies mode turn-outcome act`, gateway-wide: ask the user first). |
 
-For a remote gateway that needs a bearer token, set `LOCAL_DECIDER_TOKEN` in Orca's environment.
-Never put a token in a setting.
+Orca passes no `LOCAL_DECIDER_*` environment variable to the plugin, so don't set one for it.
+For a remote gateway that needs a bearer token, the user pastes the token into the panel's
+**Gateway token** card and presses **Save token**. Orca keeps it in its secret store; never put
+it in a setting, and never type it yourself. The plugin accepts 16 to 4096 characters with no
+spaces. The control token for mode changes and model loading is read from
+`~/.config/local-decider/control-token`, whatever `XDG_CONFIG_HOME` says.
 
 `command-risk` starts in `shadow`: the model's verdicts are only logged, and only the built-in guard
 refuses calls. To let the model refuse calls too, the user switches it to `act` in one of three
@@ -197,11 +204,12 @@ orca plugin logs ziptie-soft.local-decider
 |---|---|---|
 | `ld: offline` / `ld: down` | Gateway not running | `local-decider gateway start`, or the panel's Start button |
 | `ld: degraded` | Engine not loaded or failing | [setup-engines.ai.md](setup-engines.ai.md), then `local-decider gateway status` |
-| `ld: rejected` | Gateway 3.4.0 or older, or a wrong token | Upgrade the gateway (step 2); check `LOCAL_DECIDER_TOKEN` |
+| `ld: rejected` | Gateway 3.4.0 or older, or a wrong token | Upgrade the gateway (step 2); check the token in the panel's Gateway token card |
 | item hidden | Normal while all is well, or Mode is `off`, or Status bar item is `off` | Set Status bar item to `always` to see it |
 | Tool calls never checked, agent status empty; the panel says `Agent hooks: not seen` or the log says `no agent status from terminal` | A PTY wrapper in the shell start-up (such as `lig`) sits between the pane and the agent, so Orca drops its hooks. The plugin sets `LIG_DISABLE=1` for agents Orca launches; agents typed into an Orca terminal and other wrappers are not covered | For `lig`, put `set -q ORCA_PANE_KEY; and set -gx LIG_DISABLE 1` before the line that starts it; for others, skip the wrapper when `ORCA_PANE_KEY` is set (see the plugin README, Troubleshooting). **Ask the user before editing their shell files** |
 | Last route says `preset is for …` or `names no agent` | The `orca` preset names no model for this agent, or lacks the `claude/` / `codex/` prefix | Add one with `--also <agent>/<model>`, or map it as `<agent>/<model>` |
-| Panel buttons disabled | Remote gateway, or no control token | Mode changes and model loading need a local gateway; use the CLI on the gateway's host |
+| Panel buttons disabled | Remote gateway, or no control token at `~/.config/local-decider/control-token` | Mode changes and model loading need a local gateway; use the CLI on the gateway's host |
+| Gateway token Save disabled | No OS key store (on Linux, no Secret Service such as GNOME Keyring or KWallet) | Start one, or run the gateway on loopback, which needs no bearer token |
 
 Logs: `orca plugin logs ziptie-soft.local-decider`, and `~/.local/share/local-decider/logs/`.
 Details: [Orca plugin README](../packages/orca-plugin/README.md).

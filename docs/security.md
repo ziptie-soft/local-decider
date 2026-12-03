@@ -170,7 +170,8 @@ form nor `local-decider engine configure` accepts the token value itself. Setup 
 
 ## Automatic install
 
-Auto-install is opt-in (`LOCAL_DECIDER_AUTOINSTALL=1`). It installs only the exact version the
+Auto-install is opt-in: `LOCAL_DECIDER_AUTOINSTALL=1` for most clients, the **Install the
+gateway** setting for the Orca plugin. It installs only the exact version the
 plugin pins, only from registry.npmjs.org, only after the release is 72 hours old, with install
 scripts disabled and dev and optional dependencies omitted.
 
