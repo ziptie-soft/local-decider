@@ -67,6 +67,10 @@ run = "scripts/check-action-pins.sh .github/workflows/*.yml"
 description = "pnpm-lock.yaml records no tarball URL off registry.npmjs.org (no local mirror hosts)"
 run = "scripts/check-lockfile-registry.sh pnpm-lock.yaml"
 
+[tasks."lint:symlinks"]
+description = "git tree holds no symlink or submodule (Orca refuses to install the plugin otherwise)"
+run = "scripts/check-no-symlinks.sh HEAD"
+
 [tasks."lint:zizmor"]
 description = "zizmor: workflow security audit"
 run = "zizmor --offline .github/workflows"
@@ -107,6 +111,7 @@ depends = [
   "lint:actions",
   "lint:pins",
   "lint:lockfile",
+  "lint:symlinks",
   "lint:zizmor",
   "lint:shell",
   "test:shim",
