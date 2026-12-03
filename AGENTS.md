@@ -24,6 +24,17 @@ tarball URL off registry.npmjs.org.
 - `packages/hooks` — the Claude Code and Codex hook handlers, thin clients of the gateway.
 - `packages/paseo-plugin` — the Paseo plugin, a thin client of the gateway. Clients never run
   models in-process.
+- `packages/pi-plugin` — the pi extension, a thin client of the gateway.
+- `packages/launcher` — finds, installs and starts the gateway for the plugins.
+- `packages/orca-plugin` — the Orca plugin. Orca runs `src/worker.ts` straight from the plugin
+  folder with no install step, so it imports only `node:` modules. `src/core/` and
+  `src/launcher/` are vendored copies that a test keeps identical to their sources: change the
+  source package, never the copy. The Orca worker gets an allow-listed environment (PATH, HOME,
+  locale, tmp, XDG_RUNTIME_DIR and a few others), so `LOCAL_DECIDER_*` variables, tokens and
+  shell-rc variables never reach it. Take configuration from plugin settings and the token from
+  Orca's secret store (`secrets:own`), and don't tell Orca users to set environment variables.
+  Every host call is a literal `orca.host.call('name')` so `orca plugin validate` can check it.
+  Hooks decide before any other awaited host call.
 - `policies/` — default policy YAMLs. `docs/` — human-facing docs.
   Research notes, reviews and ADRs stay local in the git-ignored `docs/research/`,
   `docs/review/` and `docs/adr/`.
@@ -48,7 +59,9 @@ run with `--conditions=source`, builds resolve `dist/`.
 - Workflows: pin every `uses:` to a full commit SHA with a `# vX.Y.Z` comment, keep
   `permissions` minimal per job and set `timeout-minutes`.
 - Security: agent prompts and tool inputs are untrusted data. The gateway never executes
-  anything derived from them, binds to 127.0.0.1 by default, and never logs tokens. Redact
+  anything derived from them, binds to 127.0.0.1 by default, and never logs tokens. Clients
+  never pass the gateway token to a child process environment (the launcher copies its env to
+  `gateway ensure`), a panel request or a notification. Redact
   secrets before sending state to an engine or writing the shadow log.
 - Runtime data (venvs, models, logs) lives under `~/.local/share/local-decider/`, never inside a
   plugin directory.
