@@ -1,0 +1,86 @@
+/**
+ * The worker's side of the panel: `orca.panels.handle` for every request the panel makes. Each
+ * handler validates its input, calls a `Runtime`-style method and returns plain JSON. The panel
+ * never sees a token value and never reaches the gateway itself; `ld.token` ignores its input.
+ */
+import type { Disposable, OrcaWorker } from './orca-types.ts';
+import {
+  isEngineInput,
+  isPolicyModeInput,
+  PANEL_REQUESTS,
+  type ActionResult,
+  type CommandRiskStats,
+  type EngineInput,
+  type PanelState,
+  type PolicyModeInput,
+} from './panel-protocol.ts';
+
+/** What the panel API needs from the worker. */
+export interface PanelRuntime {
+  panelState(): PanelState;
+  refresh(): Promise<PanelState>;
+  /** Re-read the stored bearer token; takes no input. */
+  token(): Promise<PanelState>;
+  start(): Promise<PanelState>;
+  applyMode(input: PolicyModeInput): Promise<ActionResult>;
+  loadEngine(input: EngineInput): Promise<ActionResult>;
+  stats(): Promise<CommandRiskStats | null>;
+}
+
+const REJECTED: ActionResult = { ok: false, message: 'invalid request' };
+
+function num(v: unknown): number | undefined {
+  return typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : undefined;
+}
+
+function counts(v: unknown): Record<string, number> {
+  if (typeof v !== 'object' || v === null) return {};
+  const pairs = Object.entries(v).filter(([, n]) => num(n) !== undefined);
+  return Object.fromEntries(pairs) as Record<string, number>;
+}
+
+function isCommandRisk(row: unknown): row is Record<string, unknown> {
+  return (
+    typeof row === 'object' &&
+    row !== null &&
+    (row as { policy?: unknown }).policy === 'command-risk'
+  );
+}
+
+/** The `command-risk` row of `/v1/stats`, or null when it is missing or malformed. */
+export function statsRow(rows: readonly unknown[] | null): CommandRiskStats | null {
+  const row = rows?.find(isCommandRisk);
+  if (row === undefined) return null;
+  const decisions = num(row['decisions']);
+  if (decisions === undefined) return null;
+  const p50 = num(row['latencyP50Ms']);
+  const p95 = num(row['latencyP95Ms']);
+  return {
+    decisions,
+    enforced: num(row['enforced']) ?? 0,
+    actions: counts(row['actions']),
+    errors: num(row['errors']) ?? 0,
+    busy: num(row['busy']) ?? 0,
+    ...(p50 === undefined ? {} : { p50Ms: p50 }),
+    ...(p95 === undefined ? {} : { p95Ms: p95 }),
+  };
+}
+
+/** Register the panel's handlers; the caller disposes them with the worker. */
+export function registerPanelApi(orca: OrcaWorker, rt: PanelRuntime): Disposable[] {
+  const panels = orca.panels;
+  if (panels === undefined) return [];
+  return [
+    panels.handle(PANEL_REQUESTS.state, () => rt.panelState()),
+    panels.handle(PANEL_REQUESTS.refresh, () => rt.refresh()),
+    panels.handle(PANEL_REQUESTS.start, () => rt.start()),
+    panels.handle(PANEL_REQUESTS.policyMode, (input) =>
+      isPolicyModeInput(input) ? rt.applyMode(input) : REJECTED,
+    ),
+    panels.handle(PANEL_REQUESTS.engine, (input) =>
+      isEngineInput(input) ? rt.loadEngine(input) : REJECTED,
+    ),
+    panels.handle(PANEL_REQUESTS.stats, () => rt.stats()),
+    panels.handle(PANEL_REQUESTS.token, () => rt.token()),
+  ];
+}

@@ -1,0 +1,559 @@
+/**
+ * Orca worker entry (`orca-plugin.json` `main`). It guards Claude Code tool calls made in Orca
+ * terminals through the `agent.tool.before` hook, shows the gateway's state in the status bar and
+ * offers two commands. The model never runs here: decisions come from the local-decider gateway,
+ * and every failure lets the call through to Orca's and Claude Code's own prompts.
+ */
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+import { createAgentTerminals, type AgentTerminals } from './agent-terminals.ts';
+import { createGate, type Gate } from './gate.ts';
+import { readGatewayToken, tokenFromEnv, type GatewayToken } from './gateway-token.ts';
+import {
+  createGatewayClient,
+  type DecideReply,
+  type Decision,
+  type GatewayClient,
+  type GatewayHealth,
+  type PolicyMode,
+  type Rejected,
+} from './gateway.ts';
+import { createHookWatch, type HookWatch } from './hook-watch.ts';
+import { hostCalls } from './host-calls.ts';
+import { routableAgent } from './launch-command.ts';
+import { launchGateway, type LaunchResult } from './launcher/launch.ts';
+import { gatewaySocketPathForEnv } from './launcher/socket-path.ts';
+import type {
+  Disposable,
+  LaunchBeforeEvent,
+  LaunchBeforeResult,
+  OrcaWorker,
+  TerminalSendEvent,
+} from './orca-types.ts';
+import { registerPanelApi, statsRow } from './panel-api.ts';
+import {
+  PANEL_CHANGED,
+  type ActionResult,
+  type CommandRiskStats,
+  type EngineInput,
+  type PanelState,
+  type PolicyModeInput,
+  type TokenState,
+} from './panel-protocol.ts';
+import { createRouter, ROUTING_POLICY, type Router } from './routing.ts';
+import { createSendGuard, type SendGuard } from './send-guard.ts';
+import { DEFAULT_SETTINGS, parseSettings, type Settings } from './settings.ts';
+import {
+  healthOf,
+  polledHealth,
+  replyHealth,
+  statusParams,
+  statusReport,
+  type Health,
+  type StatusState,
+} from './status.ts';
+import { createTurnWatcher, TURN_POLICY, type TurnWatcher } from './turn-outcome.ts';
+import { createWorkspacePaths, type HostCall } from './workspaces.ts';
+import { withWrapperEnv } from './wrapper-env.ts';
+
+export const STATUS_ITEM = 'status';
+export const STATUS_COMMAND = 'local-decider.status';
+export const START_COMMAND = 'local-decider.start-gateway';
+export const ACT_COMMAND = 'local-decider.command-risk-act';
+export const SHADOW_COMMAND = 'local-decider.command-risk-shadow';
+const HEALTH_TIMEOUT_MS = 1500;
+const POLICY = 'command-risk';
+const CONTROL_TIMEOUT_MS = 5000;
+const STATS_DAYS = 7;
+/** At most one `ld.changed` post per interval; Orca allows 200 per 10 s. */
+const PANEL_POST_MS = 250;
+const POLL_MS = 60_000;
+const GUIDE_URL =
+  'https://github.com/ziptie-soft/local-decider/blob/master/packages/orca-plugin/README.md';
+/** Used when `package.json` cannot be read; release-please keeps the file current. */
+const FALLBACK_GATEWAY = '3.4.0';
+
+export interface WorkerOptions {
+  readonly env?: NodeJS.ProcessEnv;
+  readonly fetch?: typeof fetch;
+  readonly now?: () => number;
+  /** Resolves after `ms`, for the end-of-turn wait; defaults to a timer. */
+  readonly delay?: (ms: number) => Promise<void>;
+  /** Runs `fn` after `ms`; returns a cancel function. Defaults to an unref'd `setTimeout`. */
+  readonly after?: (fn: () => void, ms: number) => () => void;
+  readonly launch?: typeof launchGateway;
+  /** The plugin folder; defaults to the folder above `src/`. */
+  readonly root?: string;
+}
+
+function readJson(path: string): Record<string, unknown> {
+  try {
+    const value: unknown = JSON.parse(readFileSync(path, 'utf8'));
+    return typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : {};
+  } catch {
+    return {};
+  }
+}
+
+function versions(root: string): { plugin: string; gateway: string } {
+  const plugin = readJson(join(root, 'orca-plugin.json'))['version'];
+  const pinned = (readJson(join(root, 'package.json'))['localDecider'] as { gateway?: unknown })
+    ?.gateway;
+  return {
+    plugin: typeof plugin === 'string' ? plugin : '0.0.0',
+    gateway: typeof pinned === 'string' ? pinned : FALLBACK_GATEWAY,
+  };
+}
+
+function replyLabel(reply: Decision | Rejected): string {
+  return 'rejected' in reply
+    ? `rejected by the gateway (HTTP ${reply.rejected})`
+    : `${reply.action} (${reply.decisionId})`;
+}
+
+function defaultAfter(fn: () => void, ms: number): () => void {
+  const handle = setTimeout(fn, ms);
+  handle.unref();
+  return () => clearTimeout(handle);
+}
+
+/**
+ * The launcher's environment: a fresh copy of the worker's, without the gateway's bearer token
+ * (the launcher hands its env to the `gateway ensure` child), and with
+ * `LOCAL_DECIDER_AUTOINSTALL=1` only when Install the gateway is on. Never changes `env`.
+ */
+export function launcherEnv(env: NodeJS.ProcessEnv, settings: Settings): NodeJS.ProcessEnv {
+  const copy: NodeJS.ProcessEnv = { ...env };
+  delete copy['LOCAL_DECIDER_TOKEN'];
+  delete copy['LOCAL_DECIDER_AUTOINSTALL'];
+  if (settings.autoInstall) copy['LOCAL_DECIDER_AUTOINSTALL'] = '1';
+  return copy;
+}
+
+/** The worker's state: settings, gateway client, gate and what the status bar shows. */
+class Runtime {
+  settings: Settings = DEFAULT_SETTINGS;
+  health: Health = 'unknown';
+  gatewayMode: PolicyMode | 'unknown' = 'unknown';
+  routingMode: PolicyMode | 'unknown' = 'unknown';
+  turnOutcomeMode: PolicyMode | 'unknown' = 'unknown';
+  lastRoute: string | undefined;
+  gateway: GatewayHealth | undefined;
+  lastDecision: string | undefined;
+  launch: string | undefined;
+  lastPostAt = Number.NEGATIVE_INFINITY;
+  postTimer: (() => void) | undefined;
+  disposed = false;
+  client: GatewayClient;
+  /** The bearer token and where it came from; only `makeClient` reads `.value`. */
+  token: GatewayToken;
+  readonly gate: Gate;
+  readonly sendGuard: SendGuard;
+  /** Terminals an agent runs in, from `agent.status.changed`, confirmed by `agents.list`. */
+  readonly agentTerminals: AgentTerminals;
+  readonly router: Router;
+  readonly hookWatch: HookWatch;
+  readonly turns: TurnWatcher;
+  readonly orca: OrcaWorker;
+  readonly options: WorkerOptions;
+  readonly version: { plugin: string; gateway: string };
+  readonly env: NodeJS.ProcessEnv;
+  readonly call: HostCall;
+
+  constructor(orca: OrcaWorker, options: WorkerOptions) {
+    this.orca = orca;
+    this.options = options;
+    this.env = options.env ?? process.env;
+    this.call = hostCalls(orca);
+    this.token = tokenFromEnv(this.env);
+    this.version = versions(options.root ?? join(import.meta.dirname, '..'));
+    this.client = this.makeClient();
+    const workspaces = createWorkspacePaths(this.call);
+    this.gate = createGate({
+      settings: () => this.settings,
+      gateway: () => this.client,
+      cwdFor: (id, ms) => workspaces.cwdFor(id, ms),
+      now: options.now ?? Date.now,
+      onReply: (reply) => this.onReply(reply),
+    });
+    this.agentTerminals = createAgentTerminals(this.call);
+    this.sendGuard = createSendGuard({
+      settings: () => this.settings,
+      isAgentTerminal: (id) => this.agentTerminals.isAgent(id),
+    });
+    this.router = createRouter({
+      settings: () => this.settings,
+      gateway: () => this.client,
+      cwdFor: (id, ms) => workspaces.cwdFor(id, ms),
+      routingMode: () => (this.health === 'offline' ? 'off' : this.routingMode),
+      now: options.now ?? Date.now,
+      onRoute: (note) => this.onRoute(note),
+      onReply: (reply) => this.onReply(reply),
+    });
+    this.hookWatch = createHookWatch({
+      after: options.after ?? defaultAfter,
+      log: (message) => this.orca.log(message),
+      onChange: () => this.postPanel(),
+    });
+    this.turns = createTurnWatcher({
+      settings: () => this.settings,
+      gateway: () => this.client,
+      cwdFor: (id, ms) => workspaces.cwdFor(id, ms),
+      call: this.call,
+      now: options.now ?? Date.now,
+      ...(options.delay === undefined ? {} : { delay: options.delay }),
+      onOutcome: (note) => this.orca.log(`local-decider: ${note}`),
+    });
+  }
+
+  /** `agent.launch.before`: launch with the routed command, or unchanged. */
+  async onLaunch(
+    event: LaunchBeforeEvent,
+    next: (event?: LaunchBeforeEvent) => LaunchBeforeResult,
+  ): Promise<LaunchBeforeResult> {
+    const command = await this.router.route(event);
+    const env = this.launchEnv(event);
+    if (command === undefined && env === undefined) return undefined;
+    return next({
+      ...event,
+      ...(command === undefined ? {} : { command }),
+      ...(env === undefined ? {} : { env }),
+    });
+  }
+
+  /**
+   * The launch `env` with the PTY-wrapper switches added, or `undefined` for no change: Mode
+   * `off`, nothing to add, or any error. Also starts waiting for a Claude Code agent's hooks.
+   */
+  launchEnv(event: LaunchBeforeEvent): Record<string, string> | undefined {
+    if (this.settings.mode === 'off') return undefined;
+    try {
+      if (typeof event.terminalId === 'string' && routableAgent(event.agent) === 'claude') {
+        this.hookWatch.launched(event.terminalId);
+      }
+      return withWrapperEnv(event.env);
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** `terminal.send`: refuse a risky shell command typed into a terminal; log only the reason. */
+  async onTerminalSend(event: TerminalSendEvent): Promise<{ readonly deny: string } | undefined> {
+    const result = await this.sendGuard.check(event);
+    if (result !== undefined) {
+      this.orca.log(`local-decider: refused a terminal send: ${result.deny}`);
+    }
+    return result;
+  }
+
+  onRoute(note: string): void {
+    this.lastRoute = note;
+    this.orca.log(`local-decider: routing ${note}`);
+    this.postPanel();
+  }
+
+  makeClient(): GatewayClient {
+    return createGatewayClient({
+      url: this.settings.url,
+      defaultEndpoint: this.settings.defaultEndpoint,
+      clientId: `orca/${this.version.plugin}`,
+      env: this.env,
+      token: this.token.value,
+      ...(this.options.fetch === undefined ? {} : { fetch: this.options.fetch }),
+    });
+  }
+
+  state(): StatusState {
+    return {
+      mode: this.settings.mode,
+      health: this.health,
+      gatewayMode: this.health === 'offline' ? 'unknown' : this.gatewayMode,
+      gateway: this.gateway,
+      url: this.settings.url,
+      lastDecision: this.lastDecision,
+      launch: this.launch,
+    };
+  }
+
+  /** Never awaited by the hook: the decision is already made. */
+  onReply(reply: DecideReply): void {
+    if (reply !== null) this.lastDecision = replyLabel(reply);
+    const health = replyHealth(reply, this.health);
+    if (health !== this.health) {
+      this.health = health;
+      this.showStatus();
+    }
+  }
+
+  /** What the panel shows. Never holds a token value: only whether control calls can go out. */
+  panelState(): PanelState {
+    const { gateway, lastDecision, lastRoute, launch } = this;
+    const silent = this.hookWatch.silent();
+    const socket = this.settings.defaultEndpoint && gatewaySocketPathForEnv(this.env) !== null;
+    return {
+      health: this.health,
+      mode: this.settings.mode,
+      askAction: this.settings.askAction,
+      gatewayMode: this.health === 'offline' ? 'unknown' : this.gatewayMode,
+      routingMode: this.health === 'offline' ? 'unknown' : this.routingMode,
+      turnOutcomeMode: this.health === 'offline' ? 'unknown' : this.turnOutcomeMode,
+      url: this.settings.url,
+      transport: socket ? 'socket' : 'tcp',
+      control: this.client.control(),
+      token: this.tokenState(),
+      ...(gateway === undefined ? {} : { gateway }),
+      ...(lastDecision === undefined ? {} : { lastDecision }),
+      ...(lastRoute === undefined ? {} : { lastRoute }),
+      ...(launch === undefined ? {} : { launch }),
+      ...(silent === 0 ? {} : { hooksMissing: silent }),
+      settings: {
+        timeoutMs: this.settings.timeoutMs,
+        autoStart: this.settings.autoStart,
+        autoInstall: this.settings.autoInstall,
+        preloadModel: this.settings.preloadModel,
+        routing: this.settings.routing,
+        turnOutcome: this.settings.turnOutcome,
+      },
+    };
+  }
+
+  async refresh(): Promise<PanelState> {
+    await this.checkHealth();
+    return this.panelState();
+  }
+
+  /** Where the bearer token comes from, for the panel; never its value. */
+  tokenState(): TokenState {
+    return { source: this.token.source, storage: this.token.storage, sent: this.client.bearer() };
+  }
+
+  /** `ld.token`: the panel changed the stored token; read it again and re-check the gateway. */
+  async reloadToken(): Promise<PanelState> {
+    await this.loadSettings();
+    await this.checkHealth();
+    return this.panelState();
+  }
+
+  async startForPanel(): Promise<PanelState> {
+    await this.start();
+    return this.panelState();
+  }
+
+  async applyMode(input: PolicyModeInput): Promise<ActionResult> {
+    const result = await this.client.setPolicyMode(POLICY, input.mode, CONTROL_TIMEOUT_MS);
+    await this.checkHealth();
+    return result.ok
+      ? { ok: true, message: `command-risk is now ${input.mode} for every client of this gateway` }
+      : { ok: false, message: result.message };
+  }
+
+  async loadEngine(input: EngineInput): Promise<ActionResult> {
+    const result = await this.client.engineLoad(input.action, CONTROL_TIMEOUT_MS);
+    await this.checkHealth();
+    return result.ok
+      ? { ok: true, message: `model ${input.action} requested` }
+      : { ok: false, message: result.message };
+  }
+
+  async stats(): Promise<CommandRiskStats | null> {
+    return statsRow(await this.client.stats(STATS_DAYS, CONTROL_TIMEOUT_MS));
+  }
+
+  /** Post the latest state now, or once the interval since the last post has passed. */
+  postPanel(): void {
+    if (this.disposed || this.postTimer !== undefined || this.orca.panels === undefined) return;
+    const now = this.options.now ?? Date.now;
+    const wait = PANEL_POST_MS - (now() - this.lastPostAt);
+    if (wait <= 0) {
+      this.flushPanel();
+      return;
+    }
+    const after = this.options.after ?? defaultAfter;
+    this.postTimer = after(() => {
+      this.postTimer = undefined;
+      this.flushPanel();
+    }, wait);
+  }
+
+  flushPanel(): void {
+    if (this.disposed) return;
+    this.lastPostAt = (this.options.now ?? Date.now)();
+    try {
+      this.orca.panels?.post(PANEL_CHANGED, this.panelState());
+    } catch {
+      // a failing post never reaches the hook or the status bar
+    }
+  }
+
+  /** Stop posting: cancel the pending post. */
+  dispose(): void {
+    this.disposed = true;
+    this.hookWatch.dispose();
+    this.postTimer?.();
+    this.postTimer = undefined;
+  }
+
+  showStatus(): void {
+    this.postPanel();
+    this.call(
+      'statusBar.update',
+      statusParams(STATUS_ITEM, this.state(), this.settings.statusBar),
+    ).catch(() => {});
+  }
+
+  async loadSettings(): Promise<void> {
+    try {
+      this.settings = parseSettings(await this.orca.settings.get());
+    } catch {
+      this.settings = DEFAULT_SETTINGS;
+    }
+    this.token = await readGatewayToken(this.call, this.env);
+    this.client = this.makeClient();
+    this.health = 'unknown';
+    this.gate.reset();
+  }
+
+  async checkHealth(): Promise<Health> {
+    const gateway = await this.client.health(HEALTH_TIMEOUT_MS);
+    this.gateway = gateway ?? undefined;
+    this.health = polledHealth(healthOf(gateway?.status ?? null), this.health);
+    if (gateway !== null) {
+      [this.gatewayMode, this.routingMode, this.turnOutcomeMode] = await Promise.all([
+        this.client.policyMode(POLICY, HEALTH_TIMEOUT_MS),
+        this.client.policyMode(ROUTING_POLICY, HEALTH_TIMEOUT_MS),
+        this.client.policyMode(TURN_POLICY, HEALTH_TIMEOUT_MS),
+      ]);
+    }
+    if (this.health !== 'offline') this.gate.reset();
+    this.showStatus();
+    return this.health;
+  }
+
+  async start(): Promise<LaunchResult> {
+    const launch = this.options.launch ?? launchGateway;
+    const result = await launch({
+      url: this.settings.url,
+      defaultEndpoint: this.settings.defaultEndpoint,
+      clientId: `orca/${this.version.plugin}`,
+      env: launcherEnv(this.env, this.settings),
+      pinnedVersion: this.version.gateway,
+      guideUrl: GUIDE_URL,
+    });
+    this.launch = `${result.status}: ${result.message}`;
+    this.orca.log(`local-decider: gateway ${this.launch}`);
+    await this.checkHealth();
+    return result;
+  }
+
+  /** Switch the gateway's command-risk mode (gateway-wide) and report what happened. */
+  async setGatewayMode(mode: PolicyMode): Promise<string> {
+    const result = await this.client.setPolicyMode(POLICY, mode, CONTROL_TIMEOUT_MS);
+    if (!result.ok) return `could not switch command-risk: ${result.message}`;
+    await this.checkHealth();
+    return `command-risk is now ${mode} on ${this.settings.url} (applies to every client of this gateway)`;
+  }
+
+  /** Load the model once, without holding up start-up. Logs only the outcome. */
+  preload(): void {
+    this.client
+      .engineLoad('load', CONTROL_TIMEOUT_MS)
+      .then((result) => {
+        this.orca.log(`local-decider: preload: ${result.ok ? 'ok' : result.message}`);
+      })
+      .catch(() => {});
+  }
+
+  /**
+   * On activation: start the gateway once if it is not running and auto-start is on, then load
+   * the model when asked to.
+   */
+  async boot(): Promise<void> {
+    await this.loadSettings();
+    const health = await this.checkHealth();
+    if (health === 'offline' && this.settings.mode !== 'off' && this.settings.autoStart) {
+      await this.start();
+    }
+    if (this.settings.preloadModel && this.settings.mode !== 'off' && this.health === 'ok') {
+      this.preload();
+    }
+  }
+}
+
+let timer: NodeJS.Timeout | undefined;
+const disposables: Disposable[] = [];
+
+/** `agent.status.changed`: remember agent terminals for the send guard, and watch turns end. */
+function trackAgentTerminals(orca: OrcaWorker, rt: Runtime): Disposable[] {
+  if (orca.events === undefined) return [];
+  return [
+    orca.events.on('agent.status.changed', (event) => {
+      if (typeof event.terminalId === 'string') {
+        rt.agentTerminals.remember(event.terminalId, event.workspaceListId ?? event.workspaceId);
+        rt.hookWatch.seen(event.terminalId);
+      }
+      rt.turns.onStatus(event);
+    }),
+  ];
+}
+
+/** Testable entry: `activate` with injected options. Returns the runtime for tests. */
+export function activateWith(orca: OrcaWorker, options: WorkerOptions = {}): Runtime {
+  const rt = new Runtime(orca, options);
+  disposables.push(
+    { dispose: () => rt.dispose() },
+    orca.hooks.on('agent.tool.before', (event) => rt.gate.check(event)),
+    orca.hooks.on('agent.launch.before', (event, next) => rt.onLaunch(event, next)),
+    orca.hooks.on('terminal.send', (event) => rt.onTerminalSend(event)),
+    ...trackAgentTerminals(orca, rt),
+    orca.commands.register(STATUS_COMMAND, async () => {
+      await rt.checkHealth();
+      return statusReport(rt.state());
+    }),
+    orca.commands.register(ACT_COMMAND, () => rt.setGatewayMode('act')),
+    orca.commands.register(SHADOW_COMMAND, () => rt.setGatewayMode('shadow')),
+    orca.commands.register(START_COMMAND, async () => {
+      const result = await rt.start();
+      return `local-decider gateway: ${result.message}`;
+    }),
+    ...registerPanelApi(orca, {
+      panelState: () => rt.panelState(),
+      refresh: () => rt.refresh(),
+      start: () => rt.startForPanel(),
+      applyMode: (input) => rt.applyMode(input),
+      loadEngine: (input) => rt.loadEngine(input),
+      token: () => rt.reloadToken(),
+      stats: () => rt.stats(),
+    }),
+    orca.settings.onDidChange(() => {
+      void rt.loadSettings().then(() => {
+        rt.showStatus();
+        return rt.checkHealth();
+      });
+    }),
+  );
+  rt.boot().catch((error: unknown) => {
+    orca.log(`local-decider: start-up check failed: ${String(error)}`);
+  });
+  timer = setInterval(() => {
+    void rt.checkHealth();
+  }, POLL_MS);
+  timer.unref();
+  return rt;
+}
+
+export default function activate(orca: OrcaWorker): void {
+  activateWith(orca);
+}
+
+export function deactivate(): void {
+  clearInterval(timer);
+  timer = undefined;
+  for (const d of disposables.splice(0)) {
+    try {
+      d.dispose();
+    } catch {
+      // ignored
+    }
+  }
+}

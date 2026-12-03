@@ -1,0 +1,297 @@
+import { readControlToken } from './launcher/local-token.ts';
+import { gatewaySocketPathForEnv } from './launcher/socket-path.ts';
+/**
+ * A small fail-open client of the local-decider gateway: `POST /v1/decide/command-risk` and
+ * `GET /health`. Every call has a hard timeout and resolves to `null` on any failure (gateway down,
+ * slow, redirected, non-2xx, bad JSON), so the hook falls back to Orca's own behaviour. It never
+ * throws, and never puts the token in a result or a log line.
+ */
+import { socketFetch } from './launcher/transport.ts';
+
+/** A decision request (`command-risk`, `routing`), as `packages/core/src/decision.ts` `DecideRequest` accepts it. */
+export interface DecideBody {
+  readonly harness: 'orca';
+  readonly sessionId?: string;
+  readonly input: Readonly<Record<string, unknown>>;
+  readonly workspace?: { readonly cwd: string };
+  readonly call?: { readonly id: string };
+  /** The agent turn, so the gateway shares one answer with the hooks (see `turnKeyOfPane`). */
+  readonly turn?: { readonly key: string };
+  /** Routing only: the model the launch asks for, `<agent>/<model>`, for savings stats. */
+  readonly models?: { readonly requested: string };
+}
+
+export interface Decision {
+  readonly decisionId: string;
+  readonly mode: string;
+  readonly action: string;
+  readonly enforced: boolean;
+  readonly answers: Readonly<Record<string, unknown>>;
+  readonly error?: string;
+  /** Routing only: the config.yaml preset target for a `route:<preset>` action; not validated. */
+  readonly route?: unknown;
+}
+
+/** The gateway answered with HTTP 4xx: it runs, but refuses this request (old, or wrong token). */
+export interface Rejected {
+  readonly rejected: number;
+}
+export type DecideReply = Decision | Rejected | null;
+
+export function isDecision(reply: DecideReply): reply is Decision {
+  return reply !== null && !('rejected' in reply);
+}
+
+/** 408 and 429 mean "busy", not "refused", so they count as unreachable. */
+function isRefusal(status: number): boolean {
+  return status >= 400 && status < 500 && status !== 408 && status !== 429;
+}
+
+/** `/health` fields the plugin shows; every field but `status` is optional. */
+export interface GatewayHealth {
+  readonly status: string;
+  readonly version?: string;
+  readonly engine?: string;
+  readonly model?: string;
+  readonly engineState?: string;
+  readonly p50Ms?: number;
+  readonly p95Ms?: number;
+}
+
+export type PolicyMode = 'off' | 'shadow' | 'act';
+export type ControlResult =
+  | { readonly ok: true }
+  | { readonly ok: false; readonly status?: number; readonly message: string };
+
+export interface GatewayClient {
+  /** The decision; null when the gateway is unreachable; `Rejected` on a 4xx refusal. */
+  decide(policy: string, body: DecideBody, timeoutMs: number): Promise<DecideReply>;
+  /** The gateway's `/health` (`status` is `ok`, `degraded`, `down`), or null when unreachable. */
+  health(timeoutMs: number): Promise<GatewayHealth | null>;
+  /** The mode of `policy` from `GET /v1/policies`, or `unknown` on any failure. */
+  policyMode(policy: string, timeoutMs: number): Promise<PolicyMode | 'unknown'>;
+  /** `POST /v1/policies/:id/mode`. Gateway-wide; needs the local control token. */
+  setPolicyMode(policy: string, mode: PolicyMode, timeoutMs: number): Promise<ControlResult>;
+  /** `POST /v1/engine/load` or `/unload`; 200 and 202 are ok. */
+  engineLoad(action: 'load' | 'unload', timeoutMs: number): Promise<ControlResult>;
+  /** `GET /v1/stats?days=`: the rows, or null. */
+  stats(days: number, timeoutMs: number): Promise<unknown[] | null>;
+  /** Whether control calls can be sent: `remote` URLs never get the control token. */
+  control(): 'ok' | 'no-token' | 'remote';
+  /** Whether requests carry the bearer token: one is set and the URL is https or loopback. */
+  bearer(): boolean;
+}
+
+export interface ClientOptions {
+  readonly url: string;
+  readonly defaultEndpoint: boolean;
+  readonly clientId: string;
+  readonly env: NodeJS.ProcessEnv;
+  readonly token?: string | undefined;
+  readonly fetch?: typeof fetch;
+  /** The control token, read per call; defaults to the gateway's config directory. */
+  readonly controlToken?: () => string | undefined;
+}
+
+const DECISION_ID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
+/** Kept back from the call's timeout so the gateway answers before the client gives up. */
+const ROUND_TRIP_MS = 300;
+const MESSAGE_CHARS = 200;
+const CONTROL_HEADER = 'x-local-decider-control';
+const POLICY_MODES: readonly string[] = ['off', 'shadow', 'act'];
+
+function baseOf(raw: string): URL | null {
+  if (!URL.canParse(raw)) return null;
+  const url = new URL(raw);
+  const usable =
+    (url.protocol === 'http:' || url.protocol === 'https:') &&
+    url.username === '' &&
+    url.password === '';
+  return usable ? url : null;
+}
+
+function isLoopback(host: string): boolean {
+  return host === 'localhost' || host === '[::1]' || /^127(?:\.\d{1,3}){3}$/.test(host);
+}
+
+/** The bearer token goes only to an https URL or a loopback host. */
+function tokenFor(base: URL, token: string | undefined): string | undefined {
+  if (token === undefined || token === '') return undefined;
+  return base.protocol === 'https:' || isLoopback(base.hostname) ? token : undefined;
+}
+
+function asDecision(value: unknown): Decision | null {
+  if (typeof value !== 'object' || value === null) return null;
+  const v = value as Record<string, unknown>;
+  const ok =
+    typeof v['decisionId'] === 'string' &&
+    DECISION_ID.test(v['decisionId']) &&
+    typeof v['mode'] === 'string' &&
+    typeof v['action'] === 'string' &&
+    typeof v['enforced'] === 'boolean' &&
+    typeof v['answers'] === 'object' &&
+    v['answers'] !== null &&
+    (v['error'] === undefined || typeof v['error'] === 'string');
+  return ok ? (v as unknown as Decision) : null;
+}
+
+function str(v: unknown): string | undefined {
+  return typeof v === 'string' ? v : undefined;
+}
+
+function num(v: unknown): number | undefined {
+  return typeof v === 'number' && Number.isFinite(v) ? v : undefined;
+}
+
+function asHealth(value: unknown): GatewayHealth | null {
+  if (typeof value !== 'object' || value === null) return null;
+  const v = value as Record<string, unknown>;
+  const status = str(v['status']);
+  if (status === undefined) return null;
+  const optional = {
+    version: str(v['version']),
+    engine: str(v['engine']),
+    model: str(v['model']),
+    engineState: str(v['engineState']),
+    p50Ms: num(v['p50Ms']),
+    p95Ms: num(v['p95Ms']),
+  };
+  const known = Object.entries(optional).filter(([, x]) => x !== undefined);
+  return { status, ...Object.fromEntries(known) };
+}
+
+function modeIn(rows: unknown, policy: string): PolicyMode | 'unknown' {
+  if (!Array.isArray(rows)) return 'unknown';
+  const row = (rows as unknown[]).find(
+    (r) => typeof r === 'object' && r !== null && (r as Record<string, unknown>)['id'] === policy,
+  ) as Record<string, unknown> | undefined;
+  const mode = row?.['mode'];
+  return typeof mode === 'string' && POLICY_MODES.includes(mode) ? (mode as PolicyMode) : 'unknown';
+}
+
+/** The gateway's error text, with every copy of the control token and the bearer token taken out. */
+function errorText(body: unknown, secrets: readonly string[]): string {
+  const text =
+    typeof body === 'object' && body !== null
+      ? str((body as { error?: unknown }).error)
+      : undefined;
+  const raw = text ?? 'the gateway refused the request';
+  const clean = secrets.reduce((t, s) => (s === '' ? t : t.replaceAll(s, '[redacted]')), raw);
+  return clean.slice(0, MESSAGE_CHARS);
+}
+
+interface Reply {
+  readonly status: number;
+  readonly body: unknown;
+}
+
+interface CallOptions {
+  readonly body?: unknown;
+  readonly headers?: Readonly<Record<string, string>>;
+  /** Read the body of a non-2xx reply too, for its error text. */
+  readonly errorBody?: boolean;
+}
+
+export function createGatewayClient(options: ClientOptions): GatewayClient {
+  const base = baseOf(options.url);
+  const socket = options.defaultEndpoint ? gatewaySocketPathForEnv(options.env) : null;
+  const send = options.fetch ?? (socket === null ? globalThis.fetch : socketFetch(socket));
+  const token = base === null ? undefined : tokenFor(base, options.token);
+  const prefix = base === null ? '' : `${base.origin}${base.pathname.replace(/\/+$/, '')}`;
+
+  const controlToken =
+    options.controlToken ?? ((): string | undefined => readControlToken(options.env));
+  const local = socket !== null || (base !== null && isLoopback(base.hostname));
+
+  function requestHeaders(opts: CallOptions): Headers {
+    const headers = new Headers({
+      'accept': 'application/json',
+      'x-local-decider-client': options.clientId,
+      ...opts.headers,
+    });
+    if (opts.body !== undefined) headers.set('content-type', 'application/json');
+    if (token !== undefined) headers.set('authorization', `Bearer ${token}`);
+    return headers;
+  }
+
+  async function call(
+    path: string,
+    timeoutMs: number,
+    opts: CallOptions = {},
+  ): Promise<Reply | null> {
+    if (base === null) return null;
+    try {
+      const res = await send(prefix + path, {
+        method: opts.body === undefined ? 'GET' : 'POST',
+        headers: requestHeaders(opts),
+        redirect: 'error',
+        signal: AbortSignal.timeout(timeoutMs),
+        ...(opts.body === undefined ? {} : { body: JSON.stringify(opts.body) }),
+      });
+      if (!res.ok && opts.errorBody !== true) return { status: res.status, body: undefined };
+      return { status: res.status, body: await res.json().catch(() => undefined) };
+    } catch {
+      return null;
+    }
+  }
+
+  function control(): 'ok' | 'no-token' | 'remote' {
+    if (!local) return 'remote';
+    return controlToken() === undefined ? 'no-token' : 'ok';
+  }
+
+  async function controlCall(
+    path: string,
+    body: unknown,
+    timeoutMs: number,
+  ): Promise<ControlResult> {
+    const state = control();
+    if (state === 'remote') return { ok: false, message: 'needs a local gateway' };
+    const secret = controlToken();
+    if (state === 'no-token' || secret === undefined) {
+      return { ok: false, message: 'needs the local control token' };
+    }
+    const reply = await call(path, timeoutMs, {
+      body,
+      headers: { [CONTROL_HEADER]: secret },
+      errorBody: true,
+    });
+    if (reply === null) return { ok: false, message: 'gateway unreachable' };
+    if (reply.status >= 200 && reply.status < 300) return { ok: true };
+    return {
+      ok: false,
+      status: reply.status,
+      message: errorText(reply.body, [secret, ...(token === undefined ? [] : [token])]),
+    };
+  }
+
+  return {
+    async decide(policy, body, timeoutMs) {
+      const budgetMs = timeoutMs - ROUND_TRIP_MS;
+      const payload = budgetMs > 0 ? { ...body, budgetMs } : body;
+      const reply = await call(`/v1/decide/${encodeURIComponent(policy)}`, timeoutMs, {
+        body: payload,
+      });
+      if (reply !== null && isRefusal(reply.status)) return { rejected: reply.status };
+      return asDecision(reply?.body);
+    },
+    async health(timeoutMs) {
+      return asHealth((await call('/health', timeoutMs))?.body);
+    },
+    async policyMode(policy, timeoutMs) {
+      return modeIn((await call('/v1/policies', timeoutMs))?.body, policy);
+    },
+    setPolicyMode(policy, mode, timeoutMs) {
+      return controlCall(`/v1/policies/${encodeURIComponent(policy)}/mode`, { mode }, timeoutMs);
+    },
+    engineLoad(action, timeoutMs) {
+      return controlCall(`/v1/engine/${action}`, {}, timeoutMs);
+    },
+    async stats(days, timeoutMs) {
+      const rows = (await call(`/v1/stats?days=${Math.trunc(days)}`, timeoutMs))?.body;
+      return Array.isArray(rows) ? (rows as unknown[]) : null;
+    },
+    control,
+    bearer: () => token !== undefined,
+  };
+}

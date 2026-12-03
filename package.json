@@ -1,0 +1,47 @@
+{
+  "name": "@ziptie-soft/orca-local-decider",
+  "version": "1.1.0",
+  "description": "Orca plugin for local-decider: refuses risky Claude Code tool calls in Orca terminals, using a local decision model.",
+  "keywords": [
+    "ai-agents",
+    "coding-agents",
+    "decision-model",
+    "local-decider",
+    "local-llm",
+    "orca",
+    "orca-plugin",
+    "permissions"
+  ],
+  "homepage": "https://github.com/ziptie-soft/local-decider/tree/master/packages/orca-plugin#readme",
+  "bugs": {
+    "url": "https://github.com/ziptie-soft/local-decider/issues"
+  },
+  "license": "Apache-2.0",
+  "author": "ziptie-soft",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ziptie-soft/local-decider.git",
+    "directory": "packages/orca-plugin"
+  },
+  "files": [
+    "orca-plugin.json",
+    "src/",
+    "images/",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE",
+    "NOTICE"
+  ],
+  "type": "module",
+  "scripts": {
+    "build": "pnpm run typecheck",
+    "test": "node --test --import ../../scripts/test-tmpdir.mjs 'test/**/*.test.ts'",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "engines": {
+    "node": ">=24.15"
+  },
+  "localDecider": {
+    "gateway": "3.5.0"
+  }
+}

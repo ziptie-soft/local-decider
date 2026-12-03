@@ -1,0 +1,120 @@
+/**
+ * What the local-decider panel and the worker say to each other (`plugin.request`, `orca.panels`).
+ * Plain types and guards only, so the panel can import it. A token value never appears here; at most where one comes from.
+ */
+import type { GatewayHealth, PolicyMode } from './gateway.ts';
+import type { AskAction, GateMode, RoutingSetting, TurnOutcomeSetting } from './settings.ts';
+import type { Health } from './status.ts';
+
+export const PANEL_REQUESTS = {
+  state: 'ld.state',
+  refresh: 'ld.refresh',
+  start: 'ld.start',
+  policyMode: 'ld.policy-mode',
+  engine: 'ld.engine',
+  stats: 'ld.stats',
+  token: 'ld.token',
+} as const;
+
+/** Posted by the worker whenever the status changes; the payload is a `PanelState`. */
+export const PANEL_CHANGED = 'ld.changed';
+
+/** The plugin's secret (`secrets:own`) that holds the gateway's bearer token. */
+export const GATEWAY_TOKEN_SECRET = 'gatewayToken';
+/**
+ * Plugin policy, not the gateway's rule for every bind: a bearer token has 16 to 4096 visible
+ * ASCII characters. The gateway asks at least 16 for a non-loopback bind; the plugin asks it always.
+ */
+export const TOKEN_MIN_CHARS = 16;
+export const TOKEN_MAX_CHARS = 4096;
+/** Where the bearer token comes from: Orca's secret store, the worker's environment, or nowhere. */
+export type TokenSource = 'secret' | 'env' | 'none';
+/** `secrets.protection`: `unknown` when Orca did not say. */
+export type TokenStorage = 'os-keyring' | 'unavailable' | 'unknown';
+
+/** Where the bearer token comes from; never the value. */
+export interface TokenState {
+  readonly source: TokenSource;
+  readonly storage: TokenStorage;
+  /** False when no token is set, or the URL is plain http to another host so it is not sent. */
+  readonly sent: boolean;
+}
+
+/** A value fit for an `authorization` header: visible ASCII, no spaces, 16 to 4096 characters. */
+export function isTokenValue(x: unknown): x is string {
+  return (
+    typeof x === 'string' &&
+    x.length >= TOKEN_MIN_CHARS &&
+    x.length <= TOKEN_MAX_CHARS &&
+    /^[\x21-\x7E]+$/.test(x)
+  );
+}
+
+export type ControlState = 'ok' | 'no-token' | 'remote';
+
+export interface PanelState {
+  readonly health: Health;
+  readonly mode: GateMode;
+  readonly askAction: AskAction;
+  readonly gatewayMode: PolicyMode | 'unknown';
+  /** The gateway's `routing` mode: act applies routes to launches, shadow only records them. */
+  readonly routingMode: PolicyMode | 'unknown';
+  /** The gateway's `turn-outcome` mode: act shows notifications, shadow only records decisions. */
+  readonly turnOutcomeMode: PolicyMode | 'unknown';
+  readonly url: string;
+  readonly transport: 'socket' | 'tcp';
+  readonly control: ControlState;
+  readonly token: TokenState;
+  readonly gateway?: GatewayHealth;
+  readonly lastDecision?: string;
+  /** What routing did with the last agent launch. */
+  readonly lastRoute?: string;
+  readonly launch?: string;
+  /** Launched Claude Code agents from which no agent status arrived (their hooks are hidden). */
+  readonly hooksMissing?: number;
+  readonly settings: {
+    readonly timeoutMs: number;
+    readonly autoStart: boolean;
+    readonly autoInstall: boolean;
+    readonly preloadModel: boolean;
+    readonly routing: RoutingSetting;
+    readonly turnOutcome: TurnOutcomeSetting;
+  };
+}
+
+/** The `command-risk` row of `GET /v1/stats`, cut down to what the panel shows. */
+export interface CommandRiskStats {
+  readonly decisions: number;
+  readonly enforced: number;
+  readonly actions: Readonly<Record<string, number>>;
+  readonly errors: number;
+  /** Decisions the gateway turned away because it was busy; 0 when the gateway does not say. */
+  readonly busy: number;
+  readonly p50Ms?: number;
+  readonly p95Ms?: number;
+}
+
+export interface ActionResult {
+  readonly ok: boolean;
+  readonly message: string;
+}
+
+export interface PolicyModeInput {
+  readonly mode: PolicyMode;
+}
+
+export interface EngineInput {
+  readonly action: 'load' | 'unload';
+}
+
+function isRecord(x: unknown): x is Record<string, unknown> {
+  return typeof x === 'object' && x !== null && !Array.isArray(x);
+}
+
+export function isPolicyModeInput(x: unknown): x is PolicyModeInput {
+  return isRecord(x) && (x['mode'] === 'off' || x['mode'] === 'shadow' || x['mode'] === 'act');
+}
+
+export function isEngineInput(x: unknown): x is EngineInput {
+  return isRecord(x) && (x['action'] === 'load' || x['action'] === 'unload');
+}

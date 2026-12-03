@@ -1,0 +1,273 @@
+/**
+ * The panel's view model: pure functions from the worker's `PanelState` to plain rows. No `orca`
+ * import, so node --test covers it; `panel.tsx` only draws what these return.
+ */
+import type { PolicyMode } from '../gateway.ts';
+import {
+  TOKEN_MAX_CHARS,
+  TOKEN_MIN_CHARS,
+  type CommandRiskStats,
+  type ControlState,
+  type PanelState,
+  type TokenSource,
+  type TokenStorage,
+} from '../panel-protocol.ts';
+import { modeMeaning, statusView, type Tone } from '../status.ts';
+
+export interface Row {
+  readonly label: string;
+  readonly value: string;
+}
+
+export interface ModeOption {
+  readonly value: PolicyMode;
+  readonly label: string;
+  readonly description: string;
+}
+
+export interface StatsView {
+  readonly rows: readonly Row[];
+  /** Shown instead of the rows when there is nothing to show yet. */
+  readonly empty?: string;
+}
+
+const MODE_OPTIONS: readonly ModeOption[] = [
+  {
+    value: 'off',
+    label: 'Off',
+    description:
+      'Adds no prompts. Claude Code, Codex and pi still ask by their own permission rules.',
+  },
+  {
+    value: 'shadow',
+    label: 'Shadow',
+    description: 'Rates every call and records it; nothing is asked or blocked.',
+  },
+  {
+    value: 'act',
+    label: 'Act',
+    description:
+      'Asks you before calls it rates risky and blocks ones it rates dangerous. It never approves anything.',
+  },
+];
+
+const BADGE_TEXT: Readonly<Record<PanelState['health'], string>> = {
+  ok: 'Gateway ok',
+  degraded: 'Gateway degraded',
+  down: 'Gateway down',
+  offline: 'Gateway offline',
+  rejected: 'Gateway refuses this plugin',
+  unknown: 'Checking the gateway',
+};
+
+export function healthBadge(state: PanelState): { text: string; tone: Tone } {
+  return { text: BADGE_TEXT[state.health], tone: statusView(state).tone };
+}
+
+export function modeOptions(): readonly ModeOption[] {
+  return MODE_OPTIONS;
+}
+
+const CONTROL_REASONS: Readonly<Record<ControlState, string | undefined>> = {
+  'ok': undefined,
+  'no-token':
+    'Needs the local control token, read from ~/.config/local-decider/control-token (Orca does not pass XDG_CONFIG_HOME or LOCAL_DECIDER_CONFIG_DIR to the plugin). Run `local-decider gateway ensure` on this machine.',
+  'remote': 'Needs a local gateway: run the local-decider CLI on the gateway host.',
+};
+
+/** Why control buttons are disabled, or undefined when they are not. */
+export function controlReason(control: ControlState): string | undefined {
+  return CONTROL_REASONS[control];
+}
+
+const OFFLINE_REASON = 'gateway offline';
+
+/**
+ * Why the engine and mode buttons are disabled: the control reason, else `gateway offline`, else
+ * undefined.
+ */
+export function actionReason(state: PanelState): string | undefined {
+  return controlReason(state.control) ?? (state.health === 'offline' ? OFFLINE_REASON : undefined);
+}
+
+/**
+ * The mode the radio shows: the person's pick, else the gateway's mode. Nothing when the mode is
+ * unknown or control is not `ok`, so the radio never claims a mode it cannot know.
+ */
+export function pickedMode(state: PanelState, picked: PolicyMode | null): PolicyMode | undefined {
+  if (picked !== null) return picked;
+  if (state.control !== 'ok' || state.gatewayMode === 'unknown') return undefined;
+  return state.gatewayMode;
+}
+
+const REMOTE_START = 'Remote gateways are started on their host.';
+export const INSTALL_HINT =
+  'To let Start install it, turn on Install the gateway in Settings → Plugins → local-decider.';
+
+/**
+ * What the Offline callout offers: a Start button only for a gateway this machine can start, and
+ * a hint when the last start found no gateway and may not install one.
+ */
+export function offlineStart(state: PanelState): { canStart: boolean; note?: string } {
+  if (state.control === 'remote') return { canStart: false, note: REMOTE_START };
+  const missing =
+    state.launch?.startsWith('not-installed:') === true && !state.settings.autoInstall;
+  return missing ? { canStart: true, note: INSTALL_HINT } : { canStart: true };
+}
+
+export function modeLine(mode: PolicyMode | 'unknown'): string {
+  return `${mode} (${modeMeaning(mode)})`;
+}
+
+function fixed(label: string, value: string | undefined): Row[] {
+  return value === undefined || value === '' ? [] : [{ label, value }];
+}
+
+function ms(value: number | undefined): string | undefined {
+  return value === undefined ? undefined : `${String(Math.round(value))} ms`;
+}
+
+function engineValue(state: PanelState): string | undefined {
+  const { engine, model, engineState } = state.gateway ?? {};
+  const parts = [engine, model].filter((p) => p !== undefined);
+  if (parts.length === 0) return undefined;
+  return engineState === undefined ? parts.join(' · ') : `${parts.join(' · ')} (${engineState})`;
+}
+
+function latency(p50: number | undefined, p95: number | undefined): string | undefined {
+  const parts = [
+    p50 === undefined ? undefined : `p50 ${ms(p50) ?? ''}`,
+    p95 === undefined ? undefined : `p95 ${ms(p95) ?? ''}`,
+  ].filter((p) => p !== undefined);
+  return parts.length === 0 ? undefined : parts.join(' · ');
+}
+
+/** The gateway card's rows; a field the gateway did not report is left out. */
+export function gatewayRows(state: PanelState): Row[] {
+  const transport = state.transport === 'socket' ? 'unix socket' : 'tcp';
+  return [
+    { label: 'URL', value: `${state.url} (${transport})` },
+    ...fixed('Version', state.gateway?.version),
+    ...fixed('Engine', engineValue(state)),
+    ...fixed('Latency', latency(state.gateway?.p50Ms, state.gateway?.p95Ms)),
+    ...fixed('Last decision', state.lastDecision),
+    ...fixed('Last route', state.lastRoute),
+    ...fixed('Last start', state.launch),
+  ];
+}
+
+function actionsValue(actions: Readonly<Record<string, number>>): string {
+  const parts = Object.entries(actions)
+    .toSorted(([, a], [, b]) => b - a)
+    .map(([action, n]) => `${action} ${String(n)}`);
+  return parts.length === 0 ? 'none' : parts.join(' · ');
+}
+
+/** The last-7-days rows; `null` (not loaded, or the gateway has no row) gives an empty state. */
+export function statsRows(stats: CommandRiskStats | null): StatsView {
+  if (stats === null) return { rows: [], empty: 'No stats loaded yet.' };
+  return {
+    rows: [
+      { label: 'Decisions', value: String(stats.decisions) },
+      { label: 'Enforced', value: String(stats.enforced) },
+      { label: 'Actions', value: actionsValue(stats.actions) },
+      { label: 'Errors', value: `${String(stats.errors)} (busy ${String(stats.busy)})` },
+      ...fixed('Latency', latency(stats.p50Ms, stats.p95Ms)),
+    ],
+  };
+}
+
+/** The routing setting, and what the gateway's `routing` mode makes of it. */
+function routingValue(state: PanelState): string {
+  if (state.settings.routing === 'off') return 'off';
+  const mode = state.routingMode;
+  if (mode === 'act') return 'on (gateway routing act: launches get the routed model)';
+  if (mode === 'shadow') return 'on (gateway routing shadow: recorded, not applied)';
+  return mode === 'off' ? 'on (gateway routing off)' : 'on';
+}
+
+function on(flag: boolean): string {
+  return flag ? 'on' : 'off';
+}
+
+/** The end-of-turn setting, and what the gateway's `turn-outcome` mode makes of it. */
+function turnOutcomeValue(state: PanelState): string {
+  if (state.settings.turnOutcome === 'off') return 'off';
+  const mode = state.turnOutcomeMode;
+  if (mode === 'act') return 'on (gateway turn-outcome act: notifications shown)';
+  if (mode === 'shadow') return 'on (gateway turn-outcome shadow: recorded, not shown)';
+  return mode === 'off' ? 'on (gateway turn-outcome off)' : 'on';
+}
+
+/** The read-only "This plugin" rows. */
+export function pluginRows(state: PanelState): Row[] {
+  const missing = state.hooksMissing ?? 0;
+  return [
+    { label: 'Mode', value: state.mode },
+    { label: 'When unsure', value: state.askAction },
+    { label: 'Decision timeout', value: `${String(state.settings.timeoutMs)} ms` },
+    { label: 'Start the gateway', value: on(state.settings.autoStart) },
+    { label: 'Install the gateway', value: on(state.settings.autoInstall) },
+    { label: 'Load the model at start-up', value: on(state.settings.preloadModel) },
+    { label: 'Routing', value: routingValue(state) },
+    { label: 'End of turn', value: turnOutcomeValue(state) },
+    ...(missing > 0
+      ? [
+          {
+            label: 'Agent hooks',
+            value: `not seen from ${String(missing)} launched agent${missing === 1 ? '' : 's'}`,
+          },
+        ]
+      : []),
+  ];
+}
+
+export const TOKEN_RULE = `Paste the gateway's LOCAL_DECIDER_TOKEN: ${String(TOKEN_MIN_CHARS)} to ${String(TOKEN_MAX_CHARS)} characters, no spaces.`;
+export const TOKEN_SAVED = "Token saved in Orca's secret store.";
+export const TOKEN_REMOVED = 'Token removed.';
+export const TOKEN_NOT_STORED =
+  'Orca could not change the token: its secret storage did not accept it.';
+const TOKEN_UNAVAILABLE =
+  'Orca found no OS key store here (on Linux, a Secret Service such as GNOME Keyring or KWallet), so it cannot save a new token.';
+const TOKEN_NOT_SENT =
+  'This URL is plain http to another host, so the token is not sent. Use https.';
+
+const SOURCE_TEXT: Readonly<Record<TokenSource, string>> = {
+  secret: "saved in Orca's secret store",
+  env: 'from LOCAL_DECIDER_TOKEN (outside Orca only)',
+  none: 'none',
+};
+const STORAGE_TEXT: Readonly<Record<TokenStorage, string>> = {
+  'os-keyring': 'OS key store',
+  'unavailable': 'not available here',
+  'unknown': 'unknown',
+};
+
+export interface TokenView {
+  readonly rows: readonly Row[];
+  readonly note?: string;
+  /** Save needs storage Orca can write. */
+  readonly canSave: boolean;
+  /** Remove works whenever a stored secret is in use, even if new writes cannot be saved. */
+  readonly canClear: boolean;
+}
+
+function tokenNote(state: PanelState): string | undefined {
+  const { source, storage, sent } = state.token;
+  if (storage === 'unavailable') return TOKEN_UNAVAILABLE;
+  return source !== 'none' && !sent ? TOKEN_NOT_SENT : undefined;
+}
+
+/** The Gateway token card: where the token comes from, and what Save and Remove may do. */
+export function tokenView(state: PanelState): TokenView {
+  const note = tokenNote(state);
+  return {
+    rows: [
+      { label: 'Token', value: SOURCE_TEXT[state.token.source] },
+      { label: 'Storage', value: STORAGE_TEXT[state.token.storage] },
+    ],
+    ...(note === undefined ? {} : { note }),
+    canSave: state.token.storage !== 'unavailable',
+    canClear: state.token.source === 'secret',
+  };
+}
