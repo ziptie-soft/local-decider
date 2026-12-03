@@ -187,7 +187,7 @@
       {
         "key": "gatewayUrl",
         "title": "Gateway URL",
-        "description": "Empty uses the local gateway (its socket, or http://127.0.0.1:8765). The token, if any, is read from LOCAL_DECIDER_TOKEN.",
+        "description": "Empty uses the local gateway (its socket, or http://127.0.0.1:8765). A gateway that needs a bearer token gets it from the Gateway token card in the plugin's panel, which keeps it in Orca's secret store.",
         "type": "string",
         "default": "",
         "maxLength": 2048,

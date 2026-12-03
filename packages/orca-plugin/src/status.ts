@@ -117,7 +117,7 @@ export function statusParams(
 const REJECTED_HINT =
   'hint: the gateway refused the call. The orca harness needs a gateway released after ' +
   '3.4.0 (update it, then local-decider gateway ensure); HTTP 401 or 403 means check ' +
-  'LOCAL_DECIDER_TOKEN and the gateway URL.';
+  "the token in the panel's Gateway token card and the gateway URL.";
 
 const SHADOW_HINT =
   "hint: the model's verdicts are only recorded; switch with the panel or `local-decider: Enforce command-risk`.";

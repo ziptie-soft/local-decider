@@ -74,6 +74,24 @@ declare module 'orca' {
   export function Code(props: Children & { block?: boolean }): OrcaNode;
   export function Link(props: Children & { onPress?: () => unknown }): OrcaNode;
   export function EmptyState(props: { title: string; description?: string }): OrcaNode;
+  export function Input(props: {
+    label: string;
+    labelHidden?: boolean;
+    value?: string;
+    defaultValue?: string;
+    placeholder?: string;
+    type?: 'text' | 'search' | 'password';
+    maxLength?: number;
+    invalid?: boolean;
+    disabled?: boolean;
+    onChange?: (value: string) => void;
+    onSubmit?: (value: string) => void;
+  }): OrcaNode;
+  /** The plugin's secrets (`secrets:own`). No `get`: the panel writes the token, never reads it. */
+  export const secrets: {
+    set(key: string, value: string): Promise<void>;
+    delete(key: string): Promise<void>;
+  };
 }
 
 declare module 'orca/jsx-runtime' {

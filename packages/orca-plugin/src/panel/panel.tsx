@@ -1,6 +1,8 @@
 /**
  * The local-decider panel: a thin renderer of what the worker reports. Every gateway call goes
- * through `plugin.request`; the panel never holds a token and never calls `fetch`.
+ * through `plugin.request`, and the panel never calls `fetch`. The only secret it handles is a
+ * token the person types into Gateway token: it goes straight to Orca's secret store
+ * (`secrets.set`), is never read back, and never travels in a request.
  */
 import {
   atom,
@@ -13,6 +15,7 @@ import {
   EmptyState,
   Heading,
   IconButton,
+  Input,
   KeyValue,
   Link,
   plugin,
@@ -21,6 +24,7 @@ import {
   Row,
   set,
   shell,
+  secrets,
   Stack,
   Text,
   type OrcaNode,
@@ -30,6 +34,7 @@ import {
 import type { PolicyMode } from '../gateway.ts';
 import {
   PANEL_CHANGED,
+  TOKEN_MAX_CHARS,
   PANEL_REQUESTS,
   type ActionResult,
   type CommandRiskStats,
@@ -45,7 +50,9 @@ import {
   pickedMode,
   pluginRows,
   statsRows,
+  tokenView,
 } from './model.ts';
+import { removeToken, saveToken, type TokenDeps, type TokenOutcome } from './token-actions.ts';
 
 const GUIDE_URL =
   'https://github.com/ziptie-soft/local-decider/blob/master/packages/orca-plugin/README.md';
@@ -56,6 +63,7 @@ const busyAtom = atom<string | null>(null);
 const noticeAtom = atom<ActionResult | null>(null);
 const statsAtom = atom<CommandRiskStats | null>(null);
 const pickedAtom = atom<PolicyMode | null>(null);
+const tokenDraftAtom = atom('');
 
 async function ask(name: string, input?: Record<string, string>): Promise<unknown> {
   return plugin.request(name, input, { timeoutMs: START_TIMEOUT_MS });
@@ -81,6 +89,16 @@ async function refreshState(name: string): Promise<void> {
 async function act(name: string, input: Record<string, string>): Promise<void> {
   set(noticeAtom, (await ask(name, input)) as ActionResult);
   await refreshState(PANEL_REQUESTS.state);
+}
+
+const tokenDeps: TokenDeps = { secrets, request: (name) => ask(name) };
+
+/** Show the outcome; the draft is cleared on every Save, valid or not. */
+async function applyToken(outcome: Promise<TokenOutcome>): Promise<void> {
+  set(tokenDraftAtom, '');
+  const result = await outcome;
+  set(noticeAtom, result.notice);
+  if (result.state !== undefined) set(stateAtom, result.state);
 }
 
 function loadStats(): Promise<void> {
@@ -159,6 +177,41 @@ function GatewayCard(props: { state: PanelState; busy: boolean }): OrcaNode {
           </Button>
         </Row>
         {reason === undefined ? null : <Text muted>{reason}</Text>}
+      </Stack>
+    </Card>
+  );
+}
+
+function TokenCard(props: { state: PanelState; busy: boolean }): OrcaNode {
+  const view = tokenView(props.state);
+  const off = props.busy || !view.canSave;
+  const save = (): Promise<void> =>
+    run('token', () => applyToken(saveToken(tokenDeps, read(tokenDraftAtom))));
+  return (
+    <Card title="Gateway token" description="Only for a gateway started with LOCAL_DECIDER_TOKEN">
+      <Stack gap="sm">
+        <KeyValue items={view.rows} />
+        <Input
+          label="New token"
+          type="password"
+          value={read(tokenDraftAtom)}
+          maxLength={TOKEN_MAX_CHARS}
+          disabled={off}
+          onChange={(value) => set(tokenDraftAtom, value)}
+          onSubmit={() => void save()}
+        />
+        <Row gap="sm">
+          <Button disabled={off} onPress={save}>
+            Save token
+          </Button>
+          <Button
+            disabled={props.busy || !view.canClear}
+            onPress={() => run('token', () => applyToken(removeToken(tokenDeps)))}
+          >
+            Remove token
+          </Button>
+        </Row>
+        {view.note === undefined ? null : <Text muted>{view.note}</Text>}
       </Stack>
     </Card>
   );
@@ -269,6 +322,7 @@ export default function Panel(): OrcaNode {
         <Callout tone={notice.ok ? 'success' : 'danger'}>{notice.message}</Callout>
       )}
       <GatewayCard state={state} busy={busy} />
+      <TokenCard state={state} busy={busy} />
       <CommandRiskCard state={state} busy={busy} />
       <StatsCard busy={busy} />
       <PluginCard state={state} />

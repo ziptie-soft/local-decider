@@ -25,8 +25,8 @@ export const GATEWAY_TOKEN_SECRET = 'gatewayToken';
  * Plugin policy, not the gateway's rule for every bind: a bearer token has 16 to 4096 visible
  * ASCII characters. The gateway asks at least 16 for a non-loopback bind; the plugin asks it always.
  */
-const TOKEN_MIN_CHARS = 16;
-const TOKEN_MAX_CHARS = 4096;
+export const TOKEN_MIN_CHARS = 16;
+export const TOKEN_MAX_CHARS = 4096;
 /** Where the bearer token comes from: Orca's secret store, the worker's environment, or nowhere. */
 export type TokenSource = 'secret' | 'env' | 'none';
 /** `secrets.protection`: `unknown` when Orca did not say. */

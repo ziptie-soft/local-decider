@@ -13,6 +13,8 @@ import {
   pickedMode,
   pluginRows,
   statsRows,
+  TOKEN_RULE,
+  tokenView,
 } from '../src/panel/model.ts';
 import type { Health } from '../src/status.ts';
 
@@ -215,5 +217,59 @@ describe('panel model', () => {
     assert.match(endOfTurn('on', { turnOutcomeMode: 'shadow' }) ?? '', /^on \(.*shadow.*recorded/);
     assert.equal(endOfTurn('on', { turnOutcomeMode: 'off' }), 'on (gateway turn-outcome off)');
     assert.equal(endOfTurn('on', { turnOutcomeMode: 'unknown' }), 'on');
+  });
+});
+
+describe('gateway token card', () => {
+  it('shows no token and allows Save on a key store', () => {
+    assert.deepEqual(
+      tokenView(state({ token: { source: 'none', storage: 'os-keyring', sent: false } })),
+      {
+        rows: [
+          { label: 'Token', value: 'none' },
+          { label: 'Storage', value: 'OS key store' },
+        ],
+        canSave: true,
+        canClear: false,
+      },
+    );
+  });
+
+  it('allows Remove for a stored secret that is sent', () => {
+    const view = tokenView(
+      state({ token: { source: 'secret', storage: 'os-keyring', sent: true } }),
+    );
+    assert.equal(view.canClear, true);
+    assert.equal(view.note, undefined);
+  });
+
+  it('says a token is not sent over plain http', () => {
+    const view = tokenView(
+      state({ token: { source: 'secret', storage: 'os-keyring', sent: false } }),
+    );
+    assert.match(view.note ?? '', /plain http/);
+  });
+
+  it('disables Save but keeps Remove when storage is unavailable', () => {
+    const view = tokenView(
+      state({ token: { source: 'secret', storage: 'unavailable', sent: true } }),
+    );
+    assert.equal(view.canSave, false);
+    assert.equal(view.canClear, true);
+    assert.match(view.note ?? '', /no OS key store/);
+  });
+
+  it('names the env fallback as outside Orca only', () => {
+    const view = tokenView(state({ token: { source: 'env', storage: 'unknown', sent: true } }));
+    assert.match(view.rows[0]?.value ?? '', /outside Orca only/);
+    assert.equal(view.canClear, false);
+  });
+
+  it('gives the token rule with its limits', () => {
+    assert.match(TOKEN_RULE, /16 to 4096 characters/);
+  });
+
+  it('says where the control token is read from', () => {
+    assert.match(controlReason('no-token') ?? '', /~\/\.config\/local-decider\/control-token/);
   });
 });

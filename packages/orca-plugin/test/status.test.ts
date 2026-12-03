@@ -48,6 +48,8 @@ describe('status text', () => {
   });
 
   it('adds the hint to the report only when rejected', () => {
+    assert.match(statusReport(rejected), /Gateway token card/);
+    assert.doesNotMatch(statusReport(rejected), /LOCAL_DECIDER_TOKEN/);
     assert.match(statusReport(rejected), /hint: the gateway refused the call/);
     assert.doesNotMatch(statusReport({ ...rejected, health: 'ok' }), /hint:/);
   });

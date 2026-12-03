@@ -3,7 +3,15 @@
  * import, so node --test covers it; `panel.tsx` only draws what these return.
  */
 import type { PolicyMode } from '../gateway.ts';
-import type { CommandRiskStats, ControlState, PanelState } from '../panel-protocol.ts';
+import {
+  TOKEN_MAX_CHARS,
+  TOKEN_MIN_CHARS,
+  type CommandRiskStats,
+  type ControlState,
+  type PanelState,
+  type TokenSource,
+  type TokenStorage,
+} from '../panel-protocol.ts';
 import { modeMeaning, statusView, type Tone } from '../status.ts';
 
 export interface Row {
@@ -62,7 +70,8 @@ export function modeOptions(): readonly ModeOption[] {
 
 const CONTROL_REASONS: Readonly<Record<ControlState, string | undefined>> = {
   'ok': undefined,
-  'no-token': 'Needs the local control token. Run `local-decider gateway ensure` on this machine.',
+  'no-token':
+    'Needs the local control token, read from ~/.config/local-decider/control-token (Orca does not pass XDG_CONFIG_HOME or LOCAL_DECIDER_CONFIG_DIR to the plugin). Run `local-decider gateway ensure` on this machine.',
   'remote': 'Needs a local gateway: run the local-decider CLI on the gateway host.',
 };
 
@@ -211,4 +220,54 @@ export function pluginRows(state: PanelState): Row[] {
         ]
       : []),
   ];
+}
+
+export const TOKEN_RULE = `Paste the gateway's LOCAL_DECIDER_TOKEN: ${String(TOKEN_MIN_CHARS)} to ${String(TOKEN_MAX_CHARS)} characters, no spaces.`;
+export const TOKEN_SAVED = "Token saved in Orca's secret store.";
+export const TOKEN_REMOVED = 'Token removed.';
+export const TOKEN_NOT_STORED =
+  'Orca could not change the token: its secret storage did not accept it.';
+const TOKEN_UNAVAILABLE =
+  'Orca found no OS key store here (on Linux, a Secret Service such as GNOME Keyring or KWallet), so it cannot save a new token.';
+const TOKEN_NOT_SENT =
+  'This URL is plain http to another host, so the token is not sent. Use https.';
+
+const SOURCE_TEXT: Readonly<Record<TokenSource, string>> = {
+  secret: "saved in Orca's secret store",
+  env: 'from LOCAL_DECIDER_TOKEN (outside Orca only)',
+  none: 'none',
+};
+const STORAGE_TEXT: Readonly<Record<TokenStorage, string>> = {
+  'os-keyring': 'OS key store',
+  'unavailable': 'not available here',
+  'unknown': 'unknown',
+};
+
+export interface TokenView {
+  readonly rows: readonly Row[];
+  readonly note?: string;
+  /** Save needs storage Orca can write. */
+  readonly canSave: boolean;
+  /** Remove works whenever a stored secret is in use, even if new writes cannot be saved. */
+  readonly canClear: boolean;
+}
+
+function tokenNote(state: PanelState): string | undefined {
+  const { source, storage, sent } = state.token;
+  if (storage === 'unavailable') return TOKEN_UNAVAILABLE;
+  return source !== 'none' && !sent ? TOKEN_NOT_SENT : undefined;
+}
+
+/** The Gateway token card: where the token comes from, and what Save and Remove may do. */
+export function tokenView(state: PanelState): TokenView {
+  const note = tokenNote(state);
+  return {
+    rows: [
+      { label: 'Token', value: SOURCE_TEXT[state.token.source] },
+      { label: 'Storage', value: STORAGE_TEXT[state.token.storage] },
+    ],
+    ...(note === undefined ? {} : { note }),
+    canSave: state.token.storage !== 'unavailable',
+    canClear: state.token.source === 'secret',
+  };
 }
