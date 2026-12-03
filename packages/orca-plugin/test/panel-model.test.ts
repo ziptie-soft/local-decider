@@ -27,6 +27,7 @@ function state(over: Partial<PanelState> = {}): PanelState {
     url: 'http://127.0.0.1:8765',
     transport: 'tcp',
     control: 'ok',
+    token: { source: 'none', storage: 'unknown', sent: false },
     settings: {
       timeoutMs: 1500,
       autoStart: true,

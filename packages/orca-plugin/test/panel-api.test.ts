@@ -21,7 +21,7 @@ interface Fake {
   failPosts(): void;
 }
 
-function fake(): Fake {
+function fake(call: OrcaWorker['host']['call'] = async () => ({})): Fake {
   const handlers = new Map<string, Handler>();
   const posts: { event: string; payload: unknown }[] = [];
   let failing = false;
@@ -30,7 +30,7 @@ function fake(): Fake {
     hooks: { on: () => none },
     commands: { register: () => none },
     settings: { get: async () => ({}), onDidChange: () => none },
-    host: { call: async () => ({}) },
+    host: { call },
     panels: {
       handle: (name, handler) => {
         handlers.set(name, handler);
@@ -101,8 +101,9 @@ async function settle(): Promise<void> {
 async function start(
   posts: string[] = [],
   stats?: unknown,
+  call?: OrcaWorker['host']['call'],
 ): Promise<{ f: Fake; ask: (name: string, input?: unknown) => Promise<unknown> }> {
-  const f = fake();
+  const f = fake(call);
   activateWith(f.orca, {
     fetch: gateway(posts, stats),
     root: root(),
@@ -120,9 +121,47 @@ async function start(
 afterEach(() => deactivate());
 
 describe('panel api', () => {
-  it('registers the six requests', async () => {
+  it('registers every request', async () => {
     const { f } = await start();
     assert.deepEqual([...f.handlers.keys()].toSorted(), Object.values(PANEL_REQUESTS).toSorted());
+  });
+
+  it('ld.token re-reads the stored token and never returns or posts it', async () => {
+    const SECRET = 'secret-bearer-0123456789';
+    const store: { value: string | null } = { value: null };
+    const call: OrcaWorker['host']['call'] = async (method) => {
+      if (method === 'secrets.get') return { value: store.value };
+      if (method === 'secrets.protection') return { status: 'os-keyring' };
+      return {};
+    };
+    const { f, ask } = await start([], undefined, call);
+    assert.deepEqual(((await ask(PANEL_REQUESTS.state)) as PanelState).token, {
+      source: 'none',
+      storage: 'os-keyring',
+      sent: false,
+    });
+    store.value = SECRET;
+    const after = (await ask(PANEL_REQUESTS.token)) as PanelState;
+    assert.deepEqual(after.token, { source: 'secret', storage: 'os-keyring', sent: true });
+    assert.equal(JSON.stringify(after).includes(SECRET), false);
+    assert.equal(JSON.stringify(f.posts).includes(SECRET), false);
+  });
+
+  it('ld.token ignores a token sent as input', async () => {
+    const OTHER = 'input-bearer-0123456789';
+    const store: { value: string | null } = { value: null };
+    const call: OrcaWorker['host']['call'] = async (method) => {
+      if (method === 'secrets.get') return { value: store.value };
+      if (method === 'secrets.protection') return { status: 'os-keyring' };
+      return {};
+    };
+    const { f, ask } = await start([], undefined, call);
+    assert.deepEqual(((await ask(PANEL_REQUESTS.token, { token: OTHER })) as PanelState).token, {
+      source: 'none',
+      storage: 'os-keyring',
+      sent: false,
+    });
+    assert.equal(JSON.stringify(f.posts).includes(OTHER), false);
   });
 
   it('ld.state reports control ok and never contains the token', async () => {

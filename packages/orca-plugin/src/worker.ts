@@ -39,6 +39,7 @@ import {
   type EngineInput,
   type PanelState,
   type PolicyModeInput,
+  type TokenState,
 } from './panel-protocol.ts';
 import { createRouter, ROUTING_POLICY, type Router } from './routing.ts';
 import { createSendGuard, type SendGuard } from './send-guard.ts';
@@ -300,6 +301,7 @@ class Runtime {
       url: this.settings.url,
       transport: socket ? 'socket' : 'tcp',
       control: this.client.control(),
+      token: this.tokenState(),
       ...(gateway === undefined ? {} : { gateway }),
       ...(lastDecision === undefined ? {} : { lastDecision }),
       ...(lastRoute === undefined ? {} : { lastRoute }),
@@ -317,6 +319,18 @@ class Runtime {
   }
 
   async refresh(): Promise<PanelState> {
+    await this.checkHealth();
+    return this.panelState();
+  }
+
+  /** Where the bearer token comes from, for the panel; never its value. */
+  tokenState(): TokenState {
+    return { source: this.token.source, storage: this.token.storage, sent: this.client.bearer() };
+  }
+
+  /** `ld.token`: the panel changed the stored token; read it again and re-check the gateway. */
+  async reloadToken(): Promise<PanelState> {
+    await this.loadSettings();
     await this.checkHealth();
     return this.panelState();
   }
@@ -508,6 +522,7 @@ export function activateWith(orca: OrcaWorker, options: WorkerOptions = {}): Run
       start: () => rt.startForPanel(),
       applyMode: (input) => rt.applyMode(input),
       loadEngine: (input) => rt.loadEngine(input),
+      token: () => rt.reloadToken(),
       stats: () => rt.stats(),
     }),
     orca.settings.onDidChange(() => {

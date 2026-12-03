@@ -13,6 +13,7 @@ export const PANEL_REQUESTS = {
   policyMode: 'ld.policy-mode',
   engine: 'ld.engine',
   stats: 'ld.stats',
+  token: 'ld.token',
 } as const;
 
 /** Posted by the worker whenever the status changes; the payload is a `PanelState`. */
@@ -30,6 +31,14 @@ const TOKEN_MAX_CHARS = 4096;
 export type TokenSource = 'secret' | 'env' | 'none';
 /** `secrets.protection`: `unknown` when Orca did not say. */
 export type TokenStorage = 'os-keyring' | 'unavailable' | 'unknown';
+
+/** Where the bearer token comes from; never the value. */
+export interface TokenState {
+  readonly source: TokenSource;
+  readonly storage: TokenStorage;
+  /** False when no token is set, or the URL is plain http to another host so it is not sent. */
+  readonly sent: boolean;
+}
 
 /** A value fit for an `authorization` header: visible ASCII, no spaces, 16 to 4096 characters. */
 export function isTokenValue(x: unknown): x is string {
@@ -55,6 +64,7 @@ export interface PanelState {
   readonly url: string;
   readonly transport: 'socket' | 'tcp';
   readonly control: ControlState;
+  readonly token: TokenState;
   readonly gateway?: GatewayHealth;
   readonly lastDecision?: string;
   /** What routing did with the last agent launch. */

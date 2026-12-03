@@ -486,6 +486,60 @@ describe('worker launcher env', () => {
 });
 
 describe('worker gateway token', () => {
+  it('tells the panel where the token comes from, never the value', async () => {
+    const f = fakeOrca();
+    withSecrets(f, { value: SECRET });
+    const rt = activateWith(f.orca, {
+      fetch: answering(),
+      env: {},
+      launch: failLaunch,
+      root: root(),
+    });
+    await settle();
+    assert.deepEqual(rt.panelState().token, {
+      source: 'secret',
+      storage: 'os-keyring',
+      sent: true,
+    });
+    assert.equal(JSON.stringify(rt.panelState()).includes(SECRET), false);
+  });
+
+  it('says the token is not sent over plain http to another host', async () => {
+    const f = fakeOrca({ gatewayUrl: 'http://gateway.lan:8765' });
+    withSecrets(f, { value: SECRET });
+    const rt = activateWith(f.orca, {
+      fetch: offline,
+      env: {},
+      launch: async () => ({ ok: false, status: 'remote', message: 'remote' }),
+      root: root(),
+    });
+    await settle();
+    assert.deepEqual(rt.panelState().token, {
+      source: 'secret',
+      storage: 'os-keyring',
+      sent: false,
+    });
+  });
+
+  it('reloadToken picks up a changed secret', async () => {
+    const f = fakeOrca();
+    const seen: Sent[] = [];
+    const store = { value: SECRET };
+    withSecrets(f, store);
+    const rt = activateWith(f.orca, {
+      fetch: recordingAnswers(seen),
+      env: {},
+      launch: failLaunch,
+      root: root(),
+    });
+    await settle();
+    store.value = 'rotated-bearer-0123456789';
+    const state = await rt.reloadToken();
+    assert.equal(state.token.source, 'secret');
+    await f.hooks[0]?.(event());
+    assert.equal(decides(seen).at(-1)?.auth, 'Bearer rotated-bearer-0123456789');
+  });
+
   it('sends the stored secret as the bearer, never in the decide body', async () => {
     const f = fakeOrca();
     const seen: Sent[] = [];

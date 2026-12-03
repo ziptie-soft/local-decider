@@ -54,6 +54,30 @@ describe('gateway client', () => {
     assert.equal(new Headers(seen[0]?.init.headers).get('authorization'), null);
   });
 
+  it('reports whether the bearer token is sent', () => {
+    assert.equal(client('http://127.0.0.1:8765', fetchReturning(200, {}), 'tkn').bearer(), true);
+    assert.equal(client('https://gw.example', fetchReturning(200, {}), 'tkn').bearer(), true);
+    assert.equal(client('http://gateway.lan:8765', fetchReturning(200, {}), 'tkn').bearer(), false);
+    assert.equal(client('http://127.0.0.1:8765', fetchReturning(200, {})).bearer(), false);
+    assert.equal(client('http://127.0.0.1:8765', fetchReturning(200, {}), '').bearer(), false);
+  });
+
+  it('sends the bearer header exactly when bearer() says so', async () => {
+    const cases: [string, string | undefined][] = [
+      ['http://127.0.0.1:8765', 'tkn'],
+      ['https://gw.example', 'tkn'],
+      ['http://gateway.lan:8765', 'tkn'],
+      ['http://127.0.0.1:8765', undefined],
+      ['http://127.0.0.1:8765', ''],
+    ];
+    for (const [url, token] of cases) {
+      const seen: Seen[] = [];
+      const gw = client(url, fetchReturning(200, {}, seen), token);
+      await gw.health(100);
+      assert.equal(new Headers(seen[0]?.init.headers).has('authorization'), gw.bearer());
+    }
+  });
+
   it('reports a 4xx refusal and treats 408, 429 and 5xx as unreachable', async () => {
     const decide = (status: number): Promise<unknown> =>
       client('http://127.0.0.1:1', fetchReturning(status, { error: 'bad request' })).decide(
