@@ -116,6 +116,19 @@ function defaultAfter(fn: () => void, ms: number): () => void {
   return () => clearTimeout(handle);
 }
 
+/**
+ * The launcher's environment: a fresh copy of the worker's, without the gateway's bearer token
+ * (the launcher hands its env to the `gateway ensure` child), and with
+ * `LOCAL_DECIDER_AUTOINSTALL=1` only when Install the gateway is on. Never changes `env`.
+ */
+export function launcherEnv(env: NodeJS.ProcessEnv, settings: Settings): NodeJS.ProcessEnv {
+  const copy: NodeJS.ProcessEnv = { ...env };
+  delete copy['LOCAL_DECIDER_TOKEN'];
+  delete copy['LOCAL_DECIDER_AUTOINSTALL'];
+  if (settings.autoInstall) copy['LOCAL_DECIDER_AUTOINSTALL'] = '1';
+  return copy;
+}
+
 /** The worker's state: settings, gateway client, gate and what the status bar shows. */
 class Runtime {
   settings: Settings = DEFAULT_SETTINGS;
@@ -291,6 +304,7 @@ class Runtime {
       settings: {
         timeoutMs: this.settings.timeoutMs,
         autoStart: this.settings.autoStart,
+        autoInstall: this.settings.autoInstall,
         preloadModel: this.settings.preloadModel,
         routing: this.settings.routing,
         turnOutcome: this.settings.turnOutcome,
@@ -403,7 +417,7 @@ class Runtime {
       url: this.settings.url,
       defaultEndpoint: this.settings.defaultEndpoint,
       clientId: `orca/${this.version.plugin}`,
-      env: this.env,
+      env: launcherEnv(this.env, this.settings),
       pinnedVersion: this.version.gateway,
       guideUrl: GUIDE_URL,
     });

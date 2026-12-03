@@ -27,6 +27,8 @@ export interface Settings {
   /** Time the gateway gets for one decision; Orca stops waiting for a hook after 2 s. */
   readonly timeoutMs: number;
   readonly autoStart: boolean;
+  /** Let a start install the pinned gateway when none is found (Install the gateway). */
+  readonly autoInstall: boolean;
   /** Load the gateway's model when the plugin starts, so the first decision is not cold. */
   readonly preloadModel: boolean;
 }
@@ -46,6 +48,7 @@ export const DEFAULT_SETTINGS: Settings = {
   defaultEndpoint: true,
   timeoutMs: DEFAULT_TIMEOUT_MS,
   autoStart: true,
+  autoInstall: false,
   preloadModel: false,
 };
 
@@ -77,6 +80,7 @@ export function parseSettings(raw: unknown): Settings {
     defaultEndpoint: url === '',
     timeoutMs: timeoutOf(values['timeoutMs']),
     autoStart: typeof values['autoStart'] === 'boolean' ? values['autoStart'] : true,
+    autoInstall: values['autoInstall'] === true,
     preloadModel: values['preloadModel'] === true,
   };
 }

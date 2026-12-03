@@ -42,6 +42,7 @@ export interface PanelState {
   readonly settings: {
     readonly timeoutMs: number;
     readonly autoStart: boolean;
+    readonly autoInstall: boolean;
     readonly preloadModel: boolean;
     readonly routing: RoutingSetting;
     readonly turnOutcome: TurnOutcomeSetting;
