@@ -100,6 +100,7 @@ describe('gateway client', () => {
 });
 
 const TOKEN = 'T'.repeat(43);
+const SECRET = 'secret-bearer-0123456789';
 
 function recording(status: number, body: unknown): { f: typeof fetch; reqs: Request[] } {
   const reqs: Request[] = [];
@@ -183,6 +184,24 @@ describe('gateway client reads and control', () => {
     assert.equal(result.ok, false);
     assert.equal(JSON.stringify(result).includes(TOKEN), false);
     assert.match(result.ok ? '' : result.message, /bad token \[redacted\] and again \[redacted\]/);
+  });
+
+  it('never puts the bearer token in a control error message', async () => {
+    const { f } = recording(403, { error: `bearer ${SECRET} control ${TOKEN}` });
+    const gw = createGatewayClient({
+      url: 'http://127.0.0.1:8765',
+      defaultEndpoint: false,
+      clientId: 'orca/0.1.0',
+      env: {},
+      token: SECRET,
+      fetch: f,
+      controlToken: () => TOKEN,
+    });
+    const result = await gw.setPolicyMode('command-risk', 'act', 100);
+    assert.equal(result.ok, false);
+    assert.equal(JSON.stringify(result).includes(SECRET), false);
+    assert.equal(JSON.stringify(result).includes(TOKEN), false);
+    assert.match(result.ok ? '' : result.message, /bearer \[redacted\] control \[redacted\]/);
   });
 
   it('sends nothing to a remote gateway', async () => {

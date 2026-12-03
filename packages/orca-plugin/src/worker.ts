@@ -9,6 +9,7 @@ import { join } from 'node:path';
 
 import { createAgentTerminals, type AgentTerminals } from './agent-terminals.ts';
 import { createGate, type Gate } from './gate.ts';
+import { readGatewayToken, tokenFromEnv, type GatewayToken } from './gateway-token.ts';
 import {
   createGatewayClient,
   type DecideReply,
@@ -144,6 +145,8 @@ class Runtime {
   postTimer: (() => void) | undefined;
   disposed = false;
   client: GatewayClient;
+  /** The bearer token and where it came from; only `makeClient` reads `.value`. */
+  token: GatewayToken;
   readonly gate: Gate;
   readonly sendGuard: SendGuard;
   /** Terminals an agent runs in, from `agent.status.changed`, confirmed by `agents.list`. */
@@ -162,6 +165,7 @@ class Runtime {
     this.options = options;
     this.env = options.env ?? process.env;
     this.call = hostCalls(orca);
+    this.token = tokenFromEnv(this.env);
     this.version = versions(options.root ?? join(import.meta.dirname, '..'));
     this.client = this.makeClient();
     const workspaces = createWorkspacePaths(this.call);
@@ -254,7 +258,7 @@ class Runtime {
       defaultEndpoint: this.settings.defaultEndpoint,
       clientId: `orca/${this.version.plugin}`,
       env: this.env,
-      token: this.env['LOCAL_DECIDER_TOKEN'],
+      token: this.token.value,
       ...(this.options.fetch === undefined ? {} : { fetch: this.options.fetch }),
     });
   }
@@ -281,7 +285,7 @@ class Runtime {
     }
   }
 
-  /** What the panel shows. Never holds a token: it only says whether control calls can go out. */
+  /** What the panel shows. Never holds a token value: only whether control calls can go out. */
   panelState(): PanelState {
     const { gateway, lastDecision, lastRoute, launch } = this;
     const silent = this.hookWatch.silent();
@@ -390,6 +394,7 @@ class Runtime {
     } catch {
       this.settings = DEFAULT_SETTINGS;
     }
+    this.token = await readGatewayToken(this.call, this.env);
     this.client = this.makeClient();
     this.health = 'unknown';
     this.gate.reset();

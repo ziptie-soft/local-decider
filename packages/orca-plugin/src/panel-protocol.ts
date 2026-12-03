@@ -1,6 +1,6 @@
 /**
  * What the local-decider panel and the worker say to each other (`plugin.request`, `orca.panels`).
- * Plain types and guards only, so the panel can import it. A token never appears here.
+ * Plain types and guards only, so the panel can import it. A token value never appears here; at most where one comes from.
  */
 import type { GatewayHealth, PolicyMode } from './gateway.ts';
 import type { AskAction, GateMode, RoutingSetting, TurnOutcomeSetting } from './settings.ts';
@@ -17,6 +17,29 @@ export const PANEL_REQUESTS = {
 
 /** Posted by the worker whenever the status changes; the payload is a `PanelState`. */
 export const PANEL_CHANGED = 'ld.changed';
+
+/** The plugin's secret (`secrets:own`) that holds the gateway's bearer token. */
+export const GATEWAY_TOKEN_SECRET = 'gatewayToken';
+/**
+ * Plugin policy, not the gateway's rule for every bind: a bearer token has 16 to 4096 visible
+ * ASCII characters. The gateway asks at least 16 for a non-loopback bind; the plugin asks it always.
+ */
+const TOKEN_MIN_CHARS = 16;
+const TOKEN_MAX_CHARS = 4096;
+/** Where the bearer token comes from: Orca's secret store, the worker's environment, or nowhere. */
+export type TokenSource = 'secret' | 'env' | 'none';
+/** `secrets.protection`: `unknown` when Orca did not say. */
+export type TokenStorage = 'os-keyring' | 'unavailable' | 'unknown';
+
+/** A value fit for an `authorization` header: visible ASCII, no spaces, 16 to 4096 characters. */
+export function isTokenValue(x: unknown): x is string {
+  return (
+    typeof x === 'string' &&
+    x.length >= TOKEN_MIN_CHARS &&
+    x.length <= TOKEN_MAX_CHARS &&
+    /^[\x21-\x7E]+$/.test(x)
+  );
+}
 
 export type ControlState = 'ok' | 'no-token' | 'remote';
 

@@ -115,6 +115,21 @@ function fakeOrca(settings: Record<string, unknown> = {}): FakeOrca {
   };
 }
 
+function withSecrets(f: FakeOrca, store: { value: unknown; status?: string }): void {
+  f.orca.host.call = async (method, params) => {
+    f.calls.push({ method, params });
+    if (method === 'secrets.get') return { value: store.value };
+    if (method === 'secrets.protection') return { status: store.status ?? 'os-keyring' };
+    return {};
+  };
+}
+
+interface Sent {
+  readonly path: string;
+  readonly auth: string | null;
+  readonly body: string;
+}
+
 function root(): string {
   const dir = mkdtempSync(join(tmpdir(), 'orca-plugin-'));
   writeFileSync(join(dir, 'orca-plugin.json'), JSON.stringify({ version: '9.9.9' }));
@@ -136,6 +151,21 @@ function answering(mode = 'shadow'): typeof fetch {
     return new Response(JSON.stringify(decision()));
   };
 }
+
+function recordingAnswers(seen: Sent[]): typeof fetch {
+  return async (url, init) => {
+    seen.push({
+      path: new URL(url instanceof Request ? url.url : url.toString()).pathname,
+      auth: new Headers(init?.headers).get('authorization'),
+      body: typeof init?.body === 'string' ? init.body : '',
+    });
+    return answering()(url);
+  };
+}
+
+/** The decide POSTs: `path` starts with `/v1/decide/`. */
+const decides = (seen: readonly Sent[]): Sent[] =>
+  seen.filter((s) => s.path.startsWith('/v1/decide/'));
 
 const refusing: typeof fetch = async (url) =>
   (url instanceof Request ? url.url : url.toString()).endsWith('/health')
@@ -365,7 +395,8 @@ describe('worker', () => {
   });
 });
 
-const ENV_TOKEN = 'env-bearer-0123456789abcdef';
+const SECRET = 'secret-bearer-0123456789';
+const ENV_TOKEN = 'env-bearer-0123456789abc';
 
 describe('worker launcher env', () => {
   it('strips the bearer token and sets LOCAL_DECIDER_AUTOINSTALL only when Install the gateway is on', () => {
@@ -454,6 +485,141 @@ describe('worker launcher env', () => {
   });
 });
 
+describe('worker gateway token', () => {
+  it('sends the stored secret as the bearer, never in the decide body', async () => {
+    const f = fakeOrca();
+    const seen: Sent[] = [];
+    withSecrets(f, { value: SECRET });
+    activateWith(f.orca, {
+      fetch: recordingAnswers(seen),
+      env: {},
+      launch: failLaunch,
+      root: root(),
+    });
+    await settle();
+    await f.hooks[0]?.(event());
+    const posts = decides(seen);
+    assert.ok(posts.length > 0);
+    for (const request of posts) {
+      assert.equal(request.auth, `Bearer ${SECRET}`);
+      assert.equal(request.body.includes(SECRET), false);
+    }
+    assert.ok(seen.filter((s) => s.auth !== null).every((s) => s.auth === `Bearer ${SECRET}`));
+  });
+
+  it('prefers the stored secret over LOCAL_DECIDER_TOKEN', async () => {
+    const f = fakeOrca();
+    const seen: Sent[] = [];
+    withSecrets(f, { value: SECRET });
+    activateWith(f.orca, {
+      fetch: recordingAnswers(seen),
+      env: { LOCAL_DECIDER_TOKEN: ENV_TOKEN },
+      launch: failLaunch,
+      root: root(),
+    });
+    await settle();
+    await f.hooks[0]?.(event());
+    assert.ok(decides(seen).every((s) => s.auth === `Bearer ${SECRET}`));
+  });
+
+  it('falls back to a valid LOCAL_DECIDER_TOKEN outside Orca', async () => {
+    const f = fakeOrca();
+    const seen: Sent[] = [];
+    withSecrets(f, { value: null });
+    activateWith(f.orca, {
+      fetch: recordingAnswers(seen),
+      env: { LOCAL_DECIDER_TOKEN: ENV_TOKEN },
+      launch: failLaunch,
+      root: root(),
+    });
+    await settle();
+    await f.hooks[0]?.(event());
+    assert.ok(decides(seen).every((s) => s.auth === `Bearer ${ENV_TOKEN}`));
+  });
+
+  it('sends no bearer for an invalid LOCAL_DECIDER_TOKEN', async () => {
+    const f = fakeOrca();
+    const seen: Sent[] = [];
+    withSecrets(f, { value: null });
+    activateWith(f.orca, {
+      fetch: recordingAnswers(seen),
+      env: { LOCAL_DECIDER_TOKEN: 'short' },
+      launch: failLaunch,
+      root: root(),
+    });
+    await settle();
+    await f.hooks[0]?.(event());
+    assert.ok(decides(seen).length > 0);
+    assert.ok(seen.every((s) => s.auth === null));
+  });
+
+  it('re-reads the secret when the settings change', async () => {
+    const f = fakeOrca();
+    const seen: Sent[] = [];
+    const store = { value: SECRET };
+    withSecrets(f, store);
+    activateWith(f.orca, {
+      fetch: recordingAnswers(seen),
+      env: {},
+      launch: failLaunch,
+      root: root(),
+    });
+    await settle();
+    store.value = 'rotated-bearer-0123456789';
+    f.changed[0]?.({});
+    await settle();
+    await f.hooks[0]?.(event());
+    assert.equal(decides(seen).at(-1)?.auth, 'Bearer rotated-bearer-0123456789');
+  });
+
+  it('keeps the bearer out of logs, the status, panel state and the launcher env', async () => {
+    const f = fakeOrca();
+    const seen: LaunchOptions[] = [];
+    const launch = async (options: LaunchOptions): Promise<LaunchResult> => {
+      seen.push(options);
+      return { ok: false, status: 'not-installed', message: 'not installed' };
+    };
+    withSecrets(f, { value: SECRET });
+    const rt = activateWith(f.orca, {
+      fetch: offline,
+      env: { LOCAL_DECIDER_TOKEN: ENV_TOKEN },
+      launch,
+      root: root(),
+    });
+    await settle();
+    const statusResult = await f.commands.get(STATUS_COMMAND)?.(undefined);
+    const startResult = await f.commands.get(START_COMMAND)?.(undefined);
+    for (const token of [SECRET, ENV_TOKEN]) {
+      assert.equal(f.logs.join('\n').includes(token), false);
+      assert.equal(String(statusResult).includes(token), false);
+      assert.equal(String(startResult).includes(token), false);
+      assert.equal(JSON.stringify(rt.panelState()).includes(token), false);
+      assert.equal(JSON.stringify(seen.map((o) => o.env)).includes(token), false);
+    }
+    assert.ok(seen.length >= 1);
+  });
+
+  it('does not hold a hook up while the secret store never answers', async () => {
+    const f = fakeOrca();
+    f.orca.host.call = async (method, params) => {
+      f.calls.push({ method, params });
+      if (method === 'secrets.get' || method === 'secrets.protection') return new Promise(() => {});
+      return {};
+    };
+    activateWith(f.orca, { fetch: answering(), env: {}, launch: failLaunch, root: root() });
+    const started = Date.now();
+    await f.hooks[0]?.(event());
+    const send = await f.sendHooks[0]?.({
+      terminalId: 'term-1',
+      text: 'git push --force origin main',
+      enter: true,
+      inputKind: 'driving',
+    });
+    assert.ok(Date.now() - started < 500);
+    assert.match(send?.deny ?? '', /force-push/);
+  });
+});
+
 /** A gateway whose routing policy is in act mode and routes every launch to claude/haiku. */
 const routingAct: typeof fetch = async (url) => {
   const path = url instanceof Request ? url.url : url.toString();
@@ -510,9 +676,9 @@ describe('worker launch routing', () => {
 
   it('backs off after a refused route and shows the gateway as refusing', async () => {
     const f = fakeOrca();
-    let decides = 0;
+    let decisionCalls = 0;
     const refusingRoutes: typeof fetch = async (url, init) => {
-      if (init?.method === 'POST') decides += 1;
+      if (init?.method === 'POST') decisionCalls += 1;
       return routingAct(url).then((r) =>
         init?.method === 'POST' ? new Response('{}', { status: 400 }) : r,
       );
@@ -521,7 +687,7 @@ describe('worker launch routing', () => {
     await settle();
     assert.deepEqual(await f.launchHooks[0]?.(launch, next), envOnly);
     assert.deepEqual(await f.launchHooks[0]?.(launch, next), envOnly);
-    assert.equal(decides, 1);
+    assert.equal(decisionCalls, 1);
     assert.equal(rt.health, 'rejected');
   });
 
