@@ -19,6 +19,7 @@ import {
   type Rejected,
 } from './gateway.ts';
 import { createHookWatch, type HookWatch } from './hook-watch.ts';
+import { hostCalls } from './host-calls.ts';
 import { routableAgent } from './launch-command.ts';
 import { launchGateway, type LaunchResult } from './launcher/launch.ts';
 import { gatewaySocketPathForEnv } from './launcher/socket-path.ts';
@@ -51,7 +52,7 @@ import {
   type StatusState,
 } from './status.ts';
 import { createTurnWatcher, TURN_POLICY, type TurnWatcher } from './turn-outcome.ts';
-import { createWorkspacePaths } from './workspaces.ts';
+import { createWorkspacePaths, type HostCall } from './workspaces.ts';
 import { withWrapperEnv } from './wrapper-env.ts';
 
 export const STATUS_ITEM = 'status';
@@ -141,14 +142,16 @@ class Runtime {
   readonly options: WorkerOptions;
   readonly version: { plugin: string; gateway: string };
   readonly env: NodeJS.ProcessEnv;
+  readonly call: HostCall;
 
   constructor(orca: OrcaWorker, options: WorkerOptions) {
     this.orca = orca;
     this.options = options;
     this.env = options.env ?? process.env;
+    this.call = hostCalls(orca);
     this.version = versions(options.root ?? join(import.meta.dirname, '..'));
     this.client = this.makeClient();
-    const workspaces = createWorkspacePaths((method, params) => orca.host.call(method, params));
+    const workspaces = createWorkspacePaths(this.call);
     this.gate = createGate({
       settings: () => this.settings,
       gateway: () => this.client,
@@ -156,7 +159,7 @@ class Runtime {
       now: options.now ?? Date.now,
       onReply: (reply) => this.onReply(reply),
     });
-    this.agentTerminals = createAgentTerminals((method, params) => orca.host.call(method, params));
+    this.agentTerminals = createAgentTerminals(this.call);
     this.sendGuard = createSendGuard({
       settings: () => this.settings,
       isAgentTerminal: (id) => this.agentTerminals.isAgent(id),
@@ -179,7 +182,7 @@ class Runtime {
       settings: () => this.settings,
       gateway: () => this.client,
       cwdFor: (id, ms) => workspaces.cwdFor(id, ms),
-      call: (method, params) => orca.host.call(method, params),
+      call: this.call,
       now: options.now ?? Date.now,
       ...(options.delay === undefined ? {} : { delay: options.delay }),
       onOutcome: (note) => this.orca.log(`local-decider: ${note}`),
@@ -361,9 +364,10 @@ class Runtime {
 
   showStatus(): void {
     this.postPanel();
-    this.orca.host
-      .call('statusBar.update', statusParams(STATUS_ITEM, this.state(), this.settings.statusBar))
-      .catch(() => {});
+    this.call(
+      'statusBar.update',
+      statusParams(STATUS_ITEM, this.state(), this.settings.statusBar),
+    ).catch(() => {});
   }
 
   async loadSettings(): Promise<void> {
