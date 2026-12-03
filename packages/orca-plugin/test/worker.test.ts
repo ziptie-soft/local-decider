@@ -1,10 +1,15 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, it } from 'node:test';
 
-import type { LaunchOptions, LaunchResult } from '../src/launcher/launch.ts';
+import {
+  launchGateway,
+  type ExecFile,
+  type LaunchOptions,
+  type LaunchResult,
+} from '../src/launcher/launch.ts';
 import type {
   HookContinue,
   LaunchBeforeEvent,
@@ -15,6 +20,7 @@ import type {
   ToolBeforeEvent,
   ToolBeforeResult,
 } from '../src/orca-types.ts';
+import { parseSettings } from '../src/settings.ts';
 import {
   ACT_COMMAND,
   activateWith,
@@ -23,6 +29,7 @@ import {
   START_COMMAND,
   STATUS_COMMAND,
   STATUS_ITEM,
+  launcherEnv,
 } from '../src/worker.ts';
 import { decision, event } from './fixtures.ts';
 
@@ -355,6 +362,95 @@ describe('worker', () => {
     activateWith(f.orca, { fetch: offline, root: root(), env: {}, launch });
     await settle();
     assert.equal(launched, false);
+  });
+});
+
+const ENV_TOKEN = 'env-bearer-0123456789abcdef';
+
+describe('worker launcher env', () => {
+  it('strips the bearer token and sets LOCAL_DECIDER_AUTOINSTALL only when Install the gateway is on', () => {
+    const env = { LOCAL_DECIDER_TOKEN: ENV_TOKEN, LOCAL_DECIDER_AUTOINSTALL: '1', KEEP: 'x' };
+    const before = { ...env };
+    const off = launcherEnv(env, parseSettings({}));
+    const on = launcherEnv(env, parseSettings({ autoInstall: true }));
+    assert.deepEqual(off, { KEEP: 'x' });
+    assert.deepEqual(on, { KEEP: 'x', LOCAL_DECIDER_AUTOINSTALL: '1' });
+    assert.deepEqual(env, before);
+    assert.notEqual(off, env);
+    assert.notEqual(on, env);
+  });
+
+  it('hands the launcher no bearer token, with Install the gateway off or on', async () => {
+    for (const autoInstall of [false, true]) {
+      const f = fakeOrca({ autoInstall });
+      const seen: LaunchOptions[] = [];
+      const launch = async (options: LaunchOptions): Promise<LaunchResult> => {
+        seen.push(options);
+        return { ok: false, status: 'not-installed', message: 'not installed' };
+      };
+      const env = { LOCAL_DECIDER_TOKEN: ENV_TOKEN };
+      activateWith(f.orca, { fetch: offline, root: root(), env, launch });
+      await settle();
+      deactivate();
+      assert.equal(seen.length, 1);
+      assert.equal(seen[0]?.env['LOCAL_DECIDER_TOKEN'], undefined);
+      assert.equal(JSON.stringify(seen[0]?.env).includes(ENV_TOKEN), false);
+      assert.equal(seen[0]?.env['LOCAL_DECIDER_AUTOINSTALL'], autoInstall ? '1' : undefined);
+      assert.deepEqual(env, { LOCAL_DECIDER_TOKEN: ENV_TOKEN });
+    }
+  });
+
+  it('keeps the bearer token out of the gateway ensure child env', async () => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), 'orca-launch-')));
+    try {
+      const cli = join(dir, 'local-decider');
+      writeFileSync(cli, '#!/usr/bin/env node\n');
+      const seen: LaunchOptions[] = [];
+      const f = fakeOrca({ autoInstall: false });
+      const env = {
+        LOCAL_DECIDER_TOKEN: ENV_TOKEN,
+        LOCAL_DECIDER_BIN: cli,
+        LOCAL_DECIDER_HOME: join(dir, 'data'),
+      };
+      const launch = async (options: LaunchOptions): Promise<LaunchResult> => {
+        seen.push(options);
+        return { ok: false, status: 'not-installed', message: 'not installed' };
+      };
+      activateWith(f.orca, { fetch: offline, root: root(), env, launch });
+      await settle();
+      deactivate();
+
+      const children: NodeJS.ProcessEnv[] = [];
+      const exec: ExecFile = async (_file, _args, opts) => {
+        children.push(opts.env);
+        return {
+          stdout: JSON.stringify({
+            listener: 'started',
+            engine: { status: 'degraded', engineState: 'starting', detail: null },
+            message: 'gateway started',
+          }),
+          stderr: '',
+        };
+      };
+      const options = seen[0];
+      assert.ok(options);
+      const result = await launchGateway({
+        ...options,
+        deps: {
+          fetch: offline,
+          nodeReleaseName: 'node',
+          nodeVersion: '24.15.0',
+          execPath: '/trusted/node',
+          execFile: exec,
+        },
+      });
+      assert.equal(children.length, 1, result.message);
+      assert.equal(children[0]?.['LOCAL_DECIDER_TOKEN'], undefined);
+      assert.equal(JSON.stringify(children[0]).includes(ENV_TOKEN), false);
+      assert.equal(children[0]?.['LOCAL_DECIDER_BIN'], cli);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 

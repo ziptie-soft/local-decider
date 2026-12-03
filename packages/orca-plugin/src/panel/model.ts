@@ -91,11 +91,19 @@ export function pickedMode(state: PanelState, picked: PolicyMode | null): Policy
   return state.gatewayMode;
 }
 
-/** What the Offline callout offers: a Start button only for a gateway this machine can start. */
+const REMOTE_START = 'Remote gateways are started on their host.';
+export const INSTALL_HINT =
+  'To let Start install it, turn on Install the gateway in Settings → Plugins → local-decider.';
+
+/**
+ * What the Offline callout offers: a Start button only for a gateway this machine can start, and
+ * a hint when the last start found no gateway and may not install one.
+ */
 export function offlineStart(state: PanelState): { canStart: boolean; note?: string } {
-  return state.control === 'remote'
-    ? { canStart: false, note: 'Remote gateways are started on their host.' }
-    : { canStart: true };
+  if (state.control === 'remote') return { canStart: false, note: REMOTE_START };
+  const missing =
+    state.launch?.startsWith('not-installed:') === true && !state.settings.autoInstall;
+  return missing ? { canStart: true, note: INSTALL_HINT } : { canStart: true };
 }
 
 export function modeLine(mode: PolicyMode | 'unknown'): string {
@@ -190,6 +198,7 @@ export function pluginRows(state: PanelState): Row[] {
     { label: 'When unsure', value: state.askAction },
     { label: 'Decision timeout', value: `${String(state.settings.timeoutMs)} ms` },
     { label: 'Start the gateway', value: on(state.settings.autoStart) },
+    { label: 'Install the gateway', value: on(state.settings.autoInstall) },
     { label: 'Load the model at start-up', value: on(state.settings.preloadModel) },
     { label: 'Routing', value: routingValue(state) },
     { label: 'End of turn', value: turnOutcomeValue(state) },

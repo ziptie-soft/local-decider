@@ -7,6 +7,7 @@ import {
   controlReason,
   gatewayRows,
   healthBadge,
+  INSTALL_HINT,
   modeOptions,
   offlineStart,
   pickedMode,
@@ -29,6 +30,7 @@ function state(over: Partial<PanelState> = {}): PanelState {
     settings: {
       timeoutMs: 1500,
       autoStart: true,
+      autoInstall: false,
       preloadModel: false,
       routing: 'on',
       turnOutcome: 'on',
@@ -52,6 +54,7 @@ function endOfTurn(turnOutcome: 'on' | 'off', over: Partial<PanelState> = {}): s
       settings: {
         timeoutMs: 1500,
         autoStart: true,
+        autoInstall: false,
         preloadModel: false,
         routing: 'on',
         turnOutcome,
@@ -90,6 +93,28 @@ describe('panel model', () => {
     const remote = offlineStart(state({ health: 'offline', control: 'remote' }));
     assert.equal(remote.canStart, false);
     assert.match(remote.note ?? '', /started on their host/);
+  });
+
+  it('hints at Install the gateway after a start found no gateway', () => {
+    const launch =
+      'not-installed: gateway is not installed; run: npm install -g @ziptie-soft/local-decider';
+    assert.deepEqual(offlineStart(state({ health: 'offline', launch })), {
+      canStart: true,
+      note: INSTALL_HINT,
+    });
+    assert.deepEqual(
+      offlineStart(
+        state({
+          health: 'offline',
+          launch,
+          settings: { ...state().settings, autoInstall: true },
+        }),
+      ),
+      { canStart: true },
+    );
+    assert.deepEqual(offlineStart(state({ health: 'offline', launch: 'failed: boom' })), {
+      canStart: true,
+    });
   });
 
   it('selects no mode when it is unknown or control is not ok', () => {
@@ -154,6 +179,10 @@ describe('panel model', () => {
     assert.equal(pluginRows(state()).find((r) => r.label === 'Start the gateway')?.value, 'on');
   });
 
+  it('lists the Install the gateway setting', () => {
+    assert.equal(pluginRows(state()).find((r) => r.label === 'Install the gateway')?.value, 'off');
+  });
+
   it('shows a row only while launched agents have hidden hooks', () => {
     assert.equal(hooksRow({}), undefined);
     assert.equal(hooksRow({ hooksMissing: 1 }), 'not seen from 1 launched agent');
@@ -169,6 +198,7 @@ describe('panel model', () => {
         settings: {
           timeoutMs: 1500,
           autoStart: true,
+          autoInstall: false,
           preloadModel: false,
           routing: 'off',
           turnOutcome: 'on',

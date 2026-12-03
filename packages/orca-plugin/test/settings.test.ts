@@ -13,6 +13,7 @@ describe('parseSettings', () => {
         statusBar: 'sometimes',
         timeoutMs: 5000,
         autoStart: 'no',
+        autoInstall: 'yes',
         preloadModel: 'yes',
         routing: 'maybe',
         turnOutcome: 'sometimes',
@@ -30,6 +31,7 @@ describe('parseSettings', () => {
         gatewayUrl: ' http://127.0.0.1:9000 ',
         timeoutMs: 800,
         autoStart: false,
+        autoInstall: true,
         preloadModel: true,
         routing: 'off',
         turnOutcome: 'off',
@@ -42,6 +44,7 @@ describe('parseSettings', () => {
         defaultEndpoint: false,
         timeoutMs: 800,
         autoStart: false,
+        autoInstall: true,
         preloadModel: true,
         routing: 'off',
         turnOutcome: 'off',
@@ -63,6 +66,10 @@ describe('parseSettings', () => {
   it('defaults preloadModel to false', () => {
     assert.equal(DEFAULT_SETTINGS.preloadModel, false);
     assert.equal(parseSettings({ preloadModel: 1 }).preloadModel, false);
+  });
+
+  it('defaults autoInstall to false', () => {
+    assert.equal(parseSettings({}).autoInstall, false);
   });
 
   it('treats an empty URL as the default endpoint', () => {

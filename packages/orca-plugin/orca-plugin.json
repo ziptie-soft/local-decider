@@ -202,9 +202,16 @@
       {
         "key": "autoStart",
         "title": "Start the gateway",
-        "description": "Start an installed gateway when Orca loads the plugin and it is not running. Set LOCAL_DECIDER_AUTOINSTALL=1 to let it also install one.",
+        "description": "Start an installed gateway when Orca loads the plugin and it is not running. Whether a missing gateway is installed first is the Install the gateway setting.",
         "type": "boolean",
         "default": true
+      },
+      {
+        "key": "autoInstall",
+        "title": "Install the gateway",
+        "description": "When no gateway is installed, let the plugin install the version it pins from registry.npmjs.org, only once that release is 72 hours old and with install scripts off. Off: it shows the npm command to run instead. Read docs/security.md (Automatic install) first.",
+        "type": "boolean",
+        "default": false
       },
       {
         "key": "preloadModel",
