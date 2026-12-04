@@ -221,12 +221,15 @@ function isDefaultEndpoint(options: LaunchOptions): boolean {
   );
 }
 
-function dataDirectory(options: LaunchOptions, deps: LauncherDeps): string {
-  const home = deps.home ?? homedir();
+function dataHome(env: NodeJS.ProcessEnv, home: string): string {
   return (
-    options.env['LOCAL_DECIDER_HOME'] ??
-    join(options.env['XDG_DATA_HOME'] ?? join(home, '.local', 'share'), 'local-decider')
+    env['LOCAL_DECIDER_HOME'] ??
+    join(env['XDG_DATA_HOME'] ?? join(home, '.local', 'share'), 'local-decider')
   );
+}
+
+function dataDirectory(options: LaunchOptions, deps: LauncherDeps): string {
+  return dataHome(options.env, deps.home ?? homedir());
 }
 
 function ensurePrivateDir(path: string, fs: LauncherFs, uid: number): void {
@@ -289,31 +292,48 @@ function readableFile(path: string, fs: LauncherFs): boolean {
   }
 }
 
-function findCli(options: LaunchOptions, data: string, fs: LauncherFs): string | null {
+export interface GatewayCli {
+  readonly path: string;
+  readonly source: 'env' | 'managed' | 'path';
+}
+
+/**
+ * Locate the gateway CLI: LOCAL_DECIDER_BIN, then the managed install, then PATH,
+ * /opt/homebrew/bin and /usr/local/bin.
+ */
+export function findGatewayCli(
+  env: NodeJS.ProcessEnv,
+  pinnedVersion: string,
+  fs: LauncherFs = defaultFs,
+): GatewayCli | null {
   const managed = join(
-    data,
+    dataHome(env, homedir()),
     'gateway',
-    options.pinnedVersion,
+    pinnedVersion,
     'node_modules',
     '@ziptie-soft',
     'local-decider',
     'dist',
     'cli.js',
   );
-  const candidates = [
-    ...(absolutePath(options.env['LOCAL_DECIDER_BIN']) ? [options.env['LOCAL_DECIDER_BIN']] : []),
-    managed,
-    ...pathEntries(options.env).map((entry) => join(entry, 'local-decider')),
+  const bin = env['LOCAL_DECIDER_BIN'];
+  const candidates: { path: string; source: GatewayCli['source'] }[] = [
+    ...(absolutePath(bin) ? [{ path: bin, source: 'env' as const }] : []),
+    { path: managed, source: 'managed' },
+    ...pathEntries(env).map((entry) => ({
+      path: join(entry, 'local-decider'),
+      source: 'path' as const,
+    })),
   ];
   for (const candidate of candidates) {
     let resolved: string;
     try {
-      resolved = fs.realpathSync(candidate);
+      resolved = fs.realpathSync(candidate.path);
     } catch {
       // Keep searching; a dangling or unreadable executable is not an installation.
       continue;
     }
-    if (readableFile(resolved, fs)) return resolved;
+    if (readableFile(resolved, fs)) return { path: resolved, source: candidate.source };
   }
   return null;
 }
@@ -752,6 +772,11 @@ interface PreparedGateway {
   readonly runDir: string;
 }
 
+function launchCli(options: LaunchOptions, data: string, fs: LauncherFs): string | null {
+  const env = { ...options.env, LOCAL_DECIDER_HOME: data };
+  return findGatewayCli(env, options.pinnedVersion, fs)?.path ?? null;
+}
+
 async function prepareGateway(
   options: LaunchOptions,
   paths: DataPaths,
@@ -759,7 +784,7 @@ async function prepareGateway(
   deps: LauncherDeps,
   run: ExecFile,
 ): Promise<PreparedGateway | LaunchResult> {
-  let cli = findCli(options, paths.data, fs);
+  let cli = launchCli(options, paths.data, fs);
   let node: string | null = null;
   if (cli === null && options.env['LOCAL_DECIDER_AUTOINSTALL'] === '1') {
     node = await findNode(options, paths.run, run, deps);
@@ -773,7 +798,7 @@ async function prepareGateway(
     }
     const installed = await installGateway(options, paths, node, fs, run, deps);
     if (installed !== null) return installed;
-    cli = findCli(options, paths.data, fs);
+    cli = launchCli(options, paths.data, fs);
   }
   if (cli === null) return manualInstall(options);
   node ??= await findNode(options, paths.run, run, deps);

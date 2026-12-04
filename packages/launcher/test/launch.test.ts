@@ -14,7 +14,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, it } from 'node:test';
 
-import { isLoopbackUrl, launchGateway, type ExecFile } from '../src/launch.ts';
+import { findGatewayCli, isLoopbackUrl, launchGateway, type ExecFile } from '../src/launch.ts';
 
 const roots: string[] = [];
 
@@ -440,6 +440,56 @@ describe('launchGateway', () => {
         ),
       ).version,
       '3.2.0',
+    );
+  });
+});
+
+describe('findGatewayCli', () => {
+  const script = '#!/usr/bin/env node\n';
+
+  it('finds the CLI from LOCAL_DECIDER_BIN', () => {
+    const root = tempRoot();
+    const cli = join(root, 'cli');
+    writeFileSync(cli, script);
+    assert.deepEqual(findGatewayCli({ LOCAL_DECIDER_BIN: cli, PATH: '' }, '3.2.0'), {
+      path: cli,
+      source: 'env',
+    });
+  });
+
+  it('finds the managed install', () => {
+    const root = tempRoot();
+    const dir = join(
+      root,
+      'data',
+      'gateway',
+      '3.2.0',
+      'node_modules',
+      '@ziptie-soft',
+      'local-decider',
+      'dist',
+    );
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'cli.js'), '');
+    assert.deepEqual(
+      findGatewayCli({ LOCAL_DECIDER_HOME: join(root, 'data'), PATH: '' }, '3.2.0'),
+      { path: join(dir, 'cli.js'), source: 'managed' },
+    );
+  });
+
+  it('finds the CLI on PATH and returns null when absent', () => {
+    const root = tempRoot();
+    const bin = join(root, 'bin');
+    mkdirSync(bin);
+    writeFileSync(join(bin, 'local-decider'), script);
+    const env = { LOCAL_DECIDER_HOME: join(root, 'data'), PATH: bin };
+    assert.deepEqual(findGatewayCli(env, '3.2.0'), {
+      path: join(bin, 'local-decider'),
+      source: 'path',
+    });
+    assert.equal(
+      findGatewayCli({ ...env, PATH: join(root, 'none') }, '3.2.0')?.source === 'path',
+      false,
     );
   });
 });
