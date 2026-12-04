@@ -26,6 +26,7 @@ export const PANEL_REQUESTS = {
   preset: 'ld.preset',
   defaultModel: 'ld.default-model',
   lifecycle: 'ld.lifecycle',
+  modelFile: 'ld.model-file',
   policyModel: 'ld.policy-model',
   stats: 'ld.stats',
   recent: 'ld.recent',
@@ -229,6 +230,13 @@ export interface LifecycleInput {
   readonly minutes: number | null;
 }
 
+/** `ld.model-file` input: download or remove one catalog model; the worker checks the catalog. */
+export interface ModelFileInput {
+  readonly action: 'download' | 'remove';
+  readonly engine: string;
+  readonly model: string;
+}
+
 export interface EngineInput {
   readonly action: 'load' | 'unload';
 }
@@ -308,6 +316,17 @@ export function isLifecycleInput(x: unknown): x is LifecycleInput {
   return (
     minutes === null ||
     (typeof minutes === 'number' && Number.isInteger(minutes) && minutes >= 1 && minutes <= 1440)
+  );
+}
+
+/** Exactly an action, an engine and a model id. */
+export function isModelFileInput(x: unknown): x is ModelFileInput {
+  return (
+    isRecord(x) &&
+    Object.keys(x).length === 3 &&
+    (x['action'] === 'download' || x['action'] === 'remove') &&
+    isModelText(x['engine']) &&
+    isModelText(x['model'])
   );
 }
 

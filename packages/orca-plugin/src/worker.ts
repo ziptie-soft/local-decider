@@ -44,6 +44,7 @@ import {
   type DefaultModelInput,
   type EngineInput,
   type LifecycleInput,
+  type ModelFileInput,
   type ModelsView,
   type PresetInput,
   type PresetResult,
@@ -103,6 +104,8 @@ const RECENT_MIN_GAP_MS = 5_000;
 const MODELS_TTL_MS = 10_000;
 const MODELS_DOWNLOAD_TTL_MS = 2_000;
 const MODELS_TIMEOUT_MS = 3_000;
+const DOWNLOAD_START_TIMEOUT_MS = 10_000;
+const REMOVE_TIMEOUT_MS = 90_000;
 const AUTO_NOTICE =
   'Automatic selection is on: the gateway picks the best model for this computer.';
 /** The idle minutes sent with `eager` when the gateway reports none. */
@@ -566,6 +569,31 @@ class Runtime {
     };
   }
 
+  /** `ld.model-file`: start a download, or remove a downloaded model that is not the active one. */
+  async applyModelFile(input: ModelFileInput): Promise<ActionResult> {
+    const view = await this.models(true);
+    if ('unavailable' in view) return { ok: false, message: view.unavailable };
+    const row = view.models.find((m) => m.engine === input.engine && m.id === input.model);
+    if (row === undefined) return { ok: false, message: `${input.model} is not in the catalog` };
+    if (input.action === 'download') {
+      if (row.installed) return { ok: false, message: `${row.label} is already downloaded` };
+      const result = await this.client.modelDownload(row.engine, row.id, DOWNLOAD_START_TIMEOUT_MS);
+      this.modelsCache = undefined;
+      return result.ok
+        ? { ok: true, message: `Downloading ${row.label}…` }
+        : { ok: false, message: result.message };
+    }
+    if (!row.installed) return { ok: false, message: `${row.label} is not downloaded` };
+    if (view.active?.engine === row.engine && view.active.model === row.id) {
+      return { ok: false, message: `${row.label} is the model in use; choose another first` };
+    }
+    const result = await this.client.modelRemove(row.engine, row.id, REMOVE_TIMEOUT_MS);
+    this.modelsCache = undefined;
+    return result.ok
+      ? { ok: true, message: `Removed ${row.label}.` }
+      : { ok: false, message: result.message };
+  }
+
   /** `ld.models`: the gateway's models, cached for 10 s (2 s while a download runs). */
   async models(force = false): Promise<ModelsView | Unavailable> {
     const control = this.client.control();
@@ -834,6 +862,7 @@ export function activateWith(orca: OrcaWorker, options: WorkerOptions = {}): Run
       applyPreset: (input) => rt.applyPreset(input),
       applyDefaultModel: (input) => rt.applyDefaultModel(input),
       applyLifecycle: (input) => rt.applyLifecycle(input),
+      applyModelFile: (input) => rt.applyModelFile(input),
       applyPolicyModel: (input) => rt.applyPolicyModel(input),
       token: () => rt.reloadToken(),
       stats: () => rt.stats(),

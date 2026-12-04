@@ -1225,7 +1225,9 @@ function enginesGateway(reads: string[], posts: string[] = []): typeof fetch {
     const path = url instanceof Request ? url.url : String(url);
     if (
       init?.method === 'POST' &&
-      /\/v1\/(engine(\/mode|\/lifecycle)?|policies\/[\w-]+\/selection|routing\/presets)$/.test(path)
+      /\/v1\/(engine(\/mode|\/lifecycle)?|models\/(download|remove)|policies\/[\w-]+\/selection|routing\/presets)$/.test(
+        path,
+      )
     ) {
       posts.push(`${path.split('/v1')[1]} ${typeof init.body === 'string' ? init.body : ''}`);
       return new Response('{}');
@@ -1255,7 +1257,9 @@ function enginesGateway(reads: string[], posts: string[] = []): typeof fetch {
           models: [
             { engine: 'e', id: 'm', label: 'M', installed: true, fits: true },
             { engine: 'e', id: 'big', label: 'Big', installed: true, fits: false },
+            { engine: 'e', id: 'new', label: 'New', installed: false, fits: true },
           ],
+          active: { engine: 'e', model: 'm', label: 'M' },
           switchable: true,
         }),
       );
@@ -1316,7 +1320,7 @@ describe('worker models', () => {
     });
     await settle();
     const first = await rt.models();
-    assert.deepEqual('models' in first ? first.models.map((m) => m.id) : [], ['m', 'big']);
+    assert.deepEqual('models' in first ? first.models.map((m) => m.id) : [], ['m', 'big', 'new']);
     clock.t += 9_000;
     await rt.models();
     assert.equal(reads.length, 1);
@@ -1373,6 +1377,45 @@ describe('worker default model', () => {
     const auto = await rt.applyDefaultModel({ auto: true });
     assert.equal(auto.ok, true);
     assert.deepEqual(posts, ['/engine {"engine":"e","model":"m"}', '/engine/mode {"mode":"auto"}']);
+  });
+});
+
+describe('worker model files', () => {
+  it('refuses to remove the active model', async () => {
+    const posts: string[] = [];
+    const rt = await startedRuntime(posts);
+    const active = await rt.applyModelFile({ action: 'remove', engine: 'e', model: 'm' });
+    assert.equal(active.ok, false);
+    assert.equal(
+      (await rt.applyModelFile({ action: 'remove', engine: 'e', model: 'new' })).ok,
+      false,
+    );
+    assert.equal(
+      (await rt.applyModelFile({ action: 'download', engine: 'e', model: 'm' })).ok,
+      false,
+    );
+    assert.equal(
+      (await rt.applyModelFile({ action: 'download', engine: 'e', model: 'x' })).ok,
+      false,
+    );
+    assert.equal(posts.length, 0);
+  });
+
+  it('downloads a missing model and removes an idle one', async () => {
+    const posts: string[] = [];
+    const rt = await startedRuntime(posts);
+    assert.deepEqual(await rt.applyModelFile({ action: 'download', engine: 'e', model: 'new' }), {
+      ok: true,
+      message: 'Downloading New…',
+    });
+    assert.deepEqual(await rt.applyModelFile({ action: 'remove', engine: 'e', model: 'big' }), {
+      ok: true,
+      message: 'Removed Big.',
+    });
+    assert.deepEqual(posts, [
+      '/models/download {"engine":"e","model":"new"}',
+      '/models/remove {"engine":"e","model":"big"}',
+    ]);
   });
 });
 

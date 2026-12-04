@@ -103,6 +103,10 @@ export interface GatewayClient {
     idleUnloadMinutes: number,
     timeoutMs: number,
   ): Promise<ControlResult>;
+  /** `POST /v1/models/download`: start downloading a catalog model. Gateway-wide; needs control. */
+  modelDownload(engine: string, model: string, timeoutMs: number): Promise<ControlResult>;
+  /** `POST /v1/models/remove`: delete a downloaded model. Gateway-wide; needs control. */
+  modelRemove(engine: string, model: string, timeoutMs: number): Promise<ControlResult>;
   /** `GET /v1/stats?days= (plus `&hours=` for a rolling window): the rows, or null. */
   stats(days: number, timeoutMs: number, hours?: number): Promise<unknown[] | null>;
   /** Whether control calls can be sent: `remote` URLs never get the control token. */
@@ -344,6 +348,12 @@ export function createGatewayClient(options: ClientOptions): GatewayClient {
     },
     engineLifecycle(lifecycle, idleUnloadMinutes, timeoutMs) {
       return controlPost('/v1/engine/lifecycle', { lifecycle, idleUnloadMinutes }, timeoutMs);
+    },
+    modelDownload(engine, model, timeoutMs) {
+      return controlPost('/v1/models/download', { engine, model }, timeoutMs);
+    },
+    modelRemove(engine, model, timeoutMs) {
+      return controlPost('/v1/models/remove', { engine, model }, timeoutMs);
     },
     async stats(days, timeoutMs, hours) {
       const window = hours === undefined ? '' : `&hours=${Math.trunc(hours)}`;

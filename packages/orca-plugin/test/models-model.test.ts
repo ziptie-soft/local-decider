@@ -3,9 +3,13 @@ import { describe, it } from 'node:test';
 
 import type { ModelsView } from '../src/panel-protocol.ts';
 import {
+  canDownload,
+  canRemove,
   canUseAsDefault,
   canUseAutomatic,
   defaultModelItems,
+  downloadBars,
+  hasRunningDownload,
   formatSize,
   idleMinutes,
   idleOptions,
@@ -170,5 +174,40 @@ describe('idle unload', () => {
   it('turns a value into minutes', () => {
     assert.equal(idleMinutes('never'), null);
     assert.equal(idleMinutes('240'), 240);
+  });
+});
+
+describe('model files', () => {
+  it('downloads what is missing and removes what is idle', () => {
+    const v = view();
+    const [kev, two, fresh] = v.models;
+    assert.equal(canDownload(v, fresh), true);
+    assert.equal(canDownload(v, two), false);
+    assert.equal(canDownload(v, undefined), false);
+    assert.equal(canRemove(v, kev), false);
+    assert.equal(canRemove(v, two), true);
+    assert.equal(canRemove(v, fresh), false);
+  });
+
+  it('draws a bar per running download and blocks a second download', () => {
+    const v = view({
+      downloads: [
+        { engine: 'llama', model: 'new', state: 'running', progress: 0.256, error: null },
+        { engine: 'llama', model: 'big', state: 'failed', progress: null, error: 'x' },
+      ],
+    });
+    assert.deepEqual(downloadBars(v), [{ key: 'llama/new', label: 'Downloading New', value: 26 }]);
+    assert.equal(canDownload(v, v.models[2]), false);
+    assert.equal(hasRunningDownload(v), true);
+    assert.equal(hasRunningDownload(view()), false);
+    assert.equal(hasRunningDownload(null), false);
+    assert.equal(hasRunningDownload({ unavailable: 'no' }), false);
+  });
+
+  it('leaves the bar unset when progress is unknown', () => {
+    const v = view({
+      downloads: [{ engine: 'llama', model: 'new', state: 'running', progress: null, error: null }],
+    });
+    assert.deepEqual(downloadBars(v), [{ key: 'llama/new', label: 'Downloading New' }]);
   });
 });

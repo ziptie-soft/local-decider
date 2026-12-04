@@ -29,7 +29,9 @@ import { PANEL_CHANGED, PANEL_REQUESTS, type PanelState } from '../panel-protoco
 import {
   busyAtom,
   GUIDE_URL,
+  loadModels,
   loadRecent,
+  modelsAtom,
   loadTabData,
   noticeAtom,
   refreshState,
@@ -39,11 +41,13 @@ import {
 } from './actions.ts';
 import DecisionsTab from './decisions-tab.tsx';
 import { healthBadge, offlineStart } from './model.ts';
+import { hasRunningDownload } from './models-model.ts';
 import ModelsTab from './models-tab.tsx';
 import OverviewTab from './overview-tab.tsx';
 import PluginTab from './plugin-tab.tsx';
 
 const RECENT_REFRESH_MS = 60_000;
+const DOWNLOAD_POLL_MS = 2_000;
 
 export function setup(ctx: PanelContext): void {
   ctx.subscriptions.push(plugin.on(PANEL_CHANGED, (payload) => set(stateAtom, payload as never)));
@@ -53,7 +57,17 @@ export function setup(ctx: PanelContext): void {
   const timer = setInterval(() => {
     if (read(ctx.visible)) void loadRecent(false);
   }, RECENT_REFRESH_MS);
-  ctx.subscriptions.push({ dispose: () => clearInterval(timer) });
+  const downloads = setInterval(() => {
+    if (read(ctx.visible) && read(tabAtom) === 'models' && hasRunningDownload(read(modelsAtom))) {
+      void loadModels(true);
+    }
+  }, DOWNLOAD_POLL_MS);
+  ctx.subscriptions.push({
+    dispose: () => {
+      clearInterval(timer);
+      clearInterval(downloads);
+    },
+  });
 }
 
 function Header(props: { state: PanelState; busy: boolean }): OrcaNode {

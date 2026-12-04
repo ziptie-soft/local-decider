@@ -5,6 +5,7 @@ import {
   Card,
   KeyValue,
   Link,
+  Progress,
   read,
   Row,
   Select,
@@ -16,6 +17,7 @@ import {
   type OrcaNode,
 } from 'orca';
 
+import type { ModelRow } from '../core/engine-summary.ts';
 import { PANEL_REQUESTS, type ActionResult, type ModelsView } from '../panel-protocol.ts';
 import {
   ask,
@@ -27,6 +29,8 @@ import {
   run,
 } from './actions.ts';
 import {
+  canDownload,
+  canRemove,
   canUseAsDefault,
   canUseAutomatic,
   idleMinutes,
@@ -34,6 +38,7 @@ import {
   idleValue,
   IDLE_HINT,
   defaultModelItems,
+  downloadBars,
   isUnavailable,
   MODELS_DESCRIPTION,
   MODELS_URL,
@@ -97,6 +102,45 @@ function ChooseButtons(props: { view: ModelsView }): OrcaNode {
   );
 }
 
+function changeFile(action: 'download' | 'remove', row: ModelRow): Promise<void> {
+  return run('model-file', async () => {
+    const input = { action, engine: row.engine, model: row.id };
+    set(noticeAtom, (await ask(PANEL_REQUESTS.modelFile, input)) as ActionResult);
+    await loadModels(true);
+  });
+}
+
+function FileButtons(props: { view: ModelsView }): OrcaNode {
+  const { view } = props;
+  const busy = read(busyAtom) !== null;
+  const row = selectedModel(view, read(modelSelectedAtom));
+  return (
+    <Stack gap="sm">
+      {downloadBars(view).map((bar) => (
+        <Progress
+          key={bar.key}
+          label={bar.label}
+          {...(bar.value === undefined ? {} : { value: bar.value })}
+        />
+      ))}
+      <Row gap="sm">
+        <Button
+          disabled={busy || !canDownload(view, row)}
+          onPress={() => (canDownload(view, row) ? changeFile('download', row) : undefined)}
+        >
+          Download
+        </Button>
+        <Button
+          disabled={busy || !canRemove(view, row)}
+          onPress={() => (canRemove(view, row) ? changeFile('remove', row) : undefined)}
+        >
+          Remove
+        </Button>
+      </Row>
+    </Stack>
+  );
+}
+
 function setIdle(value: string): Promise<void> {
   return run('lifecycle', async () => {
     set(
@@ -140,6 +184,7 @@ export default function ModelsTab(): OrcaNode {
         <Stack gap="sm">
           <ModelsTable view={answer} />
           <ChooseButtons view={answer} />
+          <FileButtons view={answer} />
         </Stack>
       </Card>
       <Link onPress={() => shell.openExternal(MODELS_URL)}>What are these models?</Link>

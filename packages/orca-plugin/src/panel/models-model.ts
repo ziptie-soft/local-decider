@@ -2,7 +2,7 @@
  * The Models tab's view model: pure functions from the gateway's model list to the rows it draws.
  * No `orca` import, so node --test covers it.
  */
-import type { ModelRow } from '../core/engine-summary.ts';
+import type { DownloadRow, ModelRow } from '../core/engine-summary.ts';
 import type { ModelsView, Unavailable } from '../panel-protocol.ts';
 
 export const MODELS_URL = 'https://github.com/ziptie-soft/local-decider/blob/master/docs/models.md';
@@ -111,6 +111,53 @@ export function canUseAsDefault(view: ModelsView, row: ModelRow | undefined): ro
 /** Whether "Use automatic" applies: the gateway can switch and a model was picked by hand. */
 export function canUseAutomatic(view: ModelsView): boolean {
   return view.switchable && view.active?.selectionMode === 'manual';
+}
+
+/** Whether "Download" applies: the model is not on disk and is not downloading now. */
+export function canDownload(view: ModelsView, row: ModelRow | undefined): row is ModelRow {
+  return row !== undefined && !row.installed && !downloadOf(view, row, 'running');
+}
+
+/** Whether "Remove" applies: the model is on disk and is not the one in use. */
+export function canRemove(view: ModelsView, row: ModelRow | undefined): row is ModelRow {
+  return row !== undefined && row.installed && !inUse(view, row);
+}
+
+function downloadOf(
+  view: ModelsView,
+  row: ModelRow,
+  state: DownloadRow['state'],
+): DownloadRow | undefined {
+  return view.downloads.find(
+    (d) => d.engine === row.engine && d.model === row.id && d.state === state,
+  );
+}
+
+/** Whether any download is running, so the tab keeps polling. */
+export function hasRunningDownload(answer: ModelsAnswer | null): boolean {
+  return (
+    answer !== null && !isUnavailable(answer) && answer.downloads.some((d) => d.state === 'running')
+  );
+}
+
+export interface DownloadBar {
+  readonly key: string;
+  readonly label: string;
+  /** 0 to 100, or undefined while the gateway reports none. */
+  readonly value?: number;
+}
+
+/** One bar per running download: "Downloading <label>". */
+export function downloadBars(view: ModelsView): readonly DownloadBar[] {
+  return view.downloads
+    .filter((d) => d.state === 'running')
+    .map((d) => {
+      const row = view.models.find((m) => m.engine === d.engine && m.id === d.model);
+      const bar = { key: `${d.engine}/${d.model}`, label: `Downloading ${row?.label ?? d.model}` };
+      return d.progress === null
+        ? bar
+        : { ...bar, value: Math.round(Math.min(1, Math.max(0, d.progress)) * 100) };
+    });
 }
 
 export const NOT_SWITCHABLE_NOTE =

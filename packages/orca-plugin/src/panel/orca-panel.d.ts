@@ -121,6 +121,12 @@ declare module 'orca' {
     maxHeight?: 'sm' | 'md' | 'lg' | 'none';
     onSelectionChange?: (selection: { keys: string[] }) => void;
   }): OrcaNode;
+  export function Progress(props: {
+    key?: string;
+    label: string;
+    labelHidden?: boolean;
+    value?: number;
+  }): OrcaNode;
   export function Collapsible(props: Children & { title: string }): OrcaNode;
   export function Code(props: Children & { block?: boolean }): OrcaNode;
   export function Link(props: Children & { onPress?: () => unknown }): OrcaNode;

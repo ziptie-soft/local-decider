@@ -309,6 +309,15 @@ export default defineCheck({
     }),
     persisted: { plugin: { tab: 'models' } },
   },
+  'models downloading': {
+    ...answering(healthy, recent(412, 9, 3), {
+      ...modelsView,
+      downloads: [
+        { engine: 'llama-cpp', model: 'qwen-4b', state: 'running', progress: 0.42, error: null },
+      ],
+    }),
+    persisted: { plugin: { tab: 'models' } },
+  },
   'models remote': {
     ...answering(remote, recent(412, 9, 3), {
       unavailable: 'Needs a local gateway: run the local-decider CLI on the gateway host.',
