@@ -15,6 +15,11 @@ declare module 'orca' {
     readonly __value?: T;
   }
   export function atom<T>(initial: T): Atom<T>;
+  export function atom<T>(
+    key: string,
+    initial: T,
+    options?: { persist?: 'plugin' | 'workspace' },
+  ): Atom<T>;
   export function read<T>(a: Atom<T>): T;
   export function set<T>(a: Atom<T>, value: T): void;
   export function update<T>(a: Atom<T>, updater: (previous: T) => T): void;
@@ -74,6 +79,17 @@ declare module 'orca' {
     disabled?: boolean;
     onChange?: (value: string) => void;
   }): OrcaNode;
+  export function Tabs(
+    props: Children & {
+      label: string;
+      value?: string;
+      defaultValue?: string;
+      onChange?: (value: string) => void;
+    },
+  ): OrcaNode;
+  export function Tab(
+    props: Children & { value: string; label: string; icon?: IconName; disabled?: boolean },
+  ): OrcaNode;
   export function Collapsible(props: Children & { title: string }): OrcaNode;
   export function Code(props: Children & { block?: boolean }): OrcaNode;
   export function Link(props: Children & { onPress?: () => unknown }): OrcaNode;

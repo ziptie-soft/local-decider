@@ -83,7 +83,11 @@ function answering(
 }
 
 export default defineCheck({
-  healthy: answering(healthy, recent(412, 9, 3)),
-  shadow: answering(shadow, recent(57, 4, 0)),
-  offline: answering(offline, null),
+  'healthy': answering(healthy, recent(412, 9, 3)),
+  'shadow': answering(shadow, recent(57, 4, 0)),
+  'offline': answering(offline, null),
+  'plugin tab': {
+    ...answering(healthy, recent(412, 9, 3)),
+    persisted: { plugin: { tab: 'plugin' } },
+  },
 });

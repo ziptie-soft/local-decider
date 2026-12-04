@@ -22,7 +22,7 @@ describe('plugin sources', () => {
       for (const match of source.matchAll(/\b(?:from|import)\s+'([^'.][^']*)'/g)) {
         const specifier = match[1] ?? '';
         // The panel is transpiled by Orca, which supplies the `orca` module (and its JSX runtime).
-        const panel = file.startsWith(join(root, 'src', 'panel')) && file.endsWith('.tsx');
+        const panel = file.startsWith(join(root, 'src', 'panel')) && !file.endsWith('.check.ts');
         const orca = specifier === 'orca' || specifier === 'orca/jsx-runtime';
         // Check scenarios run only under `orca plugin check`, which supplies `orca/testing`.
         const check = file.endsWith('.check.ts') && specifier === 'orca/testing';
