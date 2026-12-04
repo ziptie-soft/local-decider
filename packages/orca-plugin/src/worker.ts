@@ -8,6 +8,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { createAgentTerminals, type AgentTerminals } from './agent-terminals.ts';
+import { modeOf, type PolicyRow } from './core/policy-list.ts';
 import { createGate, type Gate } from './gate.ts';
 import { readGatewayToken, tokenFromEnv, type GatewayToken } from './gateway-token.ts';
 import {
@@ -184,6 +185,8 @@ export function launcherEnv(env: NodeJS.ProcessEnv, settings: Settings): NodeJS.
 class Runtime {
   settings: Settings = DEFAULT_SETTINGS;
   health: Health = 'unknown';
+  /** The rows of the last `GET /v1/policies`; empty when it failed or the gateway is down. */
+  policies: readonly PolicyRow[] = [];
   gatewayMode: PolicyMode | 'unknown' = 'unknown';
   routingMode: PolicyMode | 'unknown' = 'unknown';
   turnOutcomeMode: PolicyMode | 'unknown' = 'unknown';
@@ -520,11 +523,10 @@ class Runtime {
     this.gateway = gateway ?? undefined;
     this.health = polledHealth(healthOf(gateway?.status ?? null), this.health);
     if (gateway !== null) {
-      [this.gatewayMode, this.routingMode, this.turnOutcomeMode] = await Promise.all([
-        this.client.policyMode(POLICY, HEALTH_TIMEOUT_MS),
-        this.client.policyMode(ROUTING_POLICY, HEALTH_TIMEOUT_MS),
-        this.client.policyMode(TURN_POLICY, HEALTH_TIMEOUT_MS),
-      ]);
+      this.policies = (await this.client.policies(HEALTH_TIMEOUT_MS)) ?? [];
+      this.gatewayMode = modeOf(this.policies, POLICY);
+      this.routingMode = modeOf(this.policies, ROUTING_POLICY);
+      this.turnOutcomeMode = modeOf(this.policies, TURN_POLICY);
     }
     if (this.health !== 'offline') this.gate.reset();
     this.showStatus();

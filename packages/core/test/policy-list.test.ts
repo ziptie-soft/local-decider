@@ -1,0 +1,47 @@
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+
+import { modeOf, parsePolicyList } from '../src/policy-list.ts';
+
+describe('parsePolicyList', () => {
+  it('reads ids and modes and ignores other fields', () => {
+    const rows = parsePolicyList([
+      { id: 'command-risk', mode: 'act', model: 'x' },
+      { id: 'routing', mode: 'shadow' },
+    ]);
+    assert.deepEqual(rows, [
+      { id: 'command-risk', mode: 'act' },
+      { id: 'routing', mode: 'shadow' },
+    ]);
+  });
+
+  it('skips bad rows and maps an unknown mode to unknown', () => {
+    const rows = parsePolicyList([
+      null,
+      'text',
+      { mode: 'act' },
+      { id: 7, mode: 'act' },
+      { id: 'a', mode: 'bogus' },
+      { id: 'b' },
+      { id: 'c', mode: 'off' },
+    ]);
+    assert.deepEqual(rows, [
+      { id: 'a', mode: 'unknown' },
+      { id: 'b', mode: 'unknown' },
+      { id: 'c', mode: 'off' },
+    ]);
+  });
+
+  it('gives no rows for a body that is not a list', () => {
+    assert.deepEqual(parsePolicyList({ id: 'command-risk', mode: 'act' }), []);
+    assert.deepEqual(parsePolicyList(undefined), []);
+  });
+});
+
+describe('modeOf', () => {
+  it('finds a mode and falls back to unknown', () => {
+    const rows = parsePolicyList([{ id: 'routing', mode: 'act' }]);
+    assert.equal(modeOf(rows, 'routing'), 'act');
+    assert.equal(modeOf(rows, 'turn-outcome'), 'unknown');
+  });
+});

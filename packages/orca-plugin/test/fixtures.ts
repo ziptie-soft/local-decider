@@ -40,8 +40,8 @@ export function fakeGateway(reply: DecideReply): GatewayClient & {
     async health() {
       return reply === null ? null : { status: 'ok' };
     },
-    async policyMode() {
-      return 'unknown';
+    async policies() {
+      return [];
     },
     async setPolicyMode() {
       return { ok: false, message: 'not available' };

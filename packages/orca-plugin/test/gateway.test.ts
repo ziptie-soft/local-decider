@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
+import { modeOf as policyModeOf } from '../src/core/policy-list.ts';
 import { createGatewayClient, type ControlResult, type GatewayClient } from '../src/gateway.ts';
 import { decision } from './fixtures.ts';
 
@@ -135,6 +136,10 @@ function recording(status: number, body: unknown): { f: typeof fetch; reqs: Requ
   return { f, reqs };
 }
 
+const refusing: typeof fetch = async () => {
+  throw new Error('refused');
+};
+
 function controlClient(
   url: string,
   f: typeof fetch,
@@ -151,7 +156,9 @@ function controlClient(
 }
 
 function modeOf(status: number, body: unknown): Promise<unknown> {
-  return client('http://127.0.0.1:1', fetchReturning(status, body)).policyMode('command-risk', 100);
+  return client('http://127.0.0.1:1', fetchReturning(status, body))
+    .policies(100)
+    .then((rows) => (rows === null ? 'unreachable' : policyModeOf(rows, 'command-risk')));
 }
 
 function loadWith(status: number, body: unknown): Promise<ControlResult> {
@@ -189,6 +196,25 @@ describe('gateway client reads and control', () => {
     assert.equal(await modeOf(200, [{ id: 'command-risk', mode: 'bogus' }]), 'unknown');
     assert.equal(await modeOf(200, { id: 'command-risk' }), 'unknown');
     assert.equal(await modeOf(500, []), 'unknown');
+  });
+
+  it('policies() is one GET', async () => {
+    const { f, reqs } = recording(200, [
+      { id: 'command-risk', mode: 'act' },
+      { id: 'routing', mode: 'shadow' },
+    ]);
+    const rows = await client('http://127.0.0.1:8765', f).policies(100);
+    assert.equal(reqs.length, 1);
+    assert.equal(reqs[0]?.method, 'GET');
+    assert.equal(reqs[0]?.url, 'http://127.0.0.1:8765/v1/policies');
+    assert.deepEqual(rows, [
+      { id: 'command-risk', mode: 'act' },
+      { id: 'routing', mode: 'shadow' },
+    ]);
+  });
+
+  it('policies() is null when the gateway is unreachable', async () => {
+    assert.equal(await client('http://127.0.0.1:1', refusing).policies(100), null);
   });
 
   it('sends the control token to a loopback gateway', async () => {
