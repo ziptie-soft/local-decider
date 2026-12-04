@@ -85,6 +85,7 @@ function precedentLog(records: LogRecord[] = []): PrecedentLog {
       windows.push(days);
       return records;
     },
+    iterateSince: () => records,
     readRecent: (days) => {
       windows.push(days);
       return records;
