@@ -40,11 +40,11 @@ function inUse(view: ModelsView, row: ModelRow): boolean {
   return active !== null && active.engine === row.engine && active.model === row.id;
 }
 
-/** The State column: "In use", "Downloaded", "Not downloaded" or "Too big for this machine". */
+/** The State column, short enough for a narrow panel: "In use", "Downloaded", "Not on disk" or "Too big". */
 export function modelState(view: ModelsView, row: ModelRow): string {
   if (inUse(view, row)) return 'In use';
-  if (!row.fits) return 'Too big for this machine';
-  return row.installed ? 'Downloaded' : 'Not downloaded';
+  if (!row.fits) return 'Too big';
+  return row.installed ? 'Downloaded' : 'Not on disk';
 }
 
 export interface ModelTableRow {

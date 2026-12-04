@@ -58,10 +58,10 @@ export function canRun(view: BenchmarkView): boolean {
 }
 
 export const BENCHMARK_COLUMNS = [
-  { key: 'model', label: 'Model' },
-  { key: 'runtime', label: 'Runtime', hideBelow: 'sm' },
-  { key: 'format', label: 'Format', hideBelow: 'sm' },
-  { key: 'typical', label: 'Typical (ms)', align: 'end' },
+  { key: 'model', label: 'Model', minWidth: 'md' },
+  { key: 'runtime', label: 'Runtime', hideBelow: 'md' },
+  { key: 'format', label: 'Format', hideBelow: 'md' },
+  { key: 'typical', label: 'Typical (ms)', align: 'end', width: 'sm' },
 ] as const;
 
 function targetKey(target: BenchmarkTarget): string {
