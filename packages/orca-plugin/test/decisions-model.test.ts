@@ -172,7 +172,7 @@ describe('policy model rows', () => {
 
   it('lists the default and the installed models that fit', () => {
     assert.deepEqual(policyModelOptions(view, null), [
-      { value: 'default', label: 'Default model (Kev)' },
+      { value: 'default', label: 'Default: Kev' },
       { value: 'e/a', label: 'A · 1.5 GB' },
     ]);
   });

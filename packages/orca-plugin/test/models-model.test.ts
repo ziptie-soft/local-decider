@@ -89,7 +89,7 @@ describe('models model', () => {
     const v = view();
     assert.deepEqual(
       v.models.map((row) => modelState(v, row)),
-      ['In use', 'Downloaded', 'Not downloaded', 'Too big for this machine'],
+      ['In use', 'Downloaded', 'Not on disk', 'Too big'],
     );
   });
 

@@ -133,7 +133,7 @@ export function policyModelOptions(
     current === null || ownKey === undefined || options.some((o) => o.value === ownKey)
       ? []
       : [{ value: ownKey, label: current.model }];
-  return [{ value: DEFAULT_KEY, label: `Default model (${defaultLabel})` }, ...missing, ...options];
+  return [{ value: DEFAULT_KEY, label: `Default: ${defaultLabel}` }, ...missing, ...options];
 }
 
 /** The Select's value: the person's pick, else the decision's own model, else the default. */

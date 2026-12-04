@@ -72,10 +72,10 @@ import {
 } from './models-model.ts';
 
 const COLUMNS = [
-  { key: 'model', label: 'Model' },
-  { key: 'runtime', label: 'Runtime', hideBelow: 'sm' },
-  { key: 'size', label: 'Size', align: 'end' },
-  { key: 'state', label: 'State' },
+  { key: 'model', label: 'Model', minWidth: 'md' },
+  { key: 'runtime', label: 'Runtime', hideBelow: 'md' },
+  { key: 'size', label: 'Size', align: 'end', width: 'xs' },
+  { key: 'state', label: 'State', width: 'sm' },
 ] as const;
 
 function ModelsTable(props: { view: ModelsView }): OrcaNode {

@@ -118,6 +118,8 @@ declare module 'orca' {
       key: string;
       label: string;
       align?: 'start' | 'center' | 'end';
+      width?: 'auto' | 'xs' | 'sm' | 'md' | 'lg';
+      minWidth?: 'auto' | 'xs' | 'sm' | 'md';
       hideBelow?: 'sm' | 'md';
     }[];
     rows: readonly { key: string; cells: Readonly<Record<string, string>> }[];
