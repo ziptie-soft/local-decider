@@ -233,6 +233,17 @@ describe('statusReport', () => {
     );
   });
 
+  it('shows the last start only while the gateway is down or offline', () => {
+    const launch = 'not-installed: no gateway found';
+    const base = { mode: 'guard', url: GATEWAY_URL, gatewayMode: 'unknown', launch } as const;
+    for (const health of ['down', 'offline'] as const) {
+      const lines = statusReport({ ...base, health }).split('\n');
+      assert.equal(lines.at(-2), `Last start: ${launch}`);
+      assert.equal(lines.at(-1), SETTINGS);
+    }
+    assert.doesNotMatch(statusReport({ ...base, health: 'ok' }), /Last start/);
+  });
+
   it('reports rejected with the hint', () => {
     const report = statusReport(rejected);
     assert.equal(

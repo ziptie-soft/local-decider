@@ -2,7 +2,13 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
 import type { RecentStats } from '../src/panel-protocol.ts';
-import { modeSummary, recentEmpty, recentTitle, statCells } from '../src/panel/popup-model.ts';
+import {
+  modeSummary,
+  recentEmpty,
+  recentTitle,
+  shortModel,
+  statCells,
+} from '../src/panel/popup-model.ts';
 
 function recent(
   decisions: number,
@@ -69,5 +75,14 @@ describe('popup model', () => {
     assert.equal(recentEmpty(recent(0, {}, 'since-yesterday')), 'No decisions since yesterday.');
     assert.equal(recentEmpty(null), 'Stats unavailable.');
     assert.equal(recentEmpty(recent(3, {})), undefined);
+  });
+});
+
+describe('shortModel', () => {
+  it('drops directories and the .gguf suffix', () => {
+    assert.equal(shortModel('/models/qwen3-4b.gguf'), 'qwen3-4b');
+    assert.equal(shortModel('C:\\models\\Qwen.GGUF'), 'Qwen');
+    assert.equal(shortModel('qwen'), 'qwen');
+    assert.equal(shortModel('.gguf'), '.gguf');
   });
 });
