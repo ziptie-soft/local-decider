@@ -131,9 +131,21 @@ export function isEngineInput(x: unknown): x is EngineInput {
   return isRecord(x) && (x['action'] === 'load' || x['action'] === 'unload');
 }
 
-export function isRecentInput(x: unknown): x is RecentInput | undefined {
-  if (x === undefined) return true;
+/** Orca hands a request with no input to the handler as `null` or `undefined`. */
+export function isRecentInput(x: unknown): x is RecentInput | null | undefined {
+  if (x === undefined || x === null) return true;
   if (!isRecord(x)) return false;
   const keys = Object.keys(x);
   return keys.length === 0 || (keys.length === 1 && typeof x['force'] === 'boolean');
+}
+
+/** A `ld.recent` answer the panel can draw; anything else (such as a rejection) is not. */
+export function isRecentStats(x: unknown): x is RecentStats {
+  return (
+    isRecord(x) &&
+    isRecord(x['stats']) &&
+    typeof x['stats']['decisions'] === 'number' &&
+    isRecord(x['stats']['actions']) &&
+    (x['window'] === 'last-24h' || x['window'] === 'since-yesterday')
+  );
 }
