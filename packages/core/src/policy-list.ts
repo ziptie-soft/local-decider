@@ -12,6 +12,8 @@ export interface PolicyRow {
   readonly variant?: string;
   /** Policy ids that can answer for this one, itself first; only on a base policy. */
   readonly variants?: readonly string[];
+  /** Preset names the policy can route to, without the `route:` prefix. */
+  readonly routes?: readonly string[];
   /** The model of its own this policy runs, or null for the default model; absent when not listed. */
   readonly selection?: {
     readonly engine: string;
@@ -54,6 +56,9 @@ export function parsePolicyList(body: unknown): PolicyRow[] {
         ...(typeof variant === 'string' ? { variant } : {}),
         ...(Array.isArray(variants)
           ? { variants: (variants as unknown[]).filter((v) => typeof v === 'string') }
+          : {}),
+        ...(Array.isArray(row['routes'])
+          ? { routes: (row['routes'] as unknown[]).filter((v) => typeof v === 'string') }
           : {}),
         ...(selection === undefined ? {} : { selection }),
         ...(typeof selectionStatus === 'string' ? { selectionStatus } : {}),

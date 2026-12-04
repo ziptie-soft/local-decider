@@ -44,6 +44,7 @@ import {
   type EngineInput,
   type LifecycleInput,
   type ModelsView,
+  type PresetsView,
   type Unavailable,
   type PanelState,
   type PolicyModelInput,
@@ -54,6 +55,7 @@ import {
 } from './panel-protocol.ts';
 import { controlReason } from './panel/model.ts';
 import { NOT_SWITCHABLE_NOTE } from './panel/models-model.ts';
+import { presetRows } from './presets.ts';
 import { createRouter, ROUTING_POLICY, type Router } from './routing.ts';
 import { createSendGuard, type SendGuard } from './send-guard.ts';
 import { DEFAULT_SETTINGS, parseSettings, type Settings } from './settings.ts';
@@ -579,6 +581,17 @@ class Runtime {
     return view;
   }
 
+  /** `ld.presets`: the Orca presets of `GET /v1/config`, with the active routing variant's routes. */
+  async presets(): Promise<PresetsView | Unavailable> {
+    const reason = controlReason(this.client.control());
+    if (reason !== undefined) return { unavailable: reason };
+    const reply = await this.client.controlGet('/v1/config', MODELS_TIMEOUT_MS);
+    if (!reply.ok) return { unavailable: reply.message };
+    const routing = this.policies.find((r) => r.id === ROUTING_POLICY);
+    const active = this.policies.find((r) => r.id === (routing?.variant ?? ROUTING_POLICY));
+    return { presets: presetRows(reply.body, active?.routes ?? routing?.routes ?? []) };
+  }
+
   async stats(): Promise<CommandRiskStats | null> {
     return statsRow(await this.client.stats(STATS_DAYS, CONTROL_TIMEOUT_MS));
   }
@@ -796,6 +809,7 @@ export function activateWith(orca: OrcaWorker, options: WorkerOptions = {}): Run
       applyVariant: (input) => rt.applyVariant(input),
       loadEngine: (input) => rt.loadEngine(input),
       models: (force) => rt.models(force),
+      presets: () => rt.presets(),
       applyDefaultModel: (input) => rt.applyDefaultModel(input),
       applyLifecycle: (input) => rt.applyLifecycle(input),
       applyPolicyModel: (input) => rt.applyPolicyModel(input),

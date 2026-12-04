@@ -21,6 +21,7 @@ export const PANEL_REQUESTS = {
   variant: 'ld.variant',
   engine: 'ld.engine',
   models: 'ld.models',
+  presets: 'ld.presets',
   defaultModel: 'ld.default-model',
   lifecycle: 'ld.lifecycle',
   policyModel: 'ld.policy-model',
@@ -182,6 +183,21 @@ export interface VariantInput {
 
 /** The gateway's models, engines and downloads, as `GET /v1/engines` reports them. */
 export type ModelsView = EngineSummary;
+
+/** One Orca routing preset: its Claude Code and Codex models and effort. */
+export interface PresetRow {
+  readonly preset: string;
+  readonly claude?: string;
+  readonly codex?: string;
+  readonly thinking?: string;
+  /** False when the preset has more than one model for an agent, which the panel would drop. */
+  readonly editable: boolean;
+}
+
+/** The presets `routing.presets.orca` maps, with the active routing variant's routes. */
+export interface PresetsView {
+  readonly presets: readonly PresetRow[];
+}
 
 /** `ld.models` input: `force` skips the worker's short cache. */
 export interface ModelsInput {
