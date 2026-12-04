@@ -241,7 +241,8 @@ The **local-decider** panel sits in Orca's right sidebar (the lightning-bolt ico
 - **Gateway:** URL and transport, version, engine and model, latency, the last decision, the last
   route and the last start, with **Load model** and **Unload model** buttons.
 - **Gateway token:** only for a gateway that needs a bearer token (see [Settings](#settings)).
-- **Command risk:** the gateway's mode (off, shadow or act) with an Apply button.
+- **Command risk:** the gateway's mode (off, shadow or act) with an Apply button, and the decision
+  counts for the last 24 hours ("since yesterday" with a gateway older than 3.6.0).
 - **Last 7 days:** decisions, enforced, actions, errors and latency, loaded on demand.
 - **This plugin:** the plugin's settings, read-only. Change them in Settings → Plugins →
   local-decider.
@@ -252,8 +253,10 @@ including the Claude Code hooks, Codex, pi and Paseo. Changing the mode or loadi
 a local gateway and its control token; without them the buttons are disabled and say why.
 
 The **status bar item** is hidden while all is well and appears on a problem: `ld: offline`,
-`ld: down`, `ld: degraded`, or `ld: rejected` (an old gateway, or a wrong token). Clicking it runs
-**local-decider: Show status**.
+`ld: down`, `ld: degraded`, or `ld: rejected` (an old gateway, or a wrong token). Its tooltip
+shows the 24-hour decision counts. Clicking it runs **local-decider: Show status**. The plugin
+cannot open its panel from the status bar yet (Orca has no API for it) and does not use
+`sidebar.right.toggle`, which would need `workspace:write`.
 
 <details>
 <summary>Details: status bar modes, commands and the token</summary>
@@ -265,8 +268,9 @@ while the plugin's Mode is `off`, it never shows. Changes take effect at once.
 
 Commands, also in the command palette:
 
-- **local-decider: Show status** lists the mode, the gateway (with its `command-risk` mode, engine
-  and model) and the last decision.
+- **local-decider: Show status** lists the gateway health and version, the model and its state,
+  latency (p50 and p95), the `command-risk` mode with a one-line summary, the 24-hour decision
+  counts, and where the settings live.
 - **local-decider: Start the gateway** starts an installed gateway. Messages go to
   `orca plugin logs`.
 - **local-decider: Enforce command-risk (act)** and **local-decider: Record command-risk only
