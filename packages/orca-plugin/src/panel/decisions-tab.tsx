@@ -14,12 +14,34 @@ import {
 } from 'orca';
 
 import type { PolicyMode } from '../gateway.ts';
-import { PANEL_REQUESTS, type PanelState, type VariantPolicy } from '../panel-protocol.ts';
-import { act, pickedAtom, run, variantPickedAtom } from './actions.ts';
+import {
+  PANEL_REQUESTS,
+  type ActionResult,
+  type DecisionPolicy,
+  type PanelState,
+  type VariantPolicy,
+} from '../panel-protocol.ts';
+import {
+  act,
+  ask,
+  loadModels,
+  modelsAtom,
+  noticeAtom,
+  pickedAtom,
+  policyModelPickedAtom,
+  refreshState,
+  run,
+  variantPickedAtom,
+} from './actions.ts';
 import {
   DECISIONS_NOTE,
   decisionModeOptions,
   decisionPicked,
+  policyModelChoice,
+  policyModelNote,
+  policyModelOptions,
+  policyModelPicked,
+  policyModelStatus,
   sendsNothing,
   variantHint,
   variantOptions,
@@ -68,6 +90,62 @@ function VariantSelect(props: {
   );
 }
 
+function applyModel(policy: DecisionPolicy, value: string): Promise<void> {
+  return run('policy-model', async () => {
+    const answer = read(modelsAtom);
+    const model =
+      answer === null || 'unavailable' in answer ? undefined : policyModelChoice(answer, value);
+    if (model === undefined) return;
+    set(
+      noticeAtom,
+      (await ask(PANEL_REQUESTS.policyModel, {
+        policy,
+        model,
+      })) as ActionResult,
+    );
+    await refreshState(PANEL_REQUESTS.state);
+    await loadModels(true);
+  });
+}
+
+function ModelSelect(props: {
+  policy: DecisionPolicy;
+  state: PanelState;
+  busy: boolean;
+}): OrcaNode {
+  const { policy, state } = props;
+  const answer = read(modelsAtom);
+  const decision = state.decisions.find((d) => d.id === policy);
+  const reason = actionReason(state);
+  const note = reason ?? policyModelNote(answer);
+  if (note !== undefined || answer === null || 'unavailable' in answer) {
+    return <Text muted>{note}</Text>;
+  }
+  const picked = policyModelPicked(decision, read(policyModelPickedAtom)[policy]);
+  const status = policyModelStatus(decision);
+  return (
+    <Stack gap="sm">
+      <Select
+        label="Model"
+        value={picked}
+        options={policyModelOptions(answer, decision?.selection ?? null)}
+        onChange={(value) =>
+          set(policyModelPickedAtom, {
+            ...read(policyModelPickedAtom),
+            [policy]: value,
+          })
+        }
+      />
+      {status === undefined ? null : <Text muted>{status}</Text>}
+      <Row gap="sm">
+        <Button disabled={props.busy} onPress={() => applyModel(policy, picked)}>
+          Use
+        </Button>
+      </Row>
+    </Stack>
+  );
+}
+
 function ModeCard(props: {
   policy: ModeCardPolicy;
   title: string;
@@ -106,7 +184,7 @@ function ModeCard(props: {
         {policy === 'routing' ? (
           <VariantSelect policy="routing" label="Routing policy" state={state} busy={props.busy} />
         ) : null}
-        {reason === undefined ? null : <Text muted>{reason}</Text>}
+        <ModelSelect policy={policy} state={state} busy={props.busy} />
         {quiet === undefined ? null : <Text muted>{quiet}</Text>}
       </Stack>
     </Card>
@@ -125,6 +203,7 @@ export default function DecisionsTab(props: { state: PanelState; busy: boolean }
             state={props.state}
             busy={props.busy}
           />
+          <ModelSelect policy="command-risk" state={props.state} busy={props.busy} />
           <Text muted>Change its mode on the Overview tab.</Text>
         </Stack>
       </Card>

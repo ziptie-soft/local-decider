@@ -9,6 +9,7 @@ import {
   isEngineInput,
   isLifecycleInput,
   isModelsInput,
+  isPolicyModelInput,
   isRecentInput,
   isPolicyModeInput,
   isVariantInput,
@@ -19,6 +20,7 @@ import {
   type EngineInput,
   type LifecycleInput,
   type ModelsView,
+  type PolicyModelInput,
   type Unavailable,
   type PanelState,
   type PolicyModeInput,
@@ -38,6 +40,7 @@ export interface PanelRuntime {
   loadEngine(input: EngineInput): Promise<ActionResult>;
   models(force: boolean): Promise<ModelsView | Unavailable>;
   applyDefaultModel(input: DefaultModelInput): Promise<ActionResult>;
+  applyPolicyModel(input: PolicyModelInput): Promise<ActionResult>;
   applyLifecycle(input: LifecycleInput): Promise<ActionResult>;
   stats(): Promise<CommandRiskStats | null>;
   recent(force: boolean): Promise<RecentStats | null>;
@@ -107,6 +110,9 @@ export function registerPanelApi(orca: OrcaWorker, rt: PanelRuntime): Disposable
     ),
     panels.handle(PANEL_REQUESTS.lifecycle, (input) =>
       isLifecycleInput(input) ? rt.applyLifecycle(input) : REJECTED,
+    ),
+    panels.handle(PANEL_REQUESTS.policyModel, (input) =>
+      isPolicyModelInput(input) ? rt.applyPolicyModel(input) : REJECTED,
     ),
     panels.handle(PANEL_REQUESTS.stats, () => rt.stats()),
     panels.handle(PANEL_REQUESTS.recent, (input) =>

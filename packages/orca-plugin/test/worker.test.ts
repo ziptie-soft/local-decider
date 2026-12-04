@@ -195,8 +195,11 @@ function controllable(posts: string[]): typeof fetch {
     if (init?.method === 'POST') {
       posts.push(new URL(path).pathname);
       if (path.endsWith('/mode'))
-        mode = (JSON.parse(typeof init.body === 'string' ? init.body : '{}') as { mode: string })
-          .mode;
+        mode = (
+          JSON.parse(typeof init.body === 'string' ? init.body : '{}') as {
+            mode: string;
+          }
+        ).mode;
       return new Response('{}');
     }
     return answering(mode)(url);
@@ -836,7 +839,10 @@ describe('worker launch routing', () => {
 });
 
 /** A timer that runs only the 60 s hook wait when `fire()` is called; others never run. */
-function hookTimers(): { after: (fn: () => void, ms: number) => () => void; fire(): void } {
+function hookTimers(): {
+  after: (fn: () => void, ms: number) => () => void;
+  fire(): void;
+} {
   const waits = new Set<() => void>();
   return {
     after: (fn, ms) => {
@@ -1217,7 +1223,10 @@ describe('worker recent stats', () => {
 function enginesGateway(reads: string[], posts: string[] = []): typeof fetch {
   return async (url, init) => {
     const path = url instanceof Request ? url.url : String(url);
-    if (init?.method === 'POST' && /\/v1\/engine(\/mode|\/lifecycle)?$/.test(path)) {
+    if (
+      init?.method === 'POST' &&
+      /\/v1\/(engine(\/mode|\/lifecycle)?|policies\/[\w-]+\/selection)$/.test(path)
+    ) {
       posts.push(`${path.split('/v1')[1]} ${typeof init.body === 'string' ? init.body : ''}`);
       return new Response('{}');
     }
@@ -1320,5 +1329,47 @@ describe('worker lifecycle', () => {
       '/engine/lifecycle {"lifecycle":"eager","idleUnloadMinutes":15}',
       '/engine/lifecycle {"lifecycle":"lazy","idleUnloadMinutes":30}',
     ]);
+  });
+});
+
+describe('worker policy model', () => {
+  it('clear sends {clear:true}', async () => {
+    const posts: string[] = [];
+    const rt = await startedRuntime(posts);
+    assert.equal((await rt.applyPolicyModel({ policy: 'routing', model: null })).ok, true);
+    assert.deepEqual(posts, ['/policies/routing/selection {"clear":true}']);
+  });
+
+  it('sends an installed model that fits and refuses the rest', async () => {
+    const posts: string[] = [];
+    const rt = await startedRuntime(posts);
+    assert.equal(
+      (
+        await rt.applyPolicyModel({
+          policy: 'routing',
+          model: { engine: 'e', model: 'm' },
+        })
+      ).ok,
+      true,
+    );
+    assert.equal(
+      (
+        await rt.applyPolicyModel({
+          policy: 'routing',
+          model: { engine: 'e', model: 'big' },
+        })
+      ).ok,
+      false,
+    );
+    assert.equal(
+      (
+        await rt.applyPolicyModel({
+          policy: 'routing',
+          model: { engine: 'e', model: 'nope' },
+        })
+      ).ok,
+      false,
+    );
+    assert.deepEqual(posts, ['/policies/routing/selection {"engine":"e","model":"m"}']);
   });
 });

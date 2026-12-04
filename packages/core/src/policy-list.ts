@@ -12,9 +12,25 @@ export interface PolicyRow {
   readonly variant?: string;
   /** Policy ids that can answer for this one, itself first; only on a base policy. */
   readonly variants?: readonly string[];
+  /** The model of its own this policy runs, or null for the default model; absent when not listed. */
+  readonly selection?: {
+    readonly engine: string;
+    readonly model: string;
+  } | null;
+  /** How that model is doing: `default`, `active`, `unavailable` or `off`. */
+  readonly selectionStatus?: string;
+  /** Why the model of its own is not answering. */
+  readonly selectionReason?: string;
 }
 
 const LISTED_MODES: readonly string[] = ['off', 'shadow', 'act'];
+
+function readSelection(x: unknown): PolicyRow['selection'] {
+  if (x === null) return null;
+  if (typeof x !== 'object') return undefined;
+  const { engine, model } = x as Record<string, unknown>;
+  return typeof engine === 'string' && typeof model === 'string' ? { engine, model } : undefined;
+}
 
 /**
  * Reads a `GET /v1/policies` body leniently: a body that is not a list gives no rows, a row
@@ -28,7 +44,8 @@ export function parsePolicyList(body: unknown): PolicyRow[] {
     const { id, mode } = row;
     if (typeof id !== 'string') return [];
     const known = typeof mode === 'string' && LISTED_MODES.includes(mode);
-    const { description, variant, variants } = row;
+    const { description, variant, variants, selectionStatus, selectionReason } = row;
+    const selection = readSelection(row['selection']);
     return [
       {
         id,
@@ -38,6 +55,9 @@ export function parsePolicyList(body: unknown): PolicyRow[] {
         ...(Array.isArray(variants)
           ? { variants: (variants as unknown[]).filter((v) => typeof v === 'string') }
           : {}),
+        ...(selection === undefined ? {} : { selection }),
+        ...(typeof selectionStatus === 'string' ? { selectionStatus } : {}),
+        ...(typeof selectionReason === 'string' ? { selectionReason } : {}),
       },
     ];
   });

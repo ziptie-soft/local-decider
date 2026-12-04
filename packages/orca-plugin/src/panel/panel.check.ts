@@ -18,9 +18,9 @@ const settings = {
 
 function decisionRows(command: string, routing: string, turn: string): object[] {
   return [
-    { id: 'command-risk', mode: command, variants: [] },
-    { id: 'routing', mode: routing, variants: [] },
-    { id: 'turn-outcome', mode: turn, variants: [] },
+    { id: 'command-risk', mode: command, variants: [], selection: null },
+    { id: 'routing', mode: routing, variants: [], selection: null },
+    { id: 'turn-outcome', mode: turn, variants: [], selection: null },
   ];
 }
 
@@ -230,6 +230,34 @@ export default defineCheck({
   },
   'decisions variants': {
     ...answering({ ...healthy, decisions: variantRows() }, recent(412, 9, 3)),
+    persisted: { plugin: { tab: 'decisions' } },
+  },
+  'decisions own model': {
+    ...answering(
+      {
+        ...healthy,
+        decisions: [
+          { id: 'command-risk', mode: 'act', variants: [], selection: null },
+          {
+            id: 'routing',
+            mode: 'act',
+            variants: [],
+            selection: { engine: 'llamacpp', model: 'kev-0.8b' },
+            selectionStatus: 'active',
+          },
+          {
+            id: 'turn-outcome',
+            mode: 'act',
+            variants: [],
+            selection: { engine: 'llamacpp', model: 'kev-0.8b' },
+            selectionStatus: 'unavailable',
+            selectionReason: 'llamacpp is not available',
+          },
+        ],
+      },
+      recent(412, 9, 3),
+      modelsView,
+    ),
     persisted: { plugin: { tab: 'decisions' } },
   },
   'decisions remote': {

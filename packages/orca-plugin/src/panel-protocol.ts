@@ -23,6 +23,7 @@ export const PANEL_REQUESTS = {
   models: 'ld.models',
   defaultModel: 'ld.default-model',
   lifecycle: 'ld.lifecycle',
+  policyModel: 'ld.policy-model',
   stats: 'ld.stats',
   recent: 'ld.recent',
   token: 'ld.token',
@@ -87,6 +88,15 @@ export interface DecisionInfo {
   readonly variant?: string;
   /** Empty when the gateway lists no variants, or this policy has none. */
   readonly variants: readonly VariantInfo[];
+  /** The model of its own this decision runs; null when it uses the default model. */
+  readonly selection: {
+    readonly engine: string;
+    readonly model: string;
+  } | null;
+  /** `default`, `active`, `unavailable` or `off`; absent when the gateway lists none. */
+  readonly selectionStatus?: string;
+  /** Why its own model is not answering. */
+  readonly selectionReason?: string;
 }
 
 export type ControlState = 'ok' | 'no-token' | 'remote';
@@ -159,6 +169,12 @@ export interface PolicyModeInput {
   readonly mode: PolicyMode;
 }
 
+/** `ld.policy-model` input: a catalog model for one decision, or null for the default model. */
+export interface PolicyModelInput {
+  readonly policy: DecisionPolicy;
+  readonly model: { readonly engine: string; readonly model: string } | null;
+}
+
 export interface VariantInput {
   readonly policy: VariantPolicy;
   readonly variant: string;
@@ -200,6 +216,19 @@ export function isPolicyModeInput(x: unknown): x is PolicyModeInput {
     isRecord(x) &&
     isDecisionPolicy(x['policy']) &&
     (x['mode'] === 'off' || x['mode'] === 'shadow' || x['mode'] === 'act')
+  );
+}
+
+/** A decision and exactly an engine and a model id, or null; the worker checks the catalog. */
+export function isPolicyModelInput(x: unknown): x is PolicyModelInput {
+  if (!isRecord(x) || Object.keys(x).length !== 2 || !isDecisionPolicy(x['policy'])) return false;
+  const model = x['model'];
+  if (model === null) return true;
+  return (
+    isRecord(model) &&
+    Object.keys(model).length === 2 &&
+    isModelText(model['engine']) &&
+    isModelText(model['model'])
   );
 }
 

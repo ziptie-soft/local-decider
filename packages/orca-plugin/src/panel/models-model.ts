@@ -52,7 +52,7 @@ export interface ModelTableRow {
   readonly cells: Readonly<Record<string, string>>;
 }
 
-function modelKey(row: ModelRow): string {
+export function modelKey(row: ModelRow): string {
   return `${row.engine}/${row.id}`;
 }
 
@@ -120,7 +120,10 @@ export const IDLE_HINT =
   'Frees memory when no decision has come for that long; it loads again on the next decision.';
 
 const NEVER = 'never';
-const IDLE_CHOICES: readonly { readonly minutes: number; readonly label: string }[] = [
+const IDLE_CHOICES: readonly {
+  readonly minutes: number;
+  readonly label: string;
+}[] = [
   { minutes: 5, label: 'After 5 min' },
   { minutes: 15, label: 'After 15 min' },
   { minutes: 30, label: 'After 30 min' },

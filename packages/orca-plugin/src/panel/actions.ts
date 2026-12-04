@@ -2,7 +2,7 @@
  * State and request helpers shared by the panel and its tabs. The panel never calls `fetch`: every
  * gateway call goes through `plugin.request`.
  */
-import { atom, plugin, read, set } from 'orca';
+import { atom, plugin, read, set, type Json } from 'orca';
 
 import type { PolicyMode } from '../gateway.ts';
 import {
@@ -33,6 +33,8 @@ export const recentAtom = atom<RecentStats | null>(null);
 export const pickedAtom = atom<Partial<Record<DecisionPolicy, PolicyMode>>>({});
 /** The variant picked in each policy's Select, not yet applied. */
 export const variantPickedAtom = atom<Partial<Record<VariantPolicy, string>>>({});
+/** The model picked in each decision's Select ('default' is the default model), not yet applied. */
+export const policyModelPickedAtom = atom<Partial<Record<DecisionPolicy, string>>>({});
 /** What `ld.models` last answered; null until the Models tab loads it. */
 export const modelsAtom = atom<ModelsView | Unavailable | null>(null);
 /** The Models table's selected row keys. */
@@ -42,10 +44,7 @@ export const tokenDraftAtom = atom('');
 export const urlDraftAtom = atom<string | null>(null);
 export const timeoutDraftAtom = atom<string | null>(null);
 
-export async function ask(
-  name: string,
-  input?: Record<string, string | boolean | number | null>,
-): Promise<unknown> {
+export async function ask(name: string, input?: Json): Promise<unknown> {
   return plugin.request(name, input, { timeoutMs: START_TIMEOUT_MS });
 }
 
