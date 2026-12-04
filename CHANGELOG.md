@@ -1,5 +1,44 @@
 # Changelog
 
+## [1.2.0](https://github.com/ziptie-soft/local-decider/compare/orca-plugin-v1.1.1...orca-plugin-v1.2.0) (2026-12-04)
+
+
+### Features
+
+* **core:** share routing preset validation and read Orca presets ([f46c132](https://github.com/ziptie-soft/local-decider/commit/f46c13267a24b484e86b0de2152f3d803e7dd5b7))
+* **launcher:** export the gateway CLI finder ([ccea661](https://github.com/ziptie-soft/local-decider/commit/ccea661dafdbf1907d848cb011800c3d9a68de06))
+* **orca-plugin:** add a benchmark card ([76462e6](https://github.com/ziptie-soft/local-decider/commit/76462e6e32f7aefbd01e6d2b90059fc230a6d53a))
+* **orca-plugin:** add a Models tab ([e0081b3](https://github.com/ziptie-soft/local-decider/commit/e0081b3f255d7414a43e544c896d8aa9af533914))
+* **orca-plugin:** add listing screenshots and panel check scenarios ([aa446f6](https://github.com/ziptie-soft/local-decider/commit/aa446f6a545bea990e5253fce80050b386b8da98))
+* **orca-plugin:** add the ld.recent request with a cached 24-hour stats window ([51cb1c5](https://github.com/ziptie-soft/local-decider/commit/51cb1c549cbf7a4581ab459a84d0eca608da3fe3))
+* **orca-plugin:** choose the command-risk and routing variants ([a116dc7](https://github.com/ziptie-soft/local-decider/commit/a116dc72041a8aa23ae9c143e70e29a214e84712))
+* **orca-plugin:** choose the default model ([d14e1b7](https://github.com/ziptie-soft/local-decider/commit/d14e1b7e5d49a84972f3e56829b1d6ebdd21b632))
+* **orca-plugin:** download and remove models ([12b8b59](https://github.com/ziptie-soft/local-decider/commit/12b8b59bd06f6eb461fcdac2908a2f16feca958c))
+* **orca-plugin:** edit the plugin's settings in the panel ([0ab1e57](https://github.com/ziptie-soft/local-decider/commit/0ab1e5727a56986ee994429512b0438c35df03a4))
+* **orca-plugin:** give a decision its own model ([8ce78ba](https://github.com/ziptie-soft/local-decider/commit/8ce78ba1735b6c1c91695408633bd5325610c5b6))
+* **orca-plugin:** install a gateway release younger than 72 hours on request ([babf780](https://github.com/ziptie-soft/local-decider/commit/babf7807f5ea796e35607a44d7a7d57ec32c530a))
+* **orca-plugin:** map routing presets to models ([2af752d](https://github.com/ziptie-soft/local-decider/commit/2af752d26fba5292bf9b8337c78664de016bb500))
+* **orca-plugin:** pick the default model from a dropdown ([9a10dee](https://github.com/ziptie-soft/local-decider/commit/9a10deef81a0986dc522e95f5a0239ca5e8d65df))
+* **orca-plugin:** read and run benchmarks ([4b2ac0c](https://github.com/ziptie-soft/local-decider/commit/4b2ac0c6fd8198ae9ae2651e7da158e31ce44f24))
+* **orca-plugin:** read the gateway's models ([a290f4b](https://github.com/ziptie-soft/local-decider/commit/a290f4b4dc016f7d584f0587e3f1508587c14322))
+* **orca-plugin:** set the routing and end-of-turn modes from the panel ([b2c4331](https://github.com/ziptie-soft/local-decider/commit/b2c4331ce074c8f5d5f7bc3e87a66150273e4cb4))
+* **orca-plugin:** set when the model unloads ([559c9f9](https://github.com/ziptie-soft/local-decider/commit/559c9f9c8eb5a7bfe87ebf5c2ebacb6231efb12b))
+* **orca-plugin:** show a richer status summary when the status item is pressed ([214dc6b](https://github.com/ziptie-soft/local-decider/commit/214dc6b6ba156555576aac69ea1e1f869b8cfb42))
+* **orca-plugin:** show CLI commands that work as printed ([cb211c5](https://github.com/ziptie-soft/local-decider/commit/cb211c5a7a119f30d698fd9ef04a871469a0b1b2))
+* **orca-plugin:** show statistics for routing and end of turn ([ed5d7e4](https://github.com/ziptie-soft/local-decider/commit/ed5d7e4445680ed5b92735c2f901026b5dcd33ef))
+* **orca-plugin:** show the 24-hour decision counts in the Command risk card ([cf10762](https://github.com/ziptie-soft/local-decider/commit/cf1076239d741c12dff8a3f1957052a199728b05))
+* **orca-plugin:** show the 24-hour decision counts in the status bar tooltip ([4d1285b](https://github.com/ziptie-soft/local-decider/commit/4d1285b7cdb9ea6f8da6033a91dee8a85673d849))
+* **orca-plugin:** split the panel into tabs ([d3849be](https://github.com/ziptie-soft/local-decider/commit/d3849be5680263300de3db8a9699efce54ac074e))
+
+
+### Bug Fixes
+
+* **orca-plugin:** accept a null ld.recent input and draw only a valid recent answer ([02963b2](https://github.com/ziptie-soft/local-decider/commit/02963b239f2d21030599014f87160ae66f855152))
+* **orca-plugin:** keep model names readable in the Models table and model pickers ([c74acb9](https://github.com/ziptie-soft/local-decider/commit/c74acb9cd2c02040409243d0ff49514e0eaf288b))
+* **orca-plugin:** keep orca imports out of panel models and skip a poll while one is in flight ([908c83f](https://github.com/ziptie-soft/local-decider/commit/908c83fc18be3486a794b1743086694b9abd8edc))
+* **orca-plugin:** show the status summary as a notification ([4082121](https://github.com/ziptie-soft/local-decider/commit/4082121d3a1f7857806508a1af5e7c92c2496a1a))
+* **orca-plugin:** treat an empty 24-hour window as zero and tighten the stats polling ([5883e32](https://github.com/ziptie-soft/local-decider/commit/5883e32da171590b72e7158969ab70b5b745c7b1))
+
 ## [1.1.1](https://github.com/ziptie-soft/local-decider/compare/orca-plugin-v1.1.0...orca-plugin-v1.1.1) (2026-12-03)
 
 

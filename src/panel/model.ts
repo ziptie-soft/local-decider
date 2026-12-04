@@ -6,9 +6,10 @@ import type { PolicyMode } from '../gateway.ts';
 import {
   TOKEN_MAX_CHARS,
   TOKEN_MIN_CHARS,
-  type CommandRiskStats,
+  type PolicyStats,
   type ControlState,
   type PanelState,
+  type StatsBundle,
   type TokenSource,
   type TokenStorage,
 } from '../panel-protocol.ts';
@@ -25,8 +26,15 @@ export interface ModeOption {
   readonly description: string;
 }
 
-export interface StatsView {
+export interface StatsGroup {
+  readonly title: string;
   readonly rows: readonly Row[];
+  /** Shown instead of the rows when the gateway has no row for this decision. */
+  readonly empty?: string;
+}
+
+export interface StatsView {
+  readonly groups: readonly StatsGroup[];
   /** Shown instead of the rows when there is nothing to show yet. */
   readonly empty?: string;
 }
@@ -71,7 +79,7 @@ export function modeOptions(): readonly ModeOption[] {
 const CONTROL_REASONS: Readonly<Record<ControlState, string | undefined>> = {
   'ok': undefined,
   'no-token':
-    'Needs the local control token, read from ~/.config/local-decider/control-token (Orca does not pass XDG_CONFIG_HOME or LOCAL_DECIDER_CONFIG_DIR to the plugin). Run `local-decider gateway ensure` on this machine.',
+    'Needs the local control token, read from ~/.config/local-decider/control-token (Orca does not pass XDG_CONFIG_HOME or LOCAL_DECIDER_CONFIG_DIR to the plugin). Start the gateway on this machine from this panel.',
   'remote': 'Needs a local gateway: run the local-decider CLI on the gateway host.',
 };
 
@@ -113,6 +121,15 @@ export function offlineStart(state: PanelState): { canStart: boolean; note?: str
   const missing =
     state.launch?.startsWith('not-installed:') === true && !state.settings.autoInstall;
   return missing ? { canStart: true, note: INSTALL_HINT } : { canStart: true };
+}
+
+export const YOUNG_RELEASE_TITLE = 'This gateway release is less than 72 hours old';
+export const YOUNG_RELEASE_TEXT =
+  'Automatic install waits 72 hours after a release so a bad release can be pulled first. Installing it now is at your own risk.';
+
+/** True when the last start refused the pinned release for being younger than 72 hours. */
+export function youngRelease(state: PanelState): boolean {
+  return state.launch?.startsWith('too-new:') === true && state.health === 'offline';
 }
 
 export function modeLine(mode: PolicyMode | 'unknown'): string {
@@ -163,16 +180,44 @@ function actionsValue(actions: Readonly<Record<string, number>>): string {
   return parts.length === 0 ? 'none' : parts.join(' · ');
 }
 
-/** The last-7-days rows; `null` (not loaded, or the gateway has no row) gives an empty state. */
-export function statsRows(stats: CommandRiskStats | null): StatsView {
-  if (stats === null) return { rows: [], empty: 'No stats loaded yet.' };
+function usdValue(value: number): string {
+  return `${value < 0 ? '-' : ''}$${Math.abs(value).toFixed(2)}`;
+}
+
+function statsGroup(title: string, stats: PolicyStats | null, full: boolean): StatsGroup {
+  if (stats === null) return { title, rows: [], empty: 'No decisions in this window.' };
+  const savings =
+    stats.savedUsd === undefined ? [] : [{ label: 'Saved', value: usdValue(stats.savedUsd) }];
+  const potential =
+    stats.potentialUsd === undefined
+      ? []
+      : [{ label: 'Would save', value: usdValue(stats.potentialUsd) }];
   return {
+    title,
     rows: [
       { label: 'Decisions', value: String(stats.decisions) },
-      { label: 'Enforced', value: String(stats.enforced) },
+      ...(full ? [{ label: 'Enforced', value: String(stats.enforced) }] : []),
       { label: 'Actions', value: actionsValue(stats.actions) },
-      { label: 'Errors', value: `${String(stats.errors)} (busy ${String(stats.busy)})` },
-      ...fixed('Latency', latency(stats.p50Ms, stats.p95Ms)),
+      ...savings,
+      ...potential,
+      ...(full
+        ? [
+            { label: 'Errors', value: `${String(stats.errors)} (busy ${String(stats.busy)})` },
+            ...fixed('Latency', latency(stats.p50Ms, stats.p95Ms)),
+          ]
+        : []),
+    ],
+  };
+}
+
+/** The last-7-days groups; `null` (not loaded) gives an empty state. */
+export function statsRows(stats: StatsBundle | null): StatsView {
+  if (stats === null) return { groups: [], empty: 'No stats loaded yet.' };
+  return {
+    groups: [
+      statsGroup('Command risk', stats.commandRisk, true),
+      statsGroup('Routing', stats.routing, false),
+      statsGroup('End of turn', stats.turnOutcome, false),
     ],
   };
 }
@@ -186,10 +231,6 @@ function routingValue(state: PanelState): string {
   return mode === 'off' ? 'on (gateway routing off)' : 'on';
 }
 
-function on(flag: boolean): string {
-  return flag ? 'on' : 'off';
-}
-
 /** The end-of-turn setting, and what the gateway's `turn-outcome` mode makes of it. */
 function turnOutcomeValue(state: PanelState): string {
   if (state.settings.turnOutcome === 'off') return 'off';
@@ -199,16 +240,10 @@ function turnOutcomeValue(state: PanelState): string {
   return mode === 'off' ? 'on (gateway turn-outcome off)' : 'on';
 }
 
-/** The read-only "This plugin" rows. */
+/** The read-only rows under the plugin's settings: what the gateway does with them. */
 export function pluginRows(state: PanelState): Row[] {
   const missing = state.hooksMissing ?? 0;
   return [
-    { label: 'Mode', value: state.mode },
-    { label: 'When unsure', value: state.askAction },
-    { label: 'Decision timeout', value: `${String(state.settings.timeoutMs)} ms` },
-    { label: 'Start the gateway', value: on(state.settings.autoStart) },
-    { label: 'Install the gateway', value: on(state.settings.autoInstall) },
-    { label: 'Load the model at start-up', value: on(state.settings.preloadModel) },
     { label: 'Routing', value: routingValue(state) },
     { label: 'End of turn', value: turnOutcomeValue(state) },
     ...(missing > 0

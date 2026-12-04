@@ -118,6 +118,8 @@ export interface LaunchOptions {
   readonly env: NodeJS.ProcessEnv;
   readonly pinnedVersion: string;
   readonly guideUrl: string;
+  /** Install a pinned release younger than 72 hours. Only an explicit user action sets it. */
+  readonly allowYoungRelease?: boolean;
   readonly deps?: LauncherDeps;
 }
 
@@ -131,6 +133,7 @@ interface DataPaths {
 const REGISTRY = 'https://registry.npmjs.org/@ziptie-soft/local-decider';
 const REGISTRY_ROOT = 'https://registry.npmjs.org/';
 const INSTALL_AGE_MS = 72 * 60 * 60 * 1000;
+const YOUNG_RELEASE_SLACK_MS = 10 * 60 * 1000;
 const HEALTH_TIMEOUT_MS = 1000;
 const ENSURE_TIMEOUT_MS = 45_000;
 const INSTALL_TIMEOUT_MS = 600_000;
@@ -221,12 +224,15 @@ function isDefaultEndpoint(options: LaunchOptions): boolean {
   );
 }
 
-function dataDirectory(options: LaunchOptions, deps: LauncherDeps): string {
-  const home = deps.home ?? homedir();
+function dataHome(env: NodeJS.ProcessEnv, home: string): string {
   return (
-    options.env['LOCAL_DECIDER_HOME'] ??
-    join(options.env['XDG_DATA_HOME'] ?? join(home, '.local', 'share'), 'local-decider')
+    env['LOCAL_DECIDER_HOME'] ??
+    join(env['XDG_DATA_HOME'] ?? join(home, '.local', 'share'), 'local-decider')
   );
+}
+
+function dataDirectory(options: LaunchOptions, deps: LauncherDeps): string {
+  return dataHome(options.env, deps.home ?? homedir());
 }
 
 function ensurePrivateDir(path: string, fs: LauncherFs, uid: number): void {
@@ -289,31 +295,48 @@ function readableFile(path: string, fs: LauncherFs): boolean {
   }
 }
 
-function findCli(options: LaunchOptions, data: string, fs: LauncherFs): string | null {
+export interface GatewayCli {
+  readonly path: string;
+  readonly source: 'env' | 'managed' | 'path';
+}
+
+/**
+ * Locate the gateway CLI: LOCAL_DECIDER_BIN, then the managed install, then PATH,
+ * /opt/homebrew/bin and /usr/local/bin.
+ */
+export function findGatewayCli(
+  env: NodeJS.ProcessEnv,
+  pinnedVersion: string,
+  fs: LauncherFs = defaultFs,
+): GatewayCli | null {
   const managed = join(
-    data,
+    dataHome(env, homedir()),
     'gateway',
-    options.pinnedVersion,
+    pinnedVersion,
     'node_modules',
     '@ziptie-soft',
     'local-decider',
     'dist',
     'cli.js',
   );
-  const candidates = [
-    ...(absolutePath(options.env['LOCAL_DECIDER_BIN']) ? [options.env['LOCAL_DECIDER_BIN']] : []),
-    managed,
-    ...pathEntries(options.env).map((entry) => join(entry, 'local-decider')),
+  const bin = env['LOCAL_DECIDER_BIN'];
+  const candidates: { path: string; source: GatewayCli['source'] }[] = [
+    ...(absolutePath(bin) ? [{ path: bin, source: 'env' as const }] : []),
+    { path: managed, source: 'managed' },
+    ...pathEntries(env).map((entry) => ({
+      path: join(entry, 'local-decider'),
+      source: 'path' as const,
+    })),
   ];
   for (const candidate of candidates) {
     let resolved: string;
     try {
-      resolved = fs.realpathSync(candidate);
+      resolved = fs.realpathSync(candidate.path);
     } catch {
       // Keep searching; a dangling or unreadable executable is not an installation.
       continue;
     }
-    if (readableFile(resolved, fs)) return resolved;
+    if (readableFile(resolved, fs)) return { path: resolved, source: candidate.source };
   }
   return null;
 }
@@ -408,25 +431,36 @@ function installVerified(root: string, version: string, fs: LauncherFs): boolean
   );
 }
 
+type AgeStatus = 'ok' | 'too-new' | 'not-published';
+
+interface RegistryAge {
+  readonly status: AgeStatus;
+  /** Publish time of the pinned version, in milliseconds. */
+  readonly published?: number;
+}
+
 async function registryAge(
   version: string,
   now: number,
   fetcher: typeof fetch,
-): Promise<'ok' | 'too-new' | 'not-published'> {
+): Promise<RegistryAge> {
   try {
     const response = await fetcher(REGISTRY, {
       method: 'GET',
       redirect: 'error',
       signal: AbortSignal.timeout(10_000),
     });
-    if (!response.ok) return 'not-published';
+    if (!response.ok) return { status: 'not-published' };
     const metadata: unknown = await response.json();
     const time =
       record(metadata) && record(metadata['time']) ? metadata['time'][version] : undefined;
-    if (typeof time !== 'string' || !Number.isFinite(Date.parse(time))) return 'not-published';
-    return now - Date.parse(time) >= INSTALL_AGE_MS ? 'ok' : 'too-new';
+    if (typeof time !== 'string' || !Number.isFinite(Date.parse(time))) {
+      return { status: 'not-published' };
+    }
+    const published = Date.parse(time);
+    return { status: now - published >= INSTALL_AGE_MS ? 'ok' : 'too-new', published };
   } catch {
-    return 'not-published';
+    return { status: 'not-published' };
   }
 }
 
@@ -447,12 +481,10 @@ function stageDirs(stage: string, fs: LauncherFs, uid: number): void {
   for (const path of ['home', 'tmp', 'cache']) ensurePrivateDir(join(stage, path), fs, uid);
 }
 
-function installAgeResult(
-  age: 'ok' | 'too-new' | 'not-published',
-  options: LaunchOptions,
-): LaunchResult | null {
+function installAgeResult(age: AgeStatus, options: LaunchOptions): LaunchResult | null {
   if (age === 'ok') return null;
   if (age === 'too-new') {
+    if (options.allowYoungRelease === true) return null;
     return result(
       'too-new',
       'the pinned gateway release is younger than 72 hours',
@@ -473,7 +505,7 @@ async function executeNpmInstall(
   stage: string,
   node: string,
   npm: string,
-  now: number,
+  cutoffMs: number,
   run: ExecFile,
 ): Promise<LaunchResult | null> {
   const environment: NodeJS.ProcessEnv = {
@@ -483,7 +515,7 @@ async function executeNpmInstall(
     LANG: 'C',
     LC_ALL: 'C',
   };
-  const cutoff = new Date(now - INSTALL_AGE_MS).toISOString();
+  const cutoff = new Date(cutoffMs).toISOString();
   const args = [
     npm,
     'install',
@@ -562,8 +594,13 @@ async function installGateway(
 ): Promise<LaunchResult | null> {
   const now = (deps.now ?? Date.now)();
   const age = await registryAge(options.pinnedVersion, now, deps.fetch ?? globalThis.fetch);
-  const ageResult = installAgeResult(age, options);
+  const ageResult = installAgeResult(age.status, options);
   if (ageResult !== null) return ageResult;
+  // An allowed young release keeps its dependencies no newer than the release itself.
+  const cutoffMs =
+    age.status === 'too-new' && age.published !== undefined
+      ? age.published + YOUNG_RELEASE_SLACK_MS
+      : now - INSTALL_AGE_MS;
   const npm = npmCli(node);
   if (!readableFile(npm, fs)) {
     return result(
@@ -584,7 +621,7 @@ async function installGateway(
     ensurePrivateDir(stage, fs, uid);
     stageDirs(stage, fs, uid);
     const destination = join(dirs.gateway, options.pinnedVersion);
-    const installResult = await executeNpmInstall(options, stage, node, npm, now, run);
+    const installResult = await executeNpmInstall(options, stage, node, npm, cutoffMs, run);
     if (installResult !== null) return installResult;
     discardInstallPrivateFiles(stage, fs);
     return promoteInstall(stage, destination, options.pinnedVersion, fs, options.guideUrl);
@@ -752,6 +789,11 @@ interface PreparedGateway {
   readonly runDir: string;
 }
 
+function launchCli(options: LaunchOptions, data: string, fs: LauncherFs): string | null {
+  const env = { ...options.env, LOCAL_DECIDER_HOME: data };
+  return findGatewayCli(env, options.pinnedVersion, fs)?.path ?? null;
+}
+
 async function prepareGateway(
   options: LaunchOptions,
   paths: DataPaths,
@@ -759,7 +801,7 @@ async function prepareGateway(
   deps: LauncherDeps,
   run: ExecFile,
 ): Promise<PreparedGateway | LaunchResult> {
-  let cli = findCli(options, paths.data, fs);
+  let cli = launchCli(options, paths.data, fs);
   let node: string | null = null;
   if (cli === null && options.env['LOCAL_DECIDER_AUTOINSTALL'] === '1') {
     node = await findNode(options, paths.run, run, deps);
@@ -773,7 +815,7 @@ async function prepareGateway(
     }
     const installed = await installGateway(options, paths, node, fs, run, deps);
     if (installed !== null) return installed;
-    cli = findCli(options, paths.data, fs);
+    cli = launchCli(options, paths.data, fs);
   }
   if (cli === null) return manualInstall(options);
   node ??= await findNode(options, paths.run, run, deps);

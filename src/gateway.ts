@@ -1,3 +1,5 @@
+import { parsePolicyList, type PolicyRow } from './core/policy-list.ts';
+import type { OrcaPresetBody } from './core/routing-presets.ts';
 import { readControlToken } from './launcher/local-token.ts';
 import { gatewaySocketPathForEnv } from './launcher/socket-path.ts';
 /**
@@ -63,19 +65,59 @@ export type ControlResult =
   | { readonly ok: true }
   | { readonly ok: false; readonly status?: number; readonly message: string };
 
+/** A control call's answer: the reply body on success, the gateway's error text otherwise. */
+export type ControlBody =
+  | { readonly ok: true; readonly body: unknown }
+  | { readonly ok: false; readonly status?: number; readonly message: string };
+
 export interface GatewayClient {
   /** The decision; null when the gateway is unreachable; `Rejected` on a 4xx refusal. */
   decide(policy: string, body: DecideBody, timeoutMs: number): Promise<DecideReply>;
   /** The gateway's `/health` (`status` is `ok`, `degraded`, `down`), or null when unreachable. */
   health(timeoutMs: number): Promise<GatewayHealth | null>;
-  /** The mode of `policy` from `GET /v1/policies`, or `unknown` on any failure. */
-  policyMode(policy: string, timeoutMs: number): Promise<PolicyMode | 'unknown'>;
+  /** The rows of `GET /v1/policies` in one request, or null when it fails. */
+  policies(timeoutMs: number): Promise<PolicyRow[] | null>;
   /** `POST /v1/policies/:id/mode`. Gateway-wide; needs the local control token. */
   setPolicyMode(policy: string, mode: PolicyMode, timeoutMs: number): Promise<ControlResult>;
+  /** `POST /v1/policies/:id/variant`. Gateway-wide; needs the local control token. */
+  setPolicyVariant(policy: string, variant: string, timeoutMs: number): Promise<ControlResult>;
+  /** A control-route GET (`/v1/engines`, `/v1/config`): the parsed body. Needs the local control token. */
+  controlGet(path: string, timeoutMs: number): Promise<ControlBody>;
   /** `POST /v1/engine/load` or `/unload`; 200 and 202 are ok. */
   engineLoad(action: 'load' | 'unload', timeoutMs: number): Promise<ControlResult>;
-  /** `GET /v1/stats?days=`: the rows, or null. */
-  stats(days: number, timeoutMs: number): Promise<unknown[] | null>;
+  /** `POST /v1/engine`: run this catalog model as the default. Gateway-wide; needs control. */
+  engineUse(
+    engine: string,
+    model: string,
+    timeoutMs: number,
+    device?: string,
+  ): Promise<ControlResult>;
+  /** `POST /v1/policies/:id/selection`: its own model, or `{clear: true}`. Gateway-wide. */
+  setPolicySelection(
+    policy: string,
+    body: { readonly clear: true } | { readonly engine: string; readonly model: string },
+    timeoutMs: number,
+  ): Promise<ControlResult>;
+  /** `POST /v1/routing/presets`: map or remove an Orca preset. Gateway-wide; needs control. */
+  setRoutingPreset(body: OrcaPresetBody, timeoutMs: number): Promise<ControlResult>;
+  /** `POST /v1/engine/mode`: automatic model selection. Gateway-wide; needs control. */
+  engineAuto(timeoutMs: number): Promise<ControlResult>;
+  /** `POST /v1/engine/lifecycle`: eager (never unload) or lazy with the idle minutes. Gateway-wide. */
+  engineLifecycle(
+    lifecycle: 'lazy' | 'eager',
+    idleUnloadMinutes: number,
+    timeoutMs: number,
+  ): Promise<ControlResult>;
+  /** `POST /v1/models/download`: start downloading a catalog model. Gateway-wide; needs control. */
+  modelDownload(engine: string, model: string, timeoutMs: number): Promise<ControlResult>;
+  /** `POST /v1/models/remove`: delete a downloaded model. Gateway-wide; needs control. */
+  modelRemove(engine: string, model: string, timeoutMs: number): Promise<ControlResult>;
+  /** `POST /v1/benchmark`: measure every installed model. Gateway-wide; needs control. */
+  benchmarkStart(timeoutMs: number): Promise<ControlResult>;
+  /** `POST /v1/benchmark/cancel`: stop the running benchmark. Gateway-wide; needs control. */
+  benchmarkCancel(timeoutMs: number): Promise<ControlResult>;
+  /** `GET /v1/stats?days= (plus `&hours=` for a rolling window): the rows, or null. */
+  stats(days: number, timeoutMs: number, hours?: number): Promise<unknown[] | null>;
   /** Whether control calls can be sent: `remote` URLs never get the control token. */
   control(): 'ok' | 'no-token' | 'remote';
   /** Whether requests carry the bearer token: one is set and the URL is https or loopback. */
@@ -98,7 +140,6 @@ const DECISION_ID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 const ROUND_TRIP_MS = 300;
 const MESSAGE_CHARS = 200;
 const CONTROL_HEADER = 'x-local-decider-control';
-const POLICY_MODES: readonly string[] = ['off', 'shadow', 'act'];
 
 function baseOf(raw: string): URL | null {
   if (!URL.canParse(raw)) return null;
@@ -160,15 +201,6 @@ function asHealth(value: unknown): GatewayHealth | null {
   return { status, ...Object.fromEntries(known) };
 }
 
-function modeIn(rows: unknown, policy: string): PolicyMode | 'unknown' {
-  if (!Array.isArray(rows)) return 'unknown';
-  const row = (rows as unknown[]).find(
-    (r) => typeof r === 'object' && r !== null && (r as Record<string, unknown>)['id'] === policy,
-  ) as Record<string, unknown> | undefined;
-  const mode = row?.['mode'];
-  return typeof mode === 'string' && POLICY_MODES.includes(mode) ? (mode as PolicyMode) : 'unknown';
-}
-
 /** The gateway's error text, with every copy of the control token and the bearer token taken out. */
 function errorText(body: unknown, secrets: readonly string[]): string {
   const text =
@@ -186,6 +218,7 @@ interface Reply {
 }
 
 interface CallOptions {
+  readonly method?: 'GET' | 'POST';
   readonly body?: unknown;
   readonly headers?: Readonly<Record<string, string>>;
   /** Read the body of a non-2xx reply too, for its error text. */
@@ -222,7 +255,7 @@ export function createGatewayClient(options: ClientOptions): GatewayClient {
     if (base === null) return null;
     try {
       const res = await send(prefix + path, {
-        method: opts.body === undefined ? 'GET' : 'POST',
+        method: opts.method ?? (opts.body === undefined ? 'GET' : 'POST'),
         headers: requestHeaders(opts),
         redirect: 'error',
         signal: AbortSignal.timeout(timeoutMs),
@@ -241,10 +274,11 @@ export function createGatewayClient(options: ClientOptions): GatewayClient {
   }
 
   async function controlCall(
+    method: 'GET' | 'POST',
     path: string,
     body: unknown,
     timeoutMs: number,
-  ): Promise<ControlResult> {
+  ): Promise<ControlBody> {
     const state = control();
     if (state === 'remote') return { ok: false, message: 'needs a local gateway' };
     const secret = controlToken();
@@ -252,17 +286,28 @@ export function createGatewayClient(options: ClientOptions): GatewayClient {
       return { ok: false, message: 'needs the local control token' };
     }
     const reply = await call(path, timeoutMs, {
-      body,
+      method,
+      ...(method === 'POST' ? { body } : {}),
       headers: { [CONTROL_HEADER]: secret },
       errorBody: true,
     });
     if (reply === null) return { ok: false, message: 'gateway unreachable' };
-    if (reply.status >= 200 && reply.status < 300) return { ok: true };
+    if (reply.status >= 200 && reply.status < 300) return { ok: true, body: reply.body };
     return {
       ok: false,
       status: reply.status,
       message: errorText(reply.body, [secret, ...(token === undefined ? [] : [token])]),
     };
+  }
+
+  /** A POST whose answer body is not needed. */
+  async function controlPost(
+    path: string,
+    body: unknown,
+    timeoutMs: number,
+  ): Promise<ControlResult> {
+    const reply = await controlCall('POST', path, body, timeoutMs);
+    return reply.ok ? { ok: true } : reply;
   }
 
   return {
@@ -278,17 +323,60 @@ export function createGatewayClient(options: ClientOptions): GatewayClient {
     async health(timeoutMs) {
       return asHealth((await call('/health', timeoutMs))?.body);
     },
-    async policyMode(policy, timeoutMs) {
-      return modeIn((await call('/v1/policies', timeoutMs))?.body, policy);
+    async policies(timeoutMs) {
+      const reply = await call('/v1/policies', timeoutMs);
+      return reply === null ? null : parsePolicyList(reply.body);
     },
     setPolicyMode(policy, mode, timeoutMs) {
-      return controlCall(`/v1/policies/${encodeURIComponent(policy)}/mode`, { mode }, timeoutMs);
+      return controlPost(`/v1/policies/${encodeURIComponent(policy)}/mode`, { mode }, timeoutMs);
+    },
+    setPolicyVariant(policy, variant, timeoutMs) {
+      return controlPost(
+        `/v1/policies/${encodeURIComponent(policy)}/variant`,
+        { variant },
+        timeoutMs,
+      );
+    },
+    controlGet(path, timeoutMs) {
+      return controlCall('GET', path, undefined, timeoutMs);
     },
     engineLoad(action, timeoutMs) {
-      return controlCall(`/v1/engine/${action}`, {}, timeoutMs);
+      return controlPost(`/v1/engine/${action}`, {}, timeoutMs);
     },
-    async stats(days, timeoutMs) {
-      const rows = (await call(`/v1/stats?days=${Math.trunc(days)}`, timeoutMs))?.body;
+    engineUse(engine, model, timeoutMs, device) {
+      return controlPost(
+        '/v1/engine',
+        device === undefined ? { engine, model } : { engine, model, device },
+        timeoutMs,
+      );
+    },
+    setPolicySelection(policy, body, timeoutMs) {
+      return controlPost(`/v1/policies/${encodeURIComponent(policy)}/selection`, body, timeoutMs);
+    },
+    setRoutingPreset(body, timeoutMs) {
+      return controlPost('/v1/routing/presets', body, timeoutMs);
+    },
+    engineAuto(timeoutMs) {
+      return controlPost('/v1/engine/mode', { mode: 'auto' }, timeoutMs);
+    },
+    engineLifecycle(lifecycle, idleUnloadMinutes, timeoutMs) {
+      return controlPost('/v1/engine/lifecycle', { lifecycle, idleUnloadMinutes }, timeoutMs);
+    },
+    modelDownload(engine, model, timeoutMs) {
+      return controlPost('/v1/models/download', { engine, model }, timeoutMs);
+    },
+    modelRemove(engine, model, timeoutMs) {
+      return controlPost('/v1/models/remove', { engine, model }, timeoutMs);
+    },
+    benchmarkStart(timeoutMs) {
+      return controlPost('/v1/benchmark', { scope: 'installed', client: 'api' }, timeoutMs);
+    },
+    benchmarkCancel(timeoutMs) {
+      return controlPost('/v1/benchmark/cancel', {}, timeoutMs);
+    },
+    async stats(days, timeoutMs, hours) {
+      const window = hours === undefined ? '' : `&hours=${Math.trunc(hours)}`;
+      const rows = (await call(`/v1/stats?days=${Math.trunc(days)}${window}`, timeoutMs))?.body;
       return Array.isArray(rows) ? (rows as unknown[]) : null;
     },
     control,

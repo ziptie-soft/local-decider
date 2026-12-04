@@ -5,111 +5,92 @@
  * (`secrets.set`), is never read back, and never travels in a request.
  */
 import {
-  atom,
   Badge,
   Button,
   Callout,
-  Card,
-  Code,
-  Collapsible,
   EmptyState,
   Heading,
   IconButton,
-  Input,
-  KeyValue,
   Link,
   plugin,
-  RadioGroup,
   read,
   Row,
   set,
   shell,
-  secrets,
   Stack,
+  Tab,
+  Tabs,
   Text,
   type OrcaNode,
   type PanelContext,
 } from 'orca';
 
-import type { PolicyMode } from '../gateway.ts';
+import { PANEL_CHANGED, PANEL_REQUESTS, type PanelState } from '../panel-protocol.ts';
 import {
-  PANEL_CHANGED,
-  TOKEN_MAX_CHARS,
-  PANEL_REQUESTS,
-  type ActionResult,
-  type CommandRiskStats,
-  type PanelState,
-} from '../panel-protocol.ts';
+  act,
+  benchmarkAtom,
+  busyAtom,
+  GUIDE_URL,
+  loadBenchmark,
+  loadModels,
+  loadRecent,
+  modelsAtom,
+  loadTabData,
+  noticeAtom,
+  refreshState,
+  run,
+  stateAtom,
+  tabAtom,
+} from './actions.ts';
+import { isBenchmarkRunning } from './benchmark-model.ts';
+import DecisionsTab from './decisions-tab.tsx';
+import { skipWhileInFlight } from './in-flight.ts';
 import {
-  actionReason,
-  gatewayRows,
   healthBadge,
-  modeLine,
-  modeOptions,
   offlineStart,
-  pickedMode,
-  pluginRows,
-  statsRows,
-  tokenView,
+  YOUNG_RELEASE_TEXT,
+  YOUNG_RELEASE_TITLE,
+  youngRelease,
 } from './model.ts';
-import { removeToken, saveToken, type TokenDeps, type TokenOutcome } from './token-actions.ts';
+import { hasRunningDownload } from './models-model.ts';
+import ModelsTab from './models-tab.tsx';
+import OverviewTab from './overview-tab.tsx';
+import PluginTab from './plugin-tab.tsx';
 
-const GUIDE_URL =
-  'https://github.com/ziptie-soft/local-decider/blob/master/packages/orca-plugin/README.md';
-const START_TIMEOUT_MS = 60_000;
-
-const stateAtom = atom<PanelState | null>(null);
-const busyAtom = atom<string | null>(null);
-const noticeAtom = atom<ActionResult | null>(null);
-const statsAtom = atom<CommandRiskStats | null>(null);
-const pickedAtom = atom<PolicyMode | null>(null);
-const tokenDraftAtom = atom('');
-
-async function ask(name: string, input?: Record<string, string>): Promise<unknown> {
-  return plugin.request(name, input, { timeoutMs: START_TIMEOUT_MS });
-}
-
-/** Run one request with the buttons disabled; a failure becomes the notice. */
-async function run(label: string, action: () => Promise<void>): Promise<void> {
-  if (read(busyAtom) !== null) return;
-  set(busyAtom, label);
-  try {
-    await action();
-  } catch (error) {
-    set(noticeAtom, { ok: false, message: String(error) });
-  } finally {
-    set(busyAtom, null);
-  }
-}
-
-async function refreshState(name: string): Promise<void> {
-  set(stateAtom, (await ask(name)) as PanelState);
-}
-
-async function act(name: string, input: Record<string, string>): Promise<void> {
-  set(noticeAtom, (await ask(name, input)) as ActionResult);
-  await refreshState(PANEL_REQUESTS.state);
-}
-
-const tokenDeps: TokenDeps = { secrets, request: (name) => ask(name) };
-
-/** Show the outcome; the draft is cleared on every Save, valid or not. */
-async function applyToken(outcome: Promise<TokenOutcome>): Promise<void> {
-  set(tokenDraftAtom, '');
-  const result = await outcome;
-  set(noticeAtom, result.notice);
-  if (result.state !== undefined) set(stateAtom, result.state);
-}
-
-function loadStats(): Promise<void> {
-  return run('stats', async () => {
-    set(statsAtom, (await ask(PANEL_REQUESTS.stats)) as CommandRiskStats | null);
-  });
-}
+const RECENT_REFRESH_MS = 60_000;
+const DOWNLOAD_POLL_MS = 2_000;
 
 export function setup(ctx: PanelContext): void {
   ctx.subscriptions.push(plugin.on(PANEL_CHANGED, (payload) => set(stateAtom, payload as never)));
   void run('refresh', () => refreshState(PANEL_REQUESTS.state));
+  void loadRecent(false);
+  void loadTabData(read(tabAtom), false);
+  const timer = setInterval(() => {
+    if (read(ctx.visible)) void loadRecent(false);
+  }, RECENT_REFRESH_MS);
+  const pollModels = skipWhileInFlight(() => loadModels(true));
+  const downloads = setInterval(() => {
+    if (read(ctx.visible) && read(tabAtom) === 'models' && hasRunningDownload(read(modelsAtom))) {
+      pollModels();
+    }
+  }, DOWNLOAD_POLL_MS);
+  const pollBenchmark = skipWhileInFlight(loadBenchmark);
+  const benchmark = setInterval(() => {
+    if (
+      read(ctx.visible) &&
+      read(tabAtom) === 'models' &&
+      isBenchmarkRunning(read(benchmarkAtom))
+    ) {
+      pollBenchmark();
+    }
+  }, DOWNLOAD_POLL_MS);
+  ctx.subscriptions.push({
+    dispose: () => {
+      clearInterval(timer);
+      clearInterval(downloads);
+      clearInterval(benchmark);
+    },
+  });
 }
 
 function Header(props: { state: PanelState; busy: boolean }): OrcaNode {
@@ -123,7 +104,13 @@ function Header(props: { state: PanelState; busy: boolean }): OrcaNode {
           icon="refresh"
           label="Refresh"
           disabled={props.busy}
-          onPress={() => run('refresh', () => refreshState(PANEL_REQUESTS.refresh))}
+          onPress={() =>
+            run('refresh', async () => {
+              await refreshState(PANEL_REQUESTS.refresh);
+              await loadRecent(true);
+              await loadTabData(read(tabAtom), true);
+            })
+          }
         />
       </Row>
     </Row>
@@ -155,157 +142,22 @@ function OfflineNotice(props: { state: PanelState; busy: boolean }): OrcaNode {
   );
 }
 
-function GatewayCard(props: { state: PanelState; busy: boolean }): OrcaNode {
-  const reason = actionReason(props.state);
-  const off = props.busy || reason !== undefined;
+function YoungReleaseNotice(props: { state: PanelState; busy: boolean }): OrcaNode {
+  if (!youngRelease(props.state)) return null;
   return (
-    <Card title="Gateway">
+    <Callout tone="warning" title={YOUNG_RELEASE_TITLE}>
       <Stack gap="sm">
-        <KeyValue items={gatewayRows(props.state)} />
+        <Text>{YOUNG_RELEASE_TEXT}</Text>
         <Row gap="sm">
           <Button
-            disabled={off}
-            onPress={() => run('engine', () => act(PANEL_REQUESTS.engine, { action: 'load' }))}
+            disabled={props.busy}
+            onPress={() => run('install-young', () => act(PANEL_REQUESTS.installYoung, {}))}
           >
-            Load model
-          </Button>
-          <Button
-            disabled={off}
-            onPress={() => run('engine', () => act(PANEL_REQUESTS.engine, { action: 'unload' }))}
-          >
-            Unload model
-          </Button>
-        </Row>
-        {reason === undefined ? null : <Text muted>{reason}</Text>}
-      </Stack>
-    </Card>
-  );
-}
-
-function TokenCard(props: { state: PanelState; busy: boolean }): OrcaNode {
-  const view = tokenView(props.state);
-  const off = props.busy || !view.canSave;
-  const save = (): Promise<void> =>
-    run('token', () => applyToken(saveToken(tokenDeps, read(tokenDraftAtom))));
-  return (
-    <Card title="Gateway token" description="Only for a gateway started with LOCAL_DECIDER_TOKEN">
-      <Stack gap="sm">
-        <KeyValue items={view.rows} />
-        <Input
-          label="New token"
-          type="password"
-          value={read(tokenDraftAtom)}
-          maxLength={TOKEN_MAX_CHARS}
-          disabled={off}
-          onChange={(value) => set(tokenDraftAtom, value)}
-          onSubmit={() => void save()}
-        />
-        <Row gap="sm">
-          <Button disabled={off} onPress={save}>
-            Save token
-          </Button>
-          <Button
-            disabled={props.busy || !view.canClear}
-            onPress={() => run('token', () => applyToken(removeToken(tokenDeps)))}
-          >
-            Remove token
-          </Button>
-        </Row>
-        {view.note === undefined ? null : <Text muted>{view.note}</Text>}
-      </Stack>
-    </Card>
-  );
-}
-
-function CommandRiskCard(props: { state: PanelState; busy: boolean }): OrcaNode {
-  const { state } = props;
-  const reason = actionReason(state);
-  const picked = pickedMode(state, read(pickedAtom));
-  return (
-    <Card title="Command risk">
-      <Stack gap="sm">
-        <Row gap="sm" align="center">
-          <Text>Gateway mode</Text>
-          <Badge>{modeLine(state.gatewayMode)}</Badge>
-        </Row>
-        <RadioGroup
-          label="Mode"
-          {...(picked === undefined ? {} : { value: picked })}
-          options={modeOptions()}
-          disabled={state.control !== 'ok'}
-          onChange={(value) => set(pickedAtom, value as PolicyMode)}
-        />
-        <Callout tone="warning">
-          This changes command-risk for every client of this gateway: Claude Code hooks, Codex, pi
-          and Paseo.
-        </Callout>
-        <Row gap="sm">
-          <Button
-            disabled={props.busy || reason !== undefined || picked === undefined}
-            onPress={() =>
-              picked === undefined
-                ? undefined
-                : run('mode', () => act(PANEL_REQUESTS.policyMode, { mode: picked }))
-            }
-          >
-            Apply
-          </Button>
-        </Row>
-        {reason === undefined ? null : <Text muted>{reason}</Text>}
-        <Text muted>The "When unsure" setting applies only in act mode.</Text>
-      </Stack>
-    </Card>
-  );
-}
-
-function StatsCard(props: { busy: boolean }): OrcaNode {
-  const view = statsRows(read(statsAtom));
-  return (
-    <Card title="Last 7 days" description="All clients of this gateway">
-      <Stack gap="sm">
-        {view.empty === undefined ? (
-          <KeyValue items={view.rows} />
-        ) : (
-          <Text muted>{view.empty}</Text>
-        )}
-        <Row gap="sm">
-          <Button disabled={props.busy} onPress={() => loadStats()}>
-            Load stats
+            Install now anyway
           </Button>
         </Row>
       </Stack>
-    </Card>
-  );
-}
-
-function PluginCard(props: { state: PanelState }): OrcaNode {
-  return (
-    <Card title="This plugin" description="Change these in Settings → Plugins → local-decider">
-      <KeyValue items={pluginRows(props.state)} />
-    </Card>
-  );
-}
-
-const CLI_COMMANDS = [
-  'local-decider engine list',
-  'local-decider engine use <id>',
-  'local-decider bench',
-  'local-decider policies use command-risk command-risk-binary',
-  'local-decider stats',
-  'local-decider config path',
-];
-
-function MoreSettings(): OrcaNode {
-  return (
-    <Collapsible title="More settings">
-      <Stack gap="sm">
-        <Text muted>The rest is set from a terminal with the local-decider CLI:</Text>
-        {CLI_COMMANDS.map((command) => (
-          <Code block>{command}</Code>
-        ))}
-        <Link onPress={() => shell.openExternal(GUIDE_URL)}>Plugin guide</Link>
-      </Stack>
-    </Collapsible>
+    </Callout>
   );
 }
 
@@ -318,15 +170,31 @@ export default function Panel(): OrcaNode {
     <Stack gap="md">
       <Header state={state} busy={busy} />
       <OfflineNotice state={state} busy={busy} />
+      <YoungReleaseNotice state={state} busy={busy} />
       {notice === null ? null : (
         <Callout tone={notice.ok ? 'success' : 'danger'}>{notice.message}</Callout>
       )}
-      <GatewayCard state={state} busy={busy} />
-      <TokenCard state={state} busy={busy} />
-      <CommandRiskCard state={state} busy={busy} />
-      <StatsCard busy={busy} />
-      <PluginCard state={state} />
-      <MoreSettings />
+      <Tabs
+        label="local-decider sections"
+        value={read(tabAtom)}
+        onChange={(value) => {
+          set(tabAtom, value);
+          void loadTabData(value, false);
+        }}
+      >
+        <Tab value="overview" label="Overview">
+          <OverviewTab state={state} busy={busy} />
+        </Tab>
+        <Tab value="decisions" label="Decisions">
+          <DecisionsTab state={state} busy={busy} />
+        </Tab>
+        <Tab value="models" label="Models">
+          <ModelsTab />
+        </Tab>
+        <Tab value="plugin" label="Plugin">
+          <PluginTab state={state} busy={busy} />
+        </Tab>
+      </Tabs>
     </Stack>
   );
 }

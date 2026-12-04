@@ -8,6 +8,11 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { createAgentTerminals, type AgentTerminals } from './agent-terminals.ts';
+import { cliView, gatewayCliPaths, type CliView, type GatewayCliPaths } from './cli-command.ts';
+import { parseBenchmarkSummary } from './core/benchmark-summary.ts';
+import { parseEngineSummary } from './core/engine-summary.ts';
+import { modeOf, type PolicyRow } from './core/policy-list.ts';
+import { orcaPresetBody } from './core/routing-presets.ts';
 import { createGate, type Gate } from './gate.ts';
 import { readGatewayToken, tokenFromEnv, type GatewayToken } from './gateway-token.ts';
 import {
@@ -22,7 +27,7 @@ import {
 import { createHookWatch, type HookWatch } from './hook-watch.ts';
 import { hostCalls } from './host-calls.ts';
 import { routableAgent } from './launch-command.ts';
-import { launchGateway, type LaunchResult } from './launcher/launch.ts';
+import { findGatewayCli, launchGateway, type LaunchResult } from './launcher/launch.ts';
 import { gatewaySocketPathForEnv } from './launcher/socket-path.ts';
 import type {
   Disposable,
@@ -33,14 +38,33 @@ import type {
 } from './orca-types.ts';
 import { registerPanelApi, statsRow } from './panel-api.ts';
 import {
+  DECISION_POLICIES,
   PANEL_CHANGED,
+  type DecisionInfo,
   type ActionResult,
-  type CommandRiskStats,
+  type PolicyStats,
+  type StatsBundle,
+  type DefaultModelInput,
   type EngineInput,
+  type LifecycleInput,
+  type BenchmarkRunInput,
+  type BenchmarkView,
+  type ModelFileInput,
+  type ModelsView,
+  type PresetInput,
+  type PresetResult,
+  type PresetsView,
+  type Unavailable,
   type PanelState,
+  type PolicyModelInput,
+  type RecentStats,
   type PolicyModeInput,
+  type VariantInput,
   type TokenState,
 } from './panel-protocol.ts';
+import { controlReason } from './panel/model.ts';
+import { NOT_SWITCHABLE_NOTE } from './panel/models-model.ts';
+import { presetRows } from './presets.ts';
 import { createRouter, ROUTING_POLICY, type Router } from './routing.ts';
 import { createSendGuard, type SendGuard } from './send-guard.ts';
 import { DEFAULT_SETTINGS, parseSettings, type Settings } from './settings.ts';
@@ -49,6 +73,7 @@ import {
   polledHealth,
   replyHealth,
   statusParams,
+  statusNotification,
   statusReport,
   type Health,
   type StatusState,
@@ -65,10 +90,50 @@ export const SHADOW_COMMAND = 'local-decider.command-risk-shadow';
 const HEALTH_TIMEOUT_MS = 1500;
 const POLICY = 'command-risk';
 const CONTROL_TIMEOUT_MS = 5000;
+/** A decision's own model may have to load before the gateway answers. */
+const SELECTION_TIMEOUT_MS = 30_000;
 const STATS_DAYS = 7;
+/** How long the press message waits for the 24-hour counts. */
+const STATUS_RECENT_MS = 1500;
+/** `ld.recent`: how long a fetched window is reused, and the least time between gateway calls. */
+const RECENT_TTL_MS = 60_000;
+const EMPTY_STATS: PolicyStats = {
+  decisions: 0,
+  enforced: 0,
+  actions: {},
+  errors: 0,
+  busy: 0,
+};
+const RECENT_MIN_GAP_MS = 5_000;
+/** `ld.models`: how long a read of `GET /v1/engines` is reused, and while a download runs. */
+const MODELS_TTL_MS = 10_000;
+const MODELS_DOWNLOAD_TTL_MS = 2_000;
+const MODELS_TIMEOUT_MS = 3_000;
+const DOWNLOAD_START_TIMEOUT_MS = 10_000;
+const REMOVE_TIMEOUT_MS = 90_000;
+const BENCHMARK_TIMEOUT_MS = 10_000;
+const AUTO_NOTICE =
+  'Automatic selection is on: the gateway picks the best model for this computer.';
+/** The idle minutes sent with `eager` when the gateway reports none. */
+const DEFAULT_IDLE_MINUTES = 15;
+/** The first gateway whose `/v1/stats` takes `hours` for a rolling window. */
+const HOURS_SINCE = '3.6.0';
+
+/** Whether dotted version `a` is at least `b`; a missing or odd version is older. */
+function atLeast(a: string | undefined, b: string): boolean {
+  const left = /^v?(\d+)\.(\d+)\.(\d+)/
+    .exec(a ?? '')
+    ?.slice(1)
+    .map(Number);
+  if (left === undefined) return false;
+  const right = b.split('.').map(Number);
+  const at = left.findIndex((n, i) => n !== right[i]);
+  return at === -1 || (left[at] ?? 0) > (right[at] ?? 0);
+}
 /** At most one `ld.changed` post per interval; Orca allows 200 per 10 s. */
 const PANEL_POST_MS = 250;
 const POLL_MS = 60_000;
+const RECENT_EVERY_TICKS = 5;
 const GUIDE_URL =
   'https://github.com/ziptie-soft/local-decider/blob/master/packages/orca-plugin/README.md';
 /** Used when `package.json` cannot be read; release-please keeps the file current. */
@@ -83,6 +148,8 @@ export interface WorkerOptions {
   /** Runs `fn` after `ms`; returns a cancel function. Defaults to an unref'd `setTimeout`. */
   readonly after?: (fn: () => void, ms: number) => () => void;
   readonly launch?: typeof launchGateway;
+  /** Finds the gateway CLI; defaults to the launcher's finder. */
+  readonly findCli?: typeof findGatewayCli;
   /** The plugin folder; defaults to the folder above `src/`. */
   readonly root?: string;
 }
@@ -98,8 +165,11 @@ function readJson(path: string): Record<string, unknown> {
 
 function versions(root: string): { plugin: string; gateway: string } {
   const plugin = readJson(join(root, 'orca-plugin.json'))['version'];
-  const pinned = (readJson(join(root, 'package.json'))['localDecider'] as { gateway?: unknown })
-    ?.gateway;
+  const pinned = (
+    readJson(join(root, 'package.json'))['localDecider'] as {
+      gateway?: unknown;
+    }
+  )?.gateway;
   return {
     plugin: typeof plugin === 'string' ? plugin : '0.0.0',
     gateway: typeof pinned === 'string' ? pinned : FALLBACK_GATEWAY,
@@ -116,6 +186,26 @@ function defaultAfter(fn: () => void, ms: number): () => void {
   const handle = setTimeout(fn, ms);
   handle.unref();
   return () => clearTimeout(handle);
+}
+
+/** `rt.recent()`, or null when it takes longer than the press message waits. */
+function recentWithin(
+  rt: Runtime,
+  after: (fn: () => void, ms: number) => () => void,
+): Promise<RecentStats | null> {
+  return new Promise((resolve) => {
+    const cancel = after(() => resolve(null), STATUS_RECENT_MS);
+    rt.recent().then(
+      (recent) => {
+        cancel();
+        resolve(recent);
+      },
+      () => {
+        cancel();
+        resolve(null);
+      },
+    );
+  });
 }
 
 /**
@@ -135,6 +225,8 @@ export function launcherEnv(env: NodeJS.ProcessEnv, settings: Settings): NodeJS.
 class Runtime {
   settings: Settings = DEFAULT_SETTINGS;
   health: Health = 'unknown';
+  /** The rows of the last `GET /v1/policies`; empty when it failed or the gateway is down. */
+  policies: readonly PolicyRow[] = [];
   gatewayMode: PolicyMode | 'unknown' = 'unknown';
   routingMode: PolicyMode | 'unknown' = 'unknown';
   turnOutcomeMode: PolicyMode | 'unknown' = 'unknown';
@@ -142,7 +234,16 @@ class Runtime {
   gateway: GatewayHealth | undefined;
   lastDecision: string | undefined;
   launch: string | undefined;
+  youngInstalling = false;
   lastPostAt = Number.NEGATIVE_INFINITY;
+  lastStatusKey: string | undefined;
+  pollTicks = 0;
+  recentCache: RecentStats | undefined;
+  recentCalledAt = Number.NEGATIVE_INFINITY;
+  recentFlight: Promise<RecentStats | null> | undefined;
+  /** The CLI the local gateway reported, once asked; `undefined` until a `GET /v1/config` answered. */
+  gatewayCli: GatewayCliPaths | null | undefined;
+  modelsCache: { readonly view: ModelsView; readonly at: number } | undefined;
   postTimer: (() => void) | undefined;
   disposed = false;
   client: GatewayClient;
@@ -286,6 +387,25 @@ class Runtime {
     }
   }
 
+  private decisions(): DecisionInfo[] {
+    return DECISION_POLICIES.map((id) => {
+      const row = this.policies.find((r) => r.id === id);
+      const variants = (row?.variants ?? []).map((v) => ({
+        id: v,
+        description: this.policies.find((r) => r.id === v)?.description ?? '',
+      }));
+      return {
+        id,
+        mode: this.health === 'offline' ? 'unknown' : modeOf(this.policies, id),
+        ...(row?.variant === undefined ? {} : { variant: row.variant }),
+        variants: this.health === 'offline' ? [] : variants,
+        selection: this.health === 'offline' ? null : (row?.selection ?? null),
+        ...(row?.selectionStatus === undefined ? {} : { selectionStatus: row.selectionStatus }),
+        ...(row?.selectionReason === undefined ? {} : { selectionReason: row.selectionReason }),
+      };
+    });
+  }
+
   /** What the panel shows. Never holds a token value: only whether control calls can go out. */
   panelState(): PanelState {
     const { gateway, lastDecision, lastRoute, launch } = this;
@@ -298,10 +418,12 @@ class Runtime {
       gatewayMode: this.health === 'offline' ? 'unknown' : this.gatewayMode,
       routingMode: this.health === 'offline' ? 'unknown' : this.routingMode,
       turnOutcomeMode: this.health === 'offline' ? 'unknown' : this.turnOutcomeMode,
+      decisions: this.decisions(),
       url: this.settings.url,
       transport: socket ? 'socket' : 'tcp',
       control: this.client.control(),
       token: this.tokenState(),
+      cli: this.cliView(),
       ...(gateway === undefined ? {} : { gateway }),
       ...(lastDecision === undefined ? {} : { lastDecision }),
       ...(lastRoute === undefined ? {} : { lastRoute }),
@@ -314,8 +436,27 @@ class Runtime {
         preloadModel: this.settings.preloadModel,
         routing: this.settings.routing,
         turnOutcome: this.settings.turnOutcome,
+        statusBar: this.settings.statusBar,
+        gatewayUrl: this.settings.defaultEndpoint ? '' : this.settings.url,
       },
     };
+  }
+
+  /** The CLI command to print: the local gateway's own, else the one the launcher finds. */
+  cliView(): CliView {
+    const find = this.options.findCli ?? findGatewayCli;
+    return cliView({
+      gateway: this.gatewayCli ?? null,
+      found: find(this.env, this.version.gateway),
+      version: this.version.gateway,
+    });
+  }
+
+  /** Ask a reachable local gateway for its CLI, once per settings load. */
+  async probeCli(): Promise<void> {
+    if (this.gatewayCli !== undefined || this.client.control() !== 'ok') return;
+    const reply = await this.client.controlGet('/v1/config', MODELS_TIMEOUT_MS);
+    if (reply.ok) this.gatewayCli = gatewayCliPaths(reply.body);
   }
 
   async refresh(): Promise<PanelState> {
@@ -340,11 +481,50 @@ class Runtime {
     return this.panelState();
   }
 
+  /**
+   * `ld.install-young`: the person chose to install a release younger than 72 hours. Only for the
+   * local default endpoint with Install the gateway on, one at a time; nothing else sets the flag.
+   */
+  async installYoung(): Promise<ActionResult> {
+    if (this.youngInstalling) return { ok: false, message: 'An install is already running.' };
+    if (!this.settings.defaultEndpoint) {
+      return { ok: false, message: 'Only the local gateway can be installed from here.' };
+    }
+    if (!this.settings.autoInstall) {
+      return {
+        ok: false,
+        message:
+          'Turn on Install the gateway in Settings → Plugins → local-decider, then try again.',
+      };
+    }
+    this.youngInstalling = true;
+    try {
+      const result = await this.start(true);
+      return { ok: result.ok, message: `Gateway ${result.status}: ${result.message}` };
+    } finally {
+      this.youngInstalling = false;
+    }
+  }
+
   async applyMode(input: PolicyModeInput): Promise<ActionResult> {
-    const result = await this.client.setPolicyMode(POLICY, input.mode, CONTROL_TIMEOUT_MS);
+    const { policy, mode } = input;
+    const result = await this.client.setPolicyMode(policy, mode, CONTROL_TIMEOUT_MS);
     await this.checkHealth();
     return result.ok
-      ? { ok: true, message: `command-risk is now ${input.mode} for every client of this gateway` }
+      ? { ok: true, message: `${policy} is now ${mode} for every client of this gateway` }
+      : { ok: false, message: result.message };
+  }
+
+  async applyVariant(input: VariantInput): Promise<ActionResult> {
+    const { policy, variant } = input;
+    const listed = this.policies.find((r) => r.id === policy)?.variants ?? [];
+    if (!listed.includes(variant)) {
+      return { ok: false, message: `${variant} is not a variant of ${policy}` };
+    }
+    const result = await this.client.setPolicyVariant(policy, variant, CONTROL_TIMEOUT_MS);
+    await this.checkHealth();
+    return result.ok
+      ? { ok: true, message: `${policy} now answers with ${variant} for every client` }
       : { ok: false, message: result.message };
   }
 
@@ -356,8 +536,230 @@ class Runtime {
       : { ok: false, message: result.message };
   }
 
-  async stats(): Promise<CommandRiskStats | null> {
-    return statsRow(await this.client.stats(STATS_DAYS, CONTROL_TIMEOUT_MS));
+  /** `ld.default-model`: run a catalog model as the gateway's default, or turn automatic on. */
+  async applyDefaultModel(input: DefaultModelInput): Promise<ActionResult> {
+    if ('auto' in input) {
+      const result = await this.client.engineAuto(CONTROL_TIMEOUT_MS);
+      this.modelsCache = undefined;
+      return result.ok
+        ? { ok: true, message: AUTO_NOTICE }
+        : { ok: false, message: result.message };
+    }
+    const view = await this.models(true);
+    if ('unavailable' in view) return { ok: false, message: view.unavailable };
+    if (!view.switchable) return { ok: false, message: NOT_SWITCHABLE_NOTE };
+    const row = view.models.find((m) => m.engine === input.engine && m.id === input.model);
+    if (row === undefined) return { ok: false, message: `${input.model} is not in the catalog` };
+    if (!row.installed || !row.fits) {
+      return { ok: false, message: `${row.label} is not downloaded or does not fit this computer` };
+    }
+    const { device } = input;
+    if (device !== undefined) {
+      const known = view.engines.find((e) => e.id === row.engine)?.devices ?? [];
+      if (!known.includes(device)) {
+        return { ok: false, message: `${row.label} can't run on ${device}` };
+      }
+    }
+    const result = await this.client.engineUse(row.engine, row.id, CONTROL_TIMEOUT_MS, device);
+    this.modelsCache = undefined;
+    await this.checkHealth();
+    return result.ok
+      ? {
+          ok: true,
+          message: `The default model is now ${row.label} for every client of this gateway.`,
+        }
+      : { ok: false, message: result.message };
+  }
+
+  /** `ld.policy-model`: give a decision a model of its own, or return it to the default model. */
+  async applyPolicyModel(input: PolicyModelInput): Promise<ActionResult> {
+    const { policy, model } = input;
+    if (model === null) {
+      const result = await this.client.setPolicySelection(
+        policy,
+        { clear: true },
+        SELECTION_TIMEOUT_MS,
+      );
+      await this.checkHealth();
+      return result.ok
+        ? { ok: true, message: `${policy} now uses the default model` }
+        : { ok: false, message: result.message };
+    }
+    const view = await this.models(true);
+    if ('unavailable' in view) return { ok: false, message: view.unavailable };
+    const row = view.models.find((m) => m.engine === model.engine && m.id === model.model);
+    if (row === undefined) return { ok: false, message: `${model.model} is not in the catalog` };
+    if (!row.installed || !row.fits) {
+      return {
+        ok: false,
+        message: `${row.label} is not downloaded or does not fit this computer`,
+      };
+    }
+    const result = await this.client.setPolicySelection(
+      policy,
+      { engine: row.engine, model: row.id },
+      SELECTION_TIMEOUT_MS,
+    );
+    await this.checkHealth();
+    return result.ok
+      ? {
+          ok: true,
+          message: `${policy} now uses ${row.label}, for every client of this gateway`,
+        }
+      : { ok: false, message: result.message };
+  }
+
+  /** `ld.lifecycle`: unload the model after some idle minutes, or keep it loaded (eager). */
+  async applyLifecycle(input: LifecycleInput): Promise<ActionResult> {
+    const view = await this.models();
+    if ('unavailable' in view) return { ok: false, message: view.unavailable };
+    const minutes = input.minutes ?? view.active?.idleUnloadMinutes ?? DEFAULT_IDLE_MINUTES;
+    const result = await this.client.engineLifecycle(
+      input.minutes === null ? 'eager' : 'lazy',
+      minutes,
+      CONTROL_TIMEOUT_MS,
+    );
+    this.modelsCache = undefined;
+    if (!result.ok) return { ok: false, message: result.message };
+    return {
+      ok: true,
+      message:
+        input.minutes === null
+          ? 'The model now stays loaded for every client of this gateway.'
+          : `The model now unloads after ${input.minutes} min idle for every client of this gateway.`,
+    };
+  }
+
+  /** `ld.model-file`: start a download, or remove a downloaded model that is not the active one. */
+  async applyModelFile(input: ModelFileInput): Promise<ActionResult> {
+    const view = await this.models(true);
+    if ('unavailable' in view) return { ok: false, message: view.unavailable };
+    const row = view.models.find((m) => m.engine === input.engine && m.id === input.model);
+    if (row === undefined) return { ok: false, message: `${input.model} is not in the catalog` };
+    if (input.action === 'download') {
+      if (row.installed) return { ok: false, message: `${row.label} is already downloaded` };
+      const result = await this.client.modelDownload(row.engine, row.id, DOWNLOAD_START_TIMEOUT_MS);
+      this.modelsCache = undefined;
+      return result.ok
+        ? { ok: true, message: `Downloading ${row.label}…` }
+        : { ok: false, message: result.message };
+    }
+    if (!row.installed) return { ok: false, message: `${row.label} is not downloaded` };
+    if (view.active?.engine === row.engine && view.active.model === row.id) {
+      return { ok: false, message: `${row.label} is the model in use; choose another first` };
+    }
+    const result = await this.client.modelRemove(row.engine, row.id, REMOVE_TIMEOUT_MS);
+    this.modelsCache = undefined;
+    return result.ok
+      ? { ok: true, message: `Removed ${row.label}.` }
+      : { ok: false, message: result.message };
+  }
+
+  /** `ld.benchmark`: the benchmark job and its results. */
+  async benchmark(): Promise<BenchmarkView | Unavailable> {
+    const reason = controlReason(this.client.control());
+    if (reason !== undefined) return { unavailable: reason };
+    const reply = await this.client.controlGet('/v1/benchmark', MODELS_TIMEOUT_MS);
+    return reply.ok ? parseBenchmarkSummary(reply.body) : { unavailable: reply.message };
+  }
+
+  /** `ld.benchmark-run`: start a benchmark of the installed models, or cancel the running one. */
+  async applyBenchmarkRun(input: BenchmarkRunInput): Promise<ActionResult> {
+    const result =
+      input.action === 'start'
+        ? await this.client.benchmarkStart(BENCHMARK_TIMEOUT_MS)
+        : await this.client.benchmarkCancel(BENCHMARK_TIMEOUT_MS);
+    if (!result.ok) return { ok: false, message: result.message };
+    this.modelsCache = undefined;
+    return {
+      ok: true,
+      message: input.action === 'start' ? 'Benchmark started.' : 'Cancelling the benchmark…',
+    };
+  }
+
+  /** `ld.models`: the gateway's models, cached for 10 s (2 s while a download runs). */
+  async models(force = false): Promise<ModelsView | Unavailable> {
+    const control = this.client.control();
+    const reason = controlReason(control);
+    if (reason !== undefined) return { unavailable: reason };
+    const now = (this.options.now ?? Date.now)();
+    const cached = this.modelsCache;
+    if (!force && cached !== undefined) {
+      const running = cached.view.downloads.some((d) => d.state === 'running');
+      if (now - cached.at < (running ? MODELS_DOWNLOAD_TTL_MS : MODELS_TTL_MS)) return cached.view;
+    }
+    const reply = await this.client.controlGet('/v1/engines', MODELS_TIMEOUT_MS);
+    if (!reply.ok) return { unavailable: reply.message };
+    const view = parseEngineSummary(reply.body);
+    this.modelsCache = { view, at: now };
+    return view;
+  }
+
+  /** `ld.presets`: the Orca presets of `GET /v1/config`, with the active routing variant's routes. */
+  async presets(): Promise<PresetsView | Unavailable> {
+    const reason = controlReason(this.client.control());
+    if (reason !== undefined) return { unavailable: reason };
+    const reply = await this.client.controlGet('/v1/config', MODELS_TIMEOUT_MS);
+    if (!reply.ok) return { unavailable: reply.message };
+    const routing = this.policies.find((r) => r.id === ROUTING_POLICY);
+    const active = this.policies.find((r) => r.id === (routing?.variant ?? ROUTING_POLICY));
+    return { presets: presetRows(reply.body, active?.routes ?? routing?.routes ?? []) };
+  }
+
+  /** `ld.preset`: map or remove one Orca preset the gateway lists; refuses what the panel can't edit. */
+  async applyPreset(input: PresetInput): Promise<PresetResult> {
+    const body = orcaPresetBody(input);
+    if (!body.ok) return { ok: false, message: body.error };
+    const view = await this.presets();
+    if ('unavailable' in view) return { ok: false, message: view.unavailable };
+    const row = view.presets.find((p) => p.preset === input.preset);
+    if (row === undefined) return { ok: false, message: `${input.preset} is not a routing preset` };
+    if (!row.editable)
+      return { ok: false, message: `${input.preset} has more models than the panel edits` };
+    const result = await this.client.setRoutingPreset(body.body, CONTROL_TIMEOUT_MS);
+    if (!result.ok) return { ok: false, message: result.message };
+    const now = await this.presets();
+    const message =
+      body.body.model === undefined ? `Removed ${input.preset}.` : `Saved ${input.preset}.`;
+    return 'presets' in now ? { ok: true, message, presets: now.presets } : { ok: true, message };
+  }
+
+  async stats(): Promise<StatsBundle | null> {
+    const rows = await this.client.stats(STATS_DAYS, CONTROL_TIMEOUT_MS);
+    if (rows === null) return null;
+    return {
+      commandRisk: statsRow(rows, 'command-risk'),
+      routing: statsRow(rows, 'routing'),
+      turnOutcome: statsRow(rows, 'turn-outcome'),
+    };
+  }
+
+  /** The last 24 hours of `command-risk`, cached; the last good value when the gateway fails. */
+  recent(force = false): Promise<RecentStats | null> {
+    if (this.recentFlight !== undefined) return this.recentFlight;
+    const now = (this.options.now ?? Date.now)();
+    const cached = this.recentCache;
+    const fresh = cached !== undefined && now - cached.fetchedAt < RECENT_TTL_MS;
+    const tooSoon = now - this.recentCalledAt < RECENT_MIN_GAP_MS;
+    if ((fresh && !force) || tooSoon) return Promise.resolve(cached ?? null);
+    this.recentCalledAt = now;
+    this.recentFlight = this.fetchRecent(now).finally(() => {
+      this.recentFlight = undefined;
+    });
+    return this.recentFlight;
+  }
+
+  private async fetchRecent(now: number): Promise<RecentStats | null> {
+    const rows = await this.client.stats(1, CONTROL_TIMEOUT_MS, 24);
+    if (rows === null) return this.recentCache ?? null;
+    // the gateway sends no command-risk row for a window without records: that is zero, not a failure
+    const stats = statsRow(rows) ?? EMPTY_STATS;
+    if (this.gateway?.version === undefined) await this.checkHealth();
+    const version = this.gateway?.version;
+    const window = atLeast(version, HOURS_SINCE) ? 'last-24h' : 'since-yesterday';
+    const result: RecentStats = { stats, window, fetchedAt: now };
+    if (version !== undefined) this.recentCache = result;
+    return result;
   }
 
   /** Post the latest state now, or once the interval since the last post has passed. */
@@ -396,10 +798,29 @@ class Runtime {
 
   showStatus(): void {
     this.postPanel();
-    this.call(
-      'statusBar.update',
-      statusParams(STATUS_ITEM, this.state(), this.settings.statusBar),
-    ).catch(() => {});
+    const params = statusParams(
+      STATUS_ITEM,
+      this.state(),
+      this.settings.statusBar,
+      this.recentCache ?? null,
+    );
+    const key = JSON.stringify(params);
+    if (key === this.lastStatusKey) return;
+    this.lastStatusKey = key;
+    this.call('statusBar.update', params).catch(() => {
+      if (this.lastStatusKey === key) this.lastStatusKey = undefined;
+    });
+  }
+
+  /** One health poll tick; every fifth also refreshes the cached counts for the tooltip. */
+  async poll(): Promise<void> {
+    const refresh = this.pollTicks++ % RECENT_EVERY_TICKS === 0;
+    await this.checkHealth();
+    if (!refresh) return;
+    if (this.settings.mode !== 'off' && this.health !== 'down' && this.health !== 'offline') {
+      await this.recent();
+    }
+    this.showStatus();
   }
 
   async loadSettings(): Promise<void> {
@@ -410,6 +831,7 @@ class Runtime {
     }
     this.token = await readGatewayToken(this.call, this.env);
     this.client = this.makeClient();
+    this.gatewayCli = undefined;
     this.health = 'unknown';
     this.gate.reset();
   }
@@ -419,18 +841,18 @@ class Runtime {
     this.gateway = gateway ?? undefined;
     this.health = polledHealth(healthOf(gateway?.status ?? null), this.health);
     if (gateway !== null) {
-      [this.gatewayMode, this.routingMode, this.turnOutcomeMode] = await Promise.all([
-        this.client.policyMode(POLICY, HEALTH_TIMEOUT_MS),
-        this.client.policyMode(ROUTING_POLICY, HEALTH_TIMEOUT_MS),
-        this.client.policyMode(TURN_POLICY, HEALTH_TIMEOUT_MS),
-      ]);
+      this.policies = (await this.client.policies(HEALTH_TIMEOUT_MS)) ?? [];
+      this.gatewayMode = modeOf(this.policies, POLICY);
+      this.routingMode = modeOf(this.policies, ROUTING_POLICY);
+      this.turnOutcomeMode = modeOf(this.policies, TURN_POLICY);
+      await this.probeCli();
     }
     if (this.health !== 'offline') this.gate.reset();
     this.showStatus();
     return this.health;
   }
 
-  async start(): Promise<LaunchResult> {
+  async start(allowYoungRelease = false): Promise<LaunchResult> {
     const launch = this.options.launch ?? launchGateway;
     const result = await launch({
       url: this.settings.url,
@@ -439,6 +861,7 @@ class Runtime {
       env: launcherEnv(this.env, this.settings),
       pinnedVersion: this.version.gateway,
       guideUrl: GUIDE_URL,
+      ...(allowYoungRelease ? { allowYoungRelease } : {}),
     });
     this.launch = `${result.status}: ${result.message}`;
     this.orca.log(`local-decider: gateway ${this.launch}`);
@@ -508,7 +931,10 @@ export function activateWith(orca: OrcaWorker, options: WorkerOptions = {}): Run
     ...trackAgentTerminals(orca, rt),
     orca.commands.register(STATUS_COMMAND, async () => {
       await rt.checkHealth();
-      return statusReport(rt.state());
+      const recent = await recentWithin(rt, options.after ?? defaultAfter);
+      // a notification failure never fails the command
+      rt.call('notifications.show', { ...statusNotification(rt.state(), recent) }).catch(() => {});
+      return statusReport(rt.state(), recent);
     }),
     orca.commands.register(ACT_COMMAND, () => rt.setGatewayMode('act')),
     orca.commands.register(SHADOW_COMMAND, () => rt.setGatewayMode('shadow')),
@@ -520,10 +946,22 @@ export function activateWith(orca: OrcaWorker, options: WorkerOptions = {}): Run
       panelState: () => rt.panelState(),
       refresh: () => rt.refresh(),
       start: () => rt.startForPanel(),
+      installYoung: () => rt.installYoung(),
       applyMode: (input) => rt.applyMode(input),
+      applyVariant: (input) => rt.applyVariant(input),
       loadEngine: (input) => rt.loadEngine(input),
+      models: (force) => rt.models(force),
+      presets: () => rt.presets(),
+      applyPreset: (input) => rt.applyPreset(input),
+      applyDefaultModel: (input) => rt.applyDefaultModel(input),
+      applyLifecycle: (input) => rt.applyLifecycle(input),
+      applyModelFile: (input) => rt.applyModelFile(input),
+      benchmark: () => rt.benchmark(),
+      applyBenchmarkRun: (input) => rt.applyBenchmarkRun(input),
+      applyPolicyModel: (input) => rt.applyPolicyModel(input),
       token: () => rt.reloadToken(),
       stats: () => rt.stats(),
+      recent: (force) => rt.recent(force),
     }),
     orca.settings.onDidChange(() => {
       void rt.loadSettings().then(() => {
@@ -536,7 +974,7 @@ export function activateWith(orca: OrcaWorker, options: WorkerOptions = {}): Run
     orca.log(`local-decider: start-up check failed: ${String(error)}`);
   });
   timer = setInterval(() => {
-    void rt.checkHealth();
+    void rt.poll().catch(() => {});
   }, POLL_MS);
   timer.unref();
   return rt;

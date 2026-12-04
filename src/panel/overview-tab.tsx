@@ -1,0 +1,175 @@
+/** The Overview tab: the gateway, command risk and the 7-day statistics. */
+import {
+  Badge,
+  Button,
+  Callout,
+  Card,
+  Grid,
+  KeyValue,
+  RadioGroup,
+  read,
+  Row,
+  set,
+  Stack,
+  Text,
+  type OrcaNode,
+} from 'orca';
+
+import type { PolicyMode } from '../gateway.ts';
+import { PANEL_REQUESTS, type PanelState, type StatsBundle } from '../panel-protocol.ts';
+import { act, ask, pickedAtom, recentAtom, run, statsAtom } from './actions.ts';
+import {
+  actionReason,
+  gatewayRows,
+  modeLine,
+  modeOptions,
+  pickedMode,
+  statsRows,
+} from './model.ts';
+import { modeSummary, recentEmpty, recentTitle, statCells } from './popup-model.ts';
+
+function loadStats(): Promise<void> {
+  return run('stats', async () => {
+    set(statsAtom, (await ask(PANEL_REQUESTS.stats)) as StatsBundle | null);
+  });
+}
+
+function GatewayCard(props: { state: PanelState; busy: boolean }): OrcaNode {
+  const reason = actionReason(props.state);
+  const off = props.busy || reason !== undefined;
+  return (
+    <Card title="Gateway">
+      <Stack gap="sm">
+        <KeyValue items={gatewayRows(props.state)} />
+        <Row gap="sm">
+          <Button
+            disabled={off}
+            onPress={() => run('engine', () => act(PANEL_REQUESTS.engine, { action: 'load' }))}
+          >
+            Load model
+          </Button>
+          <Button
+            disabled={off}
+            onPress={() => run('engine', () => act(PANEL_REQUESTS.engine, { action: 'unload' }))}
+          >
+            Unload model
+          </Button>
+        </Row>
+        {reason === undefined ? null : <Text muted>{reason}</Text>}
+      </Stack>
+    </Card>
+  );
+}
+
+function RecentCounts(props: { mode: PolicyMode | 'unknown' }): OrcaNode {
+  const recent = read(recentAtom);
+  const empty = recentEmpty(recent);
+  return (
+    <Stack gap="sm">
+      {recent === null ? null : (
+        <Text size="sm" weight="medium">
+          {recentTitle(recent.window)}
+        </Text>
+      )}
+      {empty === undefined ? (
+        <Grid columns={3} gap="sm">
+          {statCells(recent, props.mode).map((cell) => (
+            <Stack gap="none">
+              <Text weight="semibold">{cell.value}</Text>
+              <Text size="sm" muted>
+                {cell.label}
+              </Text>
+            </Stack>
+          ))}
+        </Grid>
+      ) : (
+        <Text muted>{empty}</Text>
+      )}
+    </Stack>
+  );
+}
+
+function CommandRiskCard(props: { state: PanelState; busy: boolean }): OrcaNode {
+  const { state } = props;
+  const reason = actionReason(state);
+  const picked = pickedMode(state, read(pickedAtom)['command-risk'] ?? null);
+  return (
+    <Card title="Command risk">
+      <Stack gap="sm">
+        <Row gap="sm" align="center">
+          <Text>Gateway mode</Text>
+          <Badge>{modeLine(state.gatewayMode)}</Badge>
+        </Row>
+        <Text size="sm" muted>
+          {modeSummary(state.gatewayMode)}
+        </Text>
+        <RecentCounts mode={state.gatewayMode} />
+        <RadioGroup
+          label="Mode"
+          {...(picked === undefined ? {} : { value: picked })}
+          options={modeOptions()}
+          disabled={state.control !== 'ok'}
+          onChange={(value) =>
+            set(pickedAtom, { ...read(pickedAtom), 'command-risk': value as PolicyMode })
+          }
+        />
+        <Callout tone="warning">
+          This changes command-risk for every client of this gateway: Claude Code hooks, Codex, pi
+          and Paseo.
+        </Callout>
+        <Row gap="sm">
+          <Button
+            disabled={props.busy || reason !== undefined || picked === undefined}
+            onPress={() =>
+              picked === undefined
+                ? undefined
+                : run('mode', () =>
+                    act(PANEL_REQUESTS.policyMode, { policy: 'command-risk', mode: picked }),
+                  )
+            }
+          >
+            Apply
+          </Button>
+        </Row>
+        {reason === undefined ? null : <Text muted>{reason}</Text>}
+        <Text muted>The "When unsure" setting applies only in act mode.</Text>
+      </Stack>
+    </Card>
+  );
+}
+
+function StatsCard(props: { busy: boolean }): OrcaNode {
+  const view = statsRows(read(statsAtom));
+  return (
+    <Card title="Last 7 days" description="All clients of this gateway">
+      <Stack gap="sm">
+        {view.empty === undefined ? null : <Text muted>{view.empty}</Text>}
+        {view.groups.map((group) => (
+          <Stack key={group.title} gap="xs">
+            <Text weight="semibold">{group.title}</Text>
+            {group.empty === undefined ? (
+              <KeyValue items={group.rows} />
+            ) : (
+              <Text muted>{group.empty}</Text>
+            )}
+          </Stack>
+        ))}
+        <Row gap="sm">
+          <Button disabled={props.busy} onPress={() => loadStats()}>
+            Load stats
+          </Button>
+        </Row>
+      </Stack>
+    </Card>
+  );
+}
+
+export default function OverviewTab(props: { state: PanelState; busy: boolean }): OrcaNode {
+  return (
+    <Stack gap="md">
+      <GatewayCard state={props.state} busy={props.busy} />
+      <CommandRiskCard state={props.state} busy={props.busy} />
+      <StatsCard busy={props.busy} />
+    </Stack>
+  );
+}
