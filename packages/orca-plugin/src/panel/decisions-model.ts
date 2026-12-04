@@ -3,7 +3,7 @@
  * import, so node --test covers it.
  */
 import type { PolicyMode } from '../gateway.ts';
-import type { DecisionPolicy, PanelState } from '../panel-protocol.ts';
+import type { DecisionPolicy, PanelState, VariantPolicy } from '../panel-protocol.ts';
 import type { ModeOption } from './model.ts';
 
 /** The policies whose mode the Decisions tab sets (command risk keeps its Overview card). */
@@ -69,6 +69,36 @@ export function sendsNothing(state: PanelState, policy: ModeCardPolicy): string 
   if (setting !== 'off') return undefined;
   const name = SETTING_NAMES[policy];
   return `Orca sends nothing: the plugin's ${name} setting is off (Plugin tab).`;
+}
+
+/** The variants the Select offers for `policy`; empty unless there are at least two. */
+export function variantOptions(
+  state: PanelState,
+  policy: VariantPolicy,
+): readonly { value: string; label: string }[] {
+  const { variants } = state.decisions.find((d) => d.id === policy) ?? {
+    variants: [],
+  };
+  return variants.length < 2 ? [] : variants.map((v) => ({ value: v.id, label: v.id }));
+}
+
+/** The variant the Select shows: the person's pick, else the one answering now. */
+export function variantPicked(
+  state: PanelState,
+  policy: VariantPolicy,
+  picked: string | undefined,
+): string | undefined {
+  return picked ?? state.decisions.find((d) => d.id === policy)?.variant;
+}
+
+/** The description of `variant`, shown as the hint below the Select. */
+export function variantHint(
+  state: PanelState,
+  policy: VariantPolicy,
+  variant: string | undefined,
+): string | undefined {
+  const text = state.decisions.find((d) => d.id === policy)?.variants.find((v) => v.id === variant);
+  return text === undefined || text.description === '' ? undefined : text.description;
 }
 
 /** The text above the cards. */

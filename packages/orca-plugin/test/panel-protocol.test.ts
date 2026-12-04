@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { isPolicyModeInput, isRecentInput, isRecentStats } from '../src/panel-protocol.ts';
+import {
+  isPolicyModeInput,
+  isRecentInput,
+  isRecentStats,
+  isVariantInput,
+} from '../src/panel-protocol.ts';
 
 describe('isRecentInput', () => {
   it('accepts undefined, null, {} and a boolean force', () => {
@@ -57,6 +62,27 @@ describe('isPolicyModeInput', () => {
       null,
     ]) {
       assert.equal(isPolicyModeInput(x), false);
+    }
+  });
+});
+
+describe('isVariantInput', () => {
+  it('accepts command-risk and routing with a policy id', () => {
+    assert.equal(isVariantInput({ policy: 'routing', variant: 'routing-budget' }), true);
+    assert.equal(isVariantInput({ policy: 'command-risk', variant: 'command-risk-binary' }), true);
+  });
+
+  it('rejects other policies and malformed ids', () => {
+    for (const x of [
+      { policy: 'turn-outcome', variant: 'a' },
+      { policy: 'routing', variant: '../mode' },
+      { policy: 'routing', variant: 'Routing' },
+      { policy: 'routing', variant: '' },
+      { policy: 'routing', variant: 'a'.repeat(65) },
+      { policy: 'routing' },
+      null,
+    ]) {
+      assert.equal(isVariantInput(x), false);
     }
   });
 });

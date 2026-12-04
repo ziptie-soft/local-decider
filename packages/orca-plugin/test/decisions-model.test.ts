@@ -7,6 +7,9 @@ import {
   decisionModeOptions,
   decisionPicked,
   sendsNothing,
+  variantHint,
+  variantOptions,
+  variantPicked,
 } from '../src/panel/decisions-model.ts';
 
 function state(over: Partial<PanelState> = {}): PanelState {
@@ -18,9 +21,17 @@ function state(over: Partial<PanelState> = {}): PanelState {
     routingMode: 'shadow',
     turnOutcomeMode: 'act',
     decisions: [
-      { id: 'command-risk', mode: 'act' },
-      { id: 'routing', mode: 'shadow' },
-      { id: 'turn-outcome', mode: 'off' },
+      {
+        id: 'command-risk',
+        mode: 'act',
+        variant: 'command-risk',
+        variants: [
+          { id: 'command-risk', description: 'Three outcomes.' },
+          { id: 'command-risk-binary', description: '' },
+        ],
+      },
+      { id: 'routing', mode: 'shadow', variants: [{ id: 'routing', description: 'One.' }] },
+      { id: 'turn-outcome', mode: 'off', variants: [] },
     ],
     url: 'http://127.0.0.1:8765',
     transport: 'tcp',
@@ -88,5 +99,30 @@ describe('sendsNothing', () => {
       "Orca sends nothing: the plugin's End of turn setting is off (Plugin tab).",
     );
     assert.equal(sendsNothing(state(), 'routing'), undefined);
+  });
+});
+
+describe('variant helpers', () => {
+  it('offers a Select only for two or more variants', () => {
+    assert.deepEqual(variantOptions(state(), 'command-risk'), [
+      { value: 'command-risk', label: 'command-risk' },
+      { value: 'command-risk-binary', label: 'command-risk-binary' },
+    ]);
+    assert.deepEqual(variantOptions(state(), 'routing'), []);
+  });
+
+  it('shows the pick, else the active variant', () => {
+    assert.equal(variantPicked(state(), 'command-risk', undefined), 'command-risk');
+    assert.equal(
+      variantPicked(state(), 'command-risk', 'command-risk-binary'),
+      'command-risk-binary',
+    );
+    assert.equal(variantPicked(state(), 'routing', undefined), undefined);
+  });
+
+  it('hints with the description, nothing when empty or unknown', () => {
+    assert.equal(variantHint(state(), 'command-risk', 'command-risk'), 'Three outcomes.');
+    assert.equal(variantHint(state(), 'command-risk', 'command-risk-binary'), undefined);
+    assert.equal(variantHint(state(), 'command-risk', undefined), undefined);
   });
 });

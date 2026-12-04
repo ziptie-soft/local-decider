@@ -80,6 +80,15 @@ declare module 'orca' {
     disabled?: boolean;
     onChange?: (value: string) => void;
   }): OrcaNode;
+  export function Select(props: {
+    label: string;
+    labelHidden?: boolean;
+    value?: string;
+    placeholder?: string;
+    options: readonly { value: string; label: string; disabled?: boolean }[];
+    disabled?: boolean;
+    onChange?: (value: string) => void;
+  }): OrcaNode;
   export function Tabs(
     props: Children & {
       label: string;

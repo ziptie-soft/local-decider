@@ -73,6 +73,8 @@ export interface GatewayClient {
   policies(timeoutMs: number): Promise<PolicyRow[] | null>;
   /** `POST /v1/policies/:id/mode`. Gateway-wide; needs the local control token. */
   setPolicyMode(policy: string, mode: PolicyMode, timeoutMs: number): Promise<ControlResult>;
+  /** `POST /v1/policies/:id/variant`. Gateway-wide; needs the local control token. */
+  setPolicyVariant(policy: string, variant: string, timeoutMs: number): Promise<ControlResult>;
   /** `POST /v1/engine/load` or `/unload`; 200 and 202 are ok. */
   engineLoad(action: 'load' | 'unload', timeoutMs: number): Promise<ControlResult>;
   /** `GET /v1/stats?days=` (plus `&hours=` for a rolling window): the rows, or null. */
@@ -275,6 +277,13 @@ export function createGatewayClient(options: ClientOptions): GatewayClient {
     },
     setPolicyMode(policy, mode, timeoutMs) {
       return controlCall(`/v1/policies/${encodeURIComponent(policy)}/mode`, { mode }, timeoutMs);
+    },
+    setPolicyVariant(policy, variant, timeoutMs) {
+      return controlCall(
+        `/v1/policies/${encodeURIComponent(policy)}/variant`,
+        { variant },
+        timeoutMs,
+      );
     },
     engineLoad(action, timeoutMs) {
       return controlCall(`/v1/engine/${action}`, {}, timeoutMs);

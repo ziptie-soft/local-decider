@@ -43,6 +43,7 @@ import {
   type PanelState,
   type RecentStats,
   type PolicyModeInput,
+  type VariantInput,
   type TokenState,
 } from './panel-protocol.ts';
 import { createRouter, ROUTING_POLICY, type Router } from './routing.ts';
@@ -346,10 +347,19 @@ class Runtime {
   }
 
   private decisions(): DecisionInfo[] {
-    return DECISION_POLICIES.map((id) => ({
-      id,
-      mode: this.health === 'offline' ? 'unknown' : modeOf(this.policies, id),
-    }));
+    return DECISION_POLICIES.map((id) => {
+      const row = this.policies.find((r) => r.id === id);
+      const variants = (row?.variants ?? []).map((v) => ({
+        id: v,
+        description: this.policies.find((r) => r.id === v)?.description ?? '',
+      }));
+      return {
+        id,
+        mode: this.health === 'offline' ? 'unknown' : modeOf(this.policies, id),
+        ...(row?.variant === undefined ? {} : { variant: row.variant }),
+        variants: this.health === 'offline' ? [] : variants,
+      };
+    });
   }
 
   /** What the panel shows. Never holds a token value: only whether control calls can go out. */
@@ -413,6 +423,19 @@ class Runtime {
     await this.checkHealth();
     return result.ok
       ? { ok: true, message: `${policy} is now ${mode} for every client of this gateway` }
+      : { ok: false, message: result.message };
+  }
+
+  async applyVariant(input: VariantInput): Promise<ActionResult> {
+    const { policy, variant } = input;
+    const listed = this.policies.find((r) => r.id === policy)?.variants ?? [];
+    if (!listed.includes(variant)) {
+      return { ok: false, message: `${variant} is not a variant of ${policy}` };
+    }
+    const result = await this.client.setPolicyVariant(policy, variant, CONTROL_TIMEOUT_MS);
+    await this.checkHealth();
+    return result.ok
+      ? { ok: true, message: `${policy} now answers with ${variant} for every client` }
       : { ok: false, message: result.message };
   }
 
@@ -638,6 +661,7 @@ export function activateWith(orca: OrcaWorker, options: WorkerOptions = {}): Run
       refresh: () => rt.refresh(),
       start: () => rt.startForPanel(),
       applyMode: (input) => rt.applyMode(input),
+      applyVariant: (input) => rt.applyVariant(input),
       loadEngine: (input) => rt.loadEngine(input),
       token: () => rt.reloadToken(),
       stats: () => rt.stats(),

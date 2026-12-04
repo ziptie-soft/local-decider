@@ -46,6 +46,9 @@ export function fakeGateway(reply: DecideReply): GatewayClient & {
     async setPolicyMode() {
       return { ok: false, message: 'not available' };
     },
+    async setPolicyVariant() {
+      return { ok: false, message: 'not available' };
+    },
     async engineLoad() {
       return { ok: false, message: 'not available' };
     },
