@@ -40,6 +40,7 @@ import {
   type DecisionInfo,
   type ActionResult,
   type CommandRiskStats,
+  type DefaultModelInput,
   type EngineInput,
   type ModelsView,
   type Unavailable,
@@ -50,6 +51,7 @@ import {
   type TokenState,
 } from './panel-protocol.ts';
 import { controlReason } from './panel/model.ts';
+import { NOT_SWITCHABLE_NOTE } from './panel/models-model.ts';
 import { createRouter, ROUTING_POLICY, type Router } from './routing.ts';
 import { createSendGuard, type SendGuard } from './send-guard.ts';
 import { DEFAULT_SETTINGS, parseSettings, type Settings } from './settings.ts';
@@ -92,6 +94,8 @@ const RECENT_MIN_GAP_MS = 5_000;
 const MODELS_TTL_MS = 10_000;
 const MODELS_DOWNLOAD_TTL_MS = 2_000;
 const MODELS_TIMEOUT_MS = 3_000;
+const AUTO_NOTICE =
+  'Automatic selection is on: the gateway picks the best model for this computer.';
 /** The first gateway whose `/v1/stats` takes `hours` for a rolling window. */
 const HOURS_SINCE = '3.6.0';
 
@@ -458,6 +462,34 @@ class Runtime {
       : { ok: false, message: result.message };
   }
 
+  /** `ld.default-model`: run a catalog model as the gateway's default, or turn automatic on. */
+  async applyDefaultModel(input: DefaultModelInput): Promise<ActionResult> {
+    if ('auto' in input) {
+      const result = await this.client.engineAuto(CONTROL_TIMEOUT_MS);
+      this.modelsCache = undefined;
+      return result.ok
+        ? { ok: true, message: AUTO_NOTICE }
+        : { ok: false, message: result.message };
+    }
+    const view = await this.models(true);
+    if ('unavailable' in view) return { ok: false, message: view.unavailable };
+    if (!view.switchable) return { ok: false, message: NOT_SWITCHABLE_NOTE };
+    const row = view.models.find((m) => m.engine === input.engine && m.id === input.model);
+    if (row === undefined) return { ok: false, message: `${input.model} is not in the catalog` };
+    if (!row.installed || !row.fits) {
+      return { ok: false, message: `${row.label} is not downloaded or does not fit this computer` };
+    }
+    const result = await this.client.engineUse(row.engine, row.id, CONTROL_TIMEOUT_MS);
+    this.modelsCache = undefined;
+    await this.checkHealth();
+    return result.ok
+      ? {
+          ok: true,
+          message: `The default model is now ${row.label} for every client of this gateway.`,
+        }
+      : { ok: false, message: result.message };
+  }
+
   /** `ld.models`: the gateway's models, cached for 10 s (2 s while a download runs). */
   async models(force = false): Promise<ModelsView | Unavailable> {
     const control = this.client.control();
@@ -693,6 +725,7 @@ export function activateWith(orca: OrcaWorker, options: WorkerOptions = {}): Run
       applyVariant: (input) => rt.applyVariant(input),
       loadEngine: (input) => rt.loadEngine(input),
       models: (force) => rt.models(force),
+      applyDefaultModel: (input) => rt.applyDefaultModel(input),
       token: () => rt.reloadToken(),
       stats: () => rt.stats(),
       recent: (force) => rt.recent(force),

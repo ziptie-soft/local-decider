@@ -21,6 +21,7 @@ export const PANEL_REQUESTS = {
   variant: 'ld.variant',
   engine: 'ld.engine',
   models: 'ld.models',
+  defaultModel: 'ld.default-model',
   stats: 'ld.stats',
   recent: 'ld.recent',
   token: 'ld.token',
@@ -175,6 +176,11 @@ export interface Unavailable {
   readonly unavailable: string;
 }
 
+/** `ld.default-model` input: one catalog model, or `{auto: true}` for automatic selection. */
+export type DefaultModelInput =
+  | { readonly auto: true }
+  | { readonly engine: string; readonly model: string };
+
 export interface EngineInput {
   readonly action: 'load' | 'unload';
 }
@@ -204,6 +210,20 @@ export function isVariantInput(x: unknown): x is VariantInput {
 
 export function isEngineInput(x: unknown): x is EngineInput {
   return isRecord(x) && (x['action'] === 'load' || x['action'] === 'unload');
+}
+
+const MODEL_TEXT_MAX = 300;
+
+function isModelText(x: unknown): x is string {
+  return typeof x === 'string' && x.length > 0 && x.length <= MODEL_TEXT_MAX;
+}
+
+/** `{auto: true}`, or exactly an engine and a model id; the worker checks them against the catalog. */
+export function isDefaultModelInput(x: unknown): x is DefaultModelInput {
+  if (!isRecord(x)) return false;
+  const keys = Object.keys(x);
+  if (keys.length === 1 && x['auto'] === true) return true;
+  return keys.length === 2 && isModelText(x['engine']) && isModelText(x['model']);
 }
 
 /** `ld.models` takes nothing, or `{force}`; anything else is refused. */
