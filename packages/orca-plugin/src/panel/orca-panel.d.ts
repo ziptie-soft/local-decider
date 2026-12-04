@@ -106,6 +106,21 @@ declare module 'orca' {
   export function Tab(
     props: Children & { value: string; label: string; icon?: IconName; disabled?: boolean },
   ): OrcaNode;
+  export function Table(props: {
+    label: string;
+    columns: readonly {
+      key: string;
+      label: string;
+      align?: 'start' | 'center' | 'end';
+      hideBelow?: 'sm' | 'md';
+    }[];
+    rows: readonly { key: string; cells: Readonly<Record<string, string>> }[];
+    selectionMode?: 'none' | 'single' | 'multiple';
+    selected?: readonly string[];
+    emptyText?: string;
+    maxHeight?: 'sm' | 'md' | 'lg' | 'none';
+    onSelectionChange?: (selection: { keys: string[] }) => void;
+  }): OrcaNode;
   export function Collapsible(props: Children & { title: string }): OrcaNode;
   export function Code(props: Children & { block?: boolean }): OrcaNode;
   export function Link(props: Children & { onPress?: () => unknown }): OrcaNode;

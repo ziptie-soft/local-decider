@@ -1,0 +1,98 @@
+/**
+ * The Models tab's view model: pure functions from the gateway's model list to the rows it draws.
+ * No `orca` import, so node --test covers it.
+ */
+import type { ModelRow } from '../core/engine-summary.ts';
+import type { ModelsView, Unavailable } from '../panel-protocol.ts';
+
+export const MODELS_URL = 'https://github.com/ziptie-soft/local-decider/blob/master/docs/models.md';
+
+export const MODELS_DESCRIPTION =
+  'Answers every decision without a model of its own. Gateway wide.';
+
+const NONE = '—';
+
+/** What `ld.models` answered: the view, or why there is none. */
+export type ModelsAnswer = ModelsView | Unavailable;
+
+export function isUnavailable(answer: ModelsAnswer): answer is Unavailable {
+  return 'unavailable' in answer;
+}
+
+/** `ld.models` answers `{unavailable}` or a view; anything else is no answer. */
+export function isModelsAnswer(x: unknown): x is ModelsAnswer {
+  if (typeof x !== 'object' || x === null) return false;
+  return 'unavailable' in x ? typeof x.unavailable === 'string' : 'models' in x && 'active' in x;
+}
+
+/** "1.5 GB"; a dash when the gateway gave no size. */
+export function formatSize(gb: number | null): string {
+  return gb === null ? NONE : `${Number(gb.toFixed(1))} GB`;
+}
+
+function runtimeLabel(view: ModelsView, engine: string | null): string {
+  if (engine === null) return NONE;
+  return view.engines.find((e) => e.id === engine)?.label ?? engine;
+}
+
+function inUse(view: ModelsView, row: ModelRow): boolean {
+  const { active } = view;
+  return active !== null && active.engine === row.engine && active.model === row.id;
+}
+
+/** The State column: "In use", "Downloaded", "Not downloaded" or "Too big for this machine". */
+export function modelState(view: ModelsView, row: ModelRow): string {
+  if (inUse(view, row)) return 'In use';
+  if (!row.fits) return 'Too big for this machine';
+  return row.installed ? 'Downloaded' : 'Not downloaded';
+}
+
+export interface ModelTableRow {
+  readonly key: string;
+  readonly cells: Readonly<Record<string, string>>;
+}
+
+function modelKey(row: ModelRow): string {
+  return `${row.engine}/${row.id}`;
+}
+
+/** One table row per model, in the order the gateway lists them. */
+export function modelTableRows(view: ModelsView): readonly ModelTableRow[] {
+  return view.models.map((row) => ({
+    key: modelKey(row),
+    cells: {
+      model: row.label,
+      runtime: runtimeLabel(view, row.engine),
+      size: formatSize(row.memoryGb),
+      state: modelState(view, row),
+    },
+  }));
+}
+
+function capitalize(text: string): string {
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+/** The Default model card's rows: Model, Runtime, State, Selection and Recommended. */
+export function defaultModelItems(
+  view: ModelsView,
+): readonly { readonly label: string; readonly value: string }[] {
+  const { active, recommendation } = view;
+  const selection =
+    active?.selectionMode === 'auto'
+      ? 'Automatic'
+      : active?.selectionMode === 'manual'
+        ? 'Manual'
+        : NONE;
+  return [
+    { label: 'Model', value: active?.label ?? active?.model ?? NONE },
+    { label: 'Runtime', value: runtimeLabel(view, active?.engine ?? null) },
+    { label: 'State', value: active?.state == null ? NONE : capitalize(active.state) },
+    { label: 'Selection', value: selection },
+    {
+      label: 'Recommended',
+      value:
+        recommendation === undefined ? NONE : `${recommendation.label} · ${recommendation.reason}`,
+    },
+  ];
+}

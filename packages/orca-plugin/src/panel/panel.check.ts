@@ -47,6 +47,69 @@ function variantRows(): object[] {
   ];
 }
 
+const modelsView = {
+  active: {
+    engine: 'strands',
+    model: 'kev-0.8b',
+    label: 'Kev 0.8B',
+    device: 'cpu',
+    state: 'ready',
+    selectionMode: 'auto',
+    lifecycle: 'lazy',
+    idleUnloadMinutes: 15,
+  },
+  switchable: true,
+  recommendation: {
+    engine: 'strands',
+    model: 'kev-0.8b',
+    label: 'Kev 0.8B',
+    reason: 'fits in 4 GB of memory',
+  },
+  models: [
+    {
+      engine: 'strands',
+      id: 'kev-0.8b',
+      label: 'Kev 0.8B',
+      memoryGb: 1.5,
+      installed: true,
+      fits: true,
+      recommended: true,
+    },
+    {
+      engine: 'strands',
+      id: 'kev-2b',
+      label: 'Kev 2B',
+      memoryGb: 3.2,
+      installed: true,
+      fits: true,
+      recommended: false,
+    },
+    {
+      engine: 'llama-cpp',
+      id: 'qwen-4b',
+      label: 'Qwen 4B',
+      memoryGb: 5,
+      installed: false,
+      fits: true,
+      recommended: false,
+    },
+    {
+      engine: 'llama-cpp',
+      id: 'qwen-32b',
+      label: 'Qwen 32B',
+      memoryGb: 40,
+      installed: false,
+      fits: false,
+      recommended: false,
+    },
+  ],
+  engines: [
+    { id: 'strands', label: 'Strands Decider', devices: ['cpu'] },
+    { id: 'llama-cpp', label: 'llama.cpp', devices: ['cpu', 'gpu'] },
+  ],
+  downloads: [],
+};
+
 const base = {
   mode: 'guard',
   askAction: 'pass',
@@ -116,12 +179,14 @@ function recent(decisions: number, ask: number, deny: number): object {
 function answering(
   state: object,
   recentStats: object | null,
+  models: object | null = null,
 ): { requests: Record<string, object | null> } {
   return {
     requests: {
       'ld.state': state,
       'ld.refresh': state,
       'ld.recent': recentStats,
+      'ld.models': models,
     },
   };
 }
@@ -170,5 +235,15 @@ export default defineCheck({
   'decisions remote': {
     ...answering(remote, recent(412, 9, 3)),
     persisted: { plugin: { tab: 'decisions' } },
+  },
+  'models': {
+    ...answering(healthy, recent(412, 9, 3), modelsView),
+    persisted: { plugin: { tab: 'models' } },
+  },
+  'models remote': {
+    ...answering(remote, recent(412, 9, 3), {
+      unavailable: 'Needs a local gateway: run the local-decider CLI on the gateway host.',
+    }),
+    persisted: { plugin: { tab: 'models' } },
   },
 });
