@@ -106,3 +106,8 @@ declare module 'orca/jsx-runtime' {
     interface IntrinsicElements {}
   }
 }
+
+/** What `panel.check.ts` uses: `orca plugin check` supplies the real module; Orca never loads it. */
+declare module 'orca/testing' {
+  export function defineCheck(scenarios: Record<string, Record<string, unknown>>): unknown;
+}

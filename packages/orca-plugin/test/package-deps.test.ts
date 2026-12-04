@@ -24,7 +24,9 @@ describe('plugin sources', () => {
         // The panel is transpiled by Orca, which supplies the `orca` module (and its JSX runtime).
         const panel = file.startsWith(join(root, 'src', 'panel')) && file.endsWith('.tsx');
         const orca = specifier === 'orca' || specifier === 'orca/jsx-runtime';
-        if (!specifier.startsWith('node:') && !(panel && orca)) bare.add(specifier);
+        // Check scenarios run only under `orca plugin check`, which supplies `orca/testing`.
+        const check = file.endsWith('.check.ts') && specifier === 'orca/testing';
+        if (!specifier.startsWith('node:') && !(panel && orca) && !check) bare.add(specifier);
       }
     }
     assert.deepEqual([...bare], []);
@@ -57,6 +59,7 @@ describe('plugin sources', () => {
       icon: string;
       main: string;
       cover: { path: string };
+      screenshots?: { path: string }[];
       contributes: { panels: { entry: string }[] };
     };
     const read = (path: string): Manifest => JSON.parse(readFileSync(path, 'utf8')) as Manifest;
@@ -65,6 +68,7 @@ describe('plugin sources', () => {
     expected.icon = prefix + expected.icon;
     expected.main = prefix + expected.main;
     expected.cover.path = prefix + expected.cover.path;
+    for (const shot of expected.screenshots ?? []) shot.path = prefix + shot.path;
     for (const panel of expected.contributes.panels) panel.entry = prefix + panel.entry;
     assert.deepEqual(read(join(root, '..', '..', 'orca-plugin.json')), expected);
   });

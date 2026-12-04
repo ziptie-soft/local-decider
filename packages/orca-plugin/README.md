@@ -355,3 +355,8 @@ orca plugin validate packages/orca-plugin
 orca plugin dev load packages/orca-plugin
 orca plugin dev hook packages/orca-plugin agent.tool.before --data '{"agent":"claude","workspaceId":null,"tool":"Bash","input":{"command":"git push --force origin main"}}'
 ```
+
+`orca plugin check packages/orca-plugin` renders the panel once per scenario in
+`src/panel/panel.check.ts` (stand-in data, no gateway). The listing screenshots in `images/` are
+rendered by `scripts/orca-screenshots.sh` from panel captures in `docs/assets/screenshots/`; cut
+those from `orca plugin shot <key> --window` and keep only the panel column.
