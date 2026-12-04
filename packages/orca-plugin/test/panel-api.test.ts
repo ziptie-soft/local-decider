@@ -266,20 +266,29 @@ describe('panel api', () => {
     assert.deepEqual(posts, ['/v1/engine/unload']);
   });
 
-  it('ld.stats maps the command-risk row, or null when it is missing', async () => {
+  it('ld.stats maps each decision row, or null when it is missing', async () => {
     const { ask } = await start();
     assert.deepEqual(await ask(PANEL_REQUESTS.stats), {
-      decisions: 12,
-      enforced: 5,
-      actions: { deny: 3, log: 9 },
-      errors: 2,
-      busy: 1,
-      p50Ms: 120,
-      p95Ms: 480,
+      commandRisk: {
+        decisions: 12,
+        enforced: 5,
+        actions: { deny: 3, log: 9 },
+        errors: 2,
+        busy: 1,
+        p50Ms: 120,
+        p95Ms: 480,
+      },
+      routing: null,
+      turnOutcome: null,
     });
     deactivate();
-    const other = await start([], [{ policy: 'turn-outcome', decisions: 1 }]);
-    assert.equal(await other.ask(PANEL_REQUESTS.stats), null);
+    const routing = { policy: 'routing', decisions: 4, savings: { realized: { savedUsd: 0.5 } } };
+    const other = await start([], [{ policy: 'turn-outcome', decisions: 1 }, routing]);
+    assert.deepEqual(await other.ask(PANEL_REQUESTS.stats), {
+      commandRisk: null,
+      routing: { decisions: 4, enforced: 0, actions: {}, errors: 0, busy: 0, savedUsd: 0.5 },
+      turnOutcome: { decisions: 1, enforced: 0, actions: {}, errors: 0, busy: 0 },
+    });
   });
 
   it('a health poll posts ld.changed with the state', async () => {
@@ -386,6 +395,12 @@ describe('ld.recent', () => {
 });
 
 describe('statsRow', () => {
+  it('picks the row of the policy asked for', () => {
+    const rows = [{ policy: 'routing', decisions: 2 }];
+    assert.equal(statsRow(rows), null);
+    assert.equal(statsRow(rows, 'routing')?.decisions, 2);
+  });
+
   it('ignores malformed rows', () => {
     assert.equal(statsRow(null), null);
     assert.equal(statsRow([1, null, { policy: 'command-risk' }]), null);

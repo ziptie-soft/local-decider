@@ -171,17 +171,35 @@ describe('panel model', () => {
   });
 
   it('shows an empty state for no stats, and rows for stats', () => {
-    assert.deepEqual(statsRows(null).rows, []);
+    assert.deepEqual(statsRows(null).groups, []);
     assert.ok(statsRows(null).empty);
     const view = statsRows({
-      decisions: 4,
-      enforced: 1,
-      actions: { log: 3, deny: 1 },
-      errors: 1,
-      busy: 1,
+      commandRisk: { decisions: 4, enforced: 1, actions: { log: 3, deny: 1 }, errors: 1, busy: 1 },
+      routing: {
+        decisions: 12,
+        enforced: 12,
+        actions: { 'route:fast': 12 },
+        errors: 0,
+        busy: 0,
+        savedUsd: 1.234,
+      },
+      turnOutcome: null,
     });
     assert.equal(view.empty, undefined);
-    assert.equal(view.rows.find((r) => r.label === 'Actions')?.value, 'log 3 · deny 1');
+    assert.deepEqual(
+      view.groups.map((g) => g.title),
+      ['Command risk', 'Routing', 'End of turn'],
+    );
+    const [risk, routed, turn] = view.groups;
+    assert.equal(risk?.rows.find((r) => r.label === 'Actions')?.value, 'log 3 · deny 1');
+    assert.equal(routed?.rows.find((r) => r.label === 'Actions')?.value, 'route:fast 12');
+    assert.equal(routed?.rows.find((r) => r.label === 'Saved')?.value, '$1.23');
+    assert.equal(
+      routed?.rows.some((r) => r.label === 'Would save'),
+      false,
+    );
+    assert.deepEqual(turn?.rows, []);
+    assert.ok(turn?.empty);
   });
 
   it('shows a row only while launched agents have hidden hooks', () => {

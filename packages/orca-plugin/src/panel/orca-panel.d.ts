@@ -41,7 +41,7 @@ declare module 'orca' {
   interface Children {
     children?: unknown;
   }
-  export function Stack(props: Children & { gap?: Gap }): OrcaNode;
+  export function Stack(props: Children & { key?: string; gap?: Gap }): OrcaNode;
   export function Row(props: Children & { gap?: Gap; justify?: string; align?: string }): OrcaNode;
   export function Text(
     props: Children & {

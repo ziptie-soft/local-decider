@@ -177,6 +177,25 @@ function recent(decisions: number, ask: number, deny: number): object {
   };
 }
 
+const statsBundle = {
+  commandRisk: { decisions: 412, enforced: 412, actions: { ask: 9, deny: 3 }, errors: 0, busy: 0 },
+  routing: {
+    decisions: 96,
+    enforced: 80,
+    actions: { 'route:fast': 12 },
+    errors: 0,
+    busy: 0,
+    savedUsd: 1.5,
+  },
+  turnOutcome: {
+    decisions: 40,
+    enforced: 40,
+    actions: { done: 31, blocked: 9 },
+    errors: 0,
+    busy: 0,
+  },
+};
+
 function answering(
   state: object,
   recentStats: object | null,
@@ -189,6 +208,7 @@ function answering(
       'ld.state': state,
       'ld.refresh': state,
       'ld.recent': recentStats,
+      'ld.stats': statsBundle,
       'ld.models': models,
       'ld.presets': presets,
       'ld.benchmark': benchmark,

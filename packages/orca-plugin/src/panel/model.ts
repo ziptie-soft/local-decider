@@ -6,9 +6,10 @@ import type { PolicyMode } from '../gateway.ts';
 import {
   TOKEN_MAX_CHARS,
   TOKEN_MIN_CHARS,
-  type CommandRiskStats,
+  type PolicyStats,
   type ControlState,
   type PanelState,
+  type StatsBundle,
   type TokenSource,
   type TokenStorage,
 } from '../panel-protocol.ts';
@@ -25,8 +26,15 @@ export interface ModeOption {
   readonly description: string;
 }
 
-export interface StatsView {
+export interface StatsGroup {
+  readonly title: string;
   readonly rows: readonly Row[];
+  /** Shown instead of the rows when the gateway has no row for this decision. */
+  readonly empty?: string;
+}
+
+export interface StatsView {
+  readonly groups: readonly StatsGroup[];
   /** Shown instead of the rows when there is nothing to show yet. */
   readonly empty?: string;
 }
@@ -163,16 +171,44 @@ function actionsValue(actions: Readonly<Record<string, number>>): string {
   return parts.length === 0 ? 'none' : parts.join(' · ');
 }
 
-/** The last-7-days rows; `null` (not loaded, or the gateway has no row) gives an empty state. */
-export function statsRows(stats: CommandRiskStats | null): StatsView {
-  if (stats === null) return { rows: [], empty: 'No stats loaded yet.' };
+function usdValue(value: number): string {
+  return `${value < 0 ? '-' : ''}$${Math.abs(value).toFixed(2)}`;
+}
+
+function statsGroup(title: string, stats: PolicyStats | null, full: boolean): StatsGroup {
+  if (stats === null) return { title, rows: [], empty: 'No decisions in this window.' };
+  const savings =
+    stats.savedUsd === undefined ? [] : [{ label: 'Saved', value: usdValue(stats.savedUsd) }];
+  const potential =
+    stats.potentialUsd === undefined
+      ? []
+      : [{ label: 'Would save', value: usdValue(stats.potentialUsd) }];
   return {
+    title,
     rows: [
       { label: 'Decisions', value: String(stats.decisions) },
-      { label: 'Enforced', value: String(stats.enforced) },
+      ...(full ? [{ label: 'Enforced', value: String(stats.enforced) }] : []),
       { label: 'Actions', value: actionsValue(stats.actions) },
-      { label: 'Errors', value: `${String(stats.errors)} (busy ${String(stats.busy)})` },
-      ...fixed('Latency', latency(stats.p50Ms, stats.p95Ms)),
+      ...savings,
+      ...potential,
+      ...(full
+        ? [
+            { label: 'Errors', value: `${String(stats.errors)} (busy ${String(stats.busy)})` },
+            ...fixed('Latency', latency(stats.p50Ms, stats.p95Ms)),
+          ]
+        : []),
+    ],
+  };
+}
+
+/** The last-7-days groups; `null` (not loaded) gives an empty state. */
+export function statsRows(stats: StatsBundle | null): StatsView {
+  if (stats === null) return { groups: [], empty: 'No stats loaded yet.' };
+  return {
+    groups: [
+      statsGroup('Command risk', stats.commandRisk, true),
+      statsGroup('Routing', stats.routing, false),
+      statsGroup('End of turn', stats.turnOutcome, false),
     ],
   };
 }

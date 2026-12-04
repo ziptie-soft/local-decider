@@ -18,7 +18,9 @@ import {
   isVariantInput,
   PANEL_REQUESTS,
   type ActionResult,
-  type CommandRiskStats,
+  type DecisionPolicy,
+  type PolicyStats,
+  type StatsBundle,
   type BenchmarkRunInput,
   type BenchmarkView,
   type DefaultModelInput,
@@ -56,7 +58,7 @@ export interface PanelRuntime {
   applyModelFile(input: ModelFileInput): Promise<ActionResult>;
   benchmark(): Promise<BenchmarkView | Unavailable>;
   applyBenchmarkRun(input: BenchmarkRunInput): Promise<ActionResult>;
-  stats(): Promise<CommandRiskStats | null>;
+  stats(): Promise<StatsBundle | null>;
   recent(force: boolean): Promise<RecentStats | null>;
 }
 
@@ -72,22 +74,33 @@ function counts(v: unknown): Record<string, number> {
   return Object.fromEntries(pairs) as Record<string, number>;
 }
 
-function isCommandRisk(row: unknown): row is Record<string, unknown> {
-  return (
-    typeof row === 'object' &&
-    row !== null &&
-    (row as { policy?: unknown }).policy === 'command-risk'
-  );
+function isRowOf(policy: DecisionPolicy): (row: unknown) => row is Record<string, unknown> {
+  return (row: unknown): row is Record<string, unknown> =>
+    typeof row === 'object' && row !== null && (row as { policy?: unknown }).policy === policy;
 }
 
-/** The `command-risk` row of `/v1/stats`, or null when it is missing or malformed. */
-export function statsRow(rows: readonly unknown[] | null): CommandRiskStats | null {
-  const row = rows?.find(isCommandRisk);
+function usd(row: Record<string, unknown>, key: 'realized' | 'potential'): number | undefined {
+  const savings = row['savings'];
+  if (typeof savings !== 'object' || savings === null) return undefined;
+  const totals = (savings as Record<string, unknown>)[key];
+  if (typeof totals !== 'object' || totals === null) return undefined;
+  const saved = (totals as { savedUsd?: unknown }).savedUsd;
+  return typeof saved === 'number' && Number.isFinite(saved) ? saved : undefined;
+}
+
+/** One policy's row of `/v1/stats`, or null when it is missing or malformed. */
+export function statsRow(
+  rows: readonly unknown[] | null,
+  policy: DecisionPolicy = 'command-risk',
+): PolicyStats | null {
+  const row = rows?.find(isRowOf(policy));
   if (row === undefined) return null;
   const decisions = num(row['decisions']);
   if (decisions === undefined) return null;
   const p50 = num(row['latencyP50Ms']);
   const p95 = num(row['latencyP95Ms']);
+  const saved = usd(row, 'realized');
+  const potential = usd(row, 'potential');
   return {
     decisions,
     enforced: num(row['enforced']) ?? 0,
@@ -96,6 +109,8 @@ export function statsRow(rows: readonly unknown[] | null): CommandRiskStats | nu
     busy: num(row['busy']) ?? 0,
     ...(p50 === undefined ? {} : { p50Ms: p50 }),
     ...(p95 === undefined ? {} : { p95Ms: p95 }),
+    ...(saved === undefined ? {} : { savedUsd: saved }),
+    ...(potential === undefined ? {} : { potentialUsd: potential }),
   };
 }
 
