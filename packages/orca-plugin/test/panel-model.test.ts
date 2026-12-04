@@ -26,6 +26,7 @@ function state(over: Partial<PanelState> = {}): PanelState {
     gatewayMode: 'shadow',
     routingMode: 'shadow',
     turnOutcomeMode: 'shadow',
+    decisions: [],
     url: 'http://127.0.0.1:8765',
     transport: 'tcp',
     control: 'ok',

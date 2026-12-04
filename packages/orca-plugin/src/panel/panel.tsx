@@ -36,6 +36,7 @@ import {
   stateAtom,
   tabAtom,
 } from './actions.ts';
+import DecisionsTab from './decisions-tab.tsx';
 import { healthBadge, offlineStart } from './model.ts';
 import OverviewTab from './overview-tab.tsx';
 import PluginTab from './plugin-tab.tsx';
@@ -119,6 +120,9 @@ export default function Panel(): OrcaNode {
       >
         <Tab value="overview" label="Overview">
           <OverviewTab state={state} busy={busy} />
+        </Tab>
+        <Tab value="decisions" label="Decisions">
+          <DecisionsTab state={state} busy={busy} />
         </Tab>
         <Tab value="plugin" label="Plugin">
           <PluginTab state={state} busy={busy} />

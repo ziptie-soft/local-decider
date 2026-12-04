@@ -7,6 +7,7 @@ import { atom, plugin, read, set } from 'orca';
 import type { PolicyMode } from '../gateway.ts';
 import {
   PANEL_REQUESTS,
+  type DecisionPolicy,
   isRecentStats,
   type ActionResult,
   type CommandRiskStats,
@@ -24,7 +25,8 @@ export const busyAtom = atom<string | null>(null);
 export const noticeAtom = atom<ActionResult | null>(null);
 export const statsAtom = atom<CommandRiskStats | null>(null);
 export const recentAtom = atom<RecentStats | null>(null);
-export const pickedAtom = atom<PolicyMode | null>(null);
+/** The mode picked in each policy's radio, not yet applied. */
+export const pickedAtom = atom<Partial<Record<DecisionPolicy, PolicyMode>>>({});
 export const tokenDraftAtom = atom('');
 
 export async function ask(

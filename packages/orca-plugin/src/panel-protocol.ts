@@ -51,6 +51,20 @@ export function isTokenValue(x: unknown): x is string {
   );
 }
 
+/** The policies the panel can change; the only values that become a path segment. */
+export const DECISION_POLICIES = ['command-risk', 'routing', 'turn-outcome'] as const;
+export type DecisionPolicy = (typeof DECISION_POLICIES)[number];
+
+function isDecisionPolicy(x: unknown): x is DecisionPolicy {
+  return DECISION_POLICIES.some((policy) => policy === x);
+}
+
+/** One decision the Decisions tab shows. */
+export interface DecisionInfo {
+  readonly id: DecisionPolicy;
+  readonly mode: PolicyMode | 'unknown';
+}
+
 export type ControlState = 'ok' | 'no-token' | 'remote';
 
 export interface PanelState {
@@ -62,6 +76,8 @@ export interface PanelState {
   readonly routingMode: PolicyMode | 'unknown';
   /** The gateway's `turn-outcome` mode: act shows notifications, shadow only records decisions. */
   readonly turnOutcomeMode: PolicyMode | 'unknown';
+  /** Every decision in `DECISION_POLICIES`, in that order. */
+  readonly decisions: readonly DecisionInfo[];
   readonly url: string;
   readonly transport: 'socket' | 'tcp';
   readonly control: ControlState;
@@ -112,6 +128,7 @@ export interface ActionResult {
 }
 
 export interface PolicyModeInput {
+  readonly policy: DecisionPolicy;
   readonly mode: PolicyMode;
 }
 
@@ -124,7 +141,11 @@ function isRecord(x: unknown): x is Record<string, unknown> {
 }
 
 export function isPolicyModeInput(x: unknown): x is PolicyModeInput {
-  return isRecord(x) && (x['mode'] === 'off' || x['mode'] === 'shadow' || x['mode'] === 'act');
+  return (
+    isRecord(x) &&
+    isDecisionPolicy(x['policy']) &&
+    (x['mode'] === 'off' || x['mode'] === 'shadow' || x['mode'] === 'act')
+  );
 }
 
 export function isEngineInput(x: unknown): x is EngineInput {

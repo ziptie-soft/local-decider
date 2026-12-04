@@ -34,7 +34,9 @@ import type {
 } from './orca-types.ts';
 import { registerPanelApi, statsRow } from './panel-api.ts';
 import {
+  DECISION_POLICIES,
   PANEL_CHANGED,
+  type DecisionInfo,
   type ActionResult,
   type CommandRiskStats,
   type EngineInput,
@@ -343,6 +345,13 @@ class Runtime {
     }
   }
 
+  private decisions(): DecisionInfo[] {
+    return DECISION_POLICIES.map((id) => ({
+      id,
+      mode: this.health === 'offline' ? 'unknown' : modeOf(this.policies, id),
+    }));
+  }
+
   /** What the panel shows. Never holds a token value: only whether control calls can go out. */
   panelState(): PanelState {
     const { gateway, lastDecision, lastRoute, launch } = this;
@@ -355,6 +364,7 @@ class Runtime {
       gatewayMode: this.health === 'offline' ? 'unknown' : this.gatewayMode,
       routingMode: this.health === 'offline' ? 'unknown' : this.routingMode,
       turnOutcomeMode: this.health === 'offline' ? 'unknown' : this.turnOutcomeMode,
+      decisions: this.decisions(),
       url: this.settings.url,
       transport: socket ? 'socket' : 'tcp',
       control: this.client.control(),
@@ -398,10 +408,11 @@ class Runtime {
   }
 
   async applyMode(input: PolicyModeInput): Promise<ActionResult> {
-    const result = await this.client.setPolicyMode(POLICY, input.mode, CONTROL_TIMEOUT_MS);
+    const { policy, mode } = input;
+    const result = await this.client.setPolicyMode(policy, mode, CONTROL_TIMEOUT_MS);
     await this.checkHealth();
     return result.ok
-      ? { ok: true, message: `command-risk is now ${input.mode} for every client of this gateway` }
+      ? { ok: true, message: `${policy} is now ${mode} for every client of this gateway` }
       : { ok: false, message: result.message };
   }
 

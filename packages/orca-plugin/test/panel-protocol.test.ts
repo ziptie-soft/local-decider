@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { isRecentInput, isRecentStats } from '../src/panel-protocol.ts';
+import { isPolicyModeInput, isRecentInput, isRecentStats } from '../src/panel-protocol.ts';
 
 describe('isRecentInput', () => {
   it('accepts undefined, null, {} and a boolean force', () => {
@@ -34,6 +34,29 @@ describe('isRecentStats', () => {
       { stats: { decisions: 3 }, window: 'last-24h' },
     ]) {
       assert.equal(isRecentStats(x), false);
+    }
+  });
+});
+
+describe('isPolicyModeInput', () => {
+  it('accepts each decision policy with each mode', () => {
+    for (const policy of ['command-risk', 'routing', 'turn-outcome']) {
+      for (const mode of ['off', 'shadow', 'act']) {
+        assert.equal(isPolicyModeInput({ policy, mode }), true);
+      }
+    }
+  });
+
+  it('rejects an unknown policy, a missing policy and a bad mode', () => {
+    for (const x of [
+      { policy: 'permission', mode: 'act' },
+      { policy: '../engine', mode: 'act' },
+      { mode: 'act' },
+      { policy: 'routing', mode: 'bogus' },
+      { policy: 'routing' },
+      null,
+    ]) {
+      assert.equal(isPolicyModeInput(x), false);
     }
   });
 });

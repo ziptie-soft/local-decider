@@ -76,6 +76,7 @@ declare module 'orca' {
     label: string;
     value?: string;
     options: readonly { value: string; label: string; description?: string }[];
+    orientation?: 'vertical' | 'horizontal';
     disabled?: boolean;
     onChange?: (value: string) => void;
   }): OrcaNode;

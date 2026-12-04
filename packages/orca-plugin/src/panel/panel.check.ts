@@ -14,6 +14,14 @@ const settings = {
   turnOutcome: 'on',
 };
 
+function decisionRows(command: string, routing: string, turn: string): object[] {
+  return [
+    { id: 'command-risk', mode: command },
+    { id: 'routing', mode: routing },
+    { id: 'turn-outcome', mode: turn },
+  ];
+}
+
 const base = {
   mode: 'guard',
   askAction: 'pass',
@@ -30,6 +38,7 @@ const healthy = {
   gatewayMode: 'act',
   routingMode: 'act',
   turnOutcomeMode: 'act',
+  decisions: decisionRows('act', 'act', 'act'),
   gateway: {
     status: 'ok',
     version: '3.5.0',
@@ -49,6 +58,7 @@ const offline = {
   gatewayMode: 'unknown',
   routingMode: 'unknown',
   turnOutcomeMode: 'unknown',
+  decisions: decisionRows('unknown', 'unknown', 'unknown'),
   launch: 'not-installed: no local-decider gateway found on PATH',
 };
 
@@ -57,8 +67,17 @@ const shadow = {
   gatewayMode: 'shadow',
   routingMode: 'shadow',
   turnOutcomeMode: 'shadow',
+  decisions: decisionRows('shadow', 'shadow', 'shadow'),
   lastDecision: 'allow (cr-2c81d0)',
   lastRoute: 'route:docs (shadow, not applied)',
+};
+
+const remote = {
+  ...healthy,
+  control: 'remote',
+  url: 'https://decider.example.com',
+  transport: 'tcp',
+  settings: { ...settings, routing: 'off' },
 };
 
 function recent(decisions: number, ask: number, deny: number): object {
@@ -89,5 +108,13 @@ export default defineCheck({
   'plugin tab': {
     ...answering(healthy, recent(412, 9, 3)),
     persisted: { plugin: { tab: 'plugin' } },
+  },
+  'decisions': {
+    ...answering(healthy, recent(412, 9, 3)),
+    persisted: { plugin: { tab: 'decisions' } },
+  },
+  'decisions remote': {
+    ...answering(remote, recent(412, 9, 3)),
+    persisted: { plugin: { tab: 'decisions' } },
   },
 });
