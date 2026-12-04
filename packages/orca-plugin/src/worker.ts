@@ -38,6 +38,7 @@ import {
   type CommandRiskStats,
   type EngineInput,
   type PanelState,
+  type RecentStats,
   type PolicyModeInput,
   type TokenState,
 } from './panel-protocol.ts';
@@ -66,6 +67,23 @@ const HEALTH_TIMEOUT_MS = 1500;
 const POLICY = 'command-risk';
 const CONTROL_TIMEOUT_MS = 5000;
 const STATS_DAYS = 7;
+/** `ld.recent`: how long a fetched window is reused, and the least time between gateway calls. */
+const RECENT_TTL_MS = 60_000;
+const RECENT_MIN_GAP_MS = 5_000;
+/** The first gateway whose `/v1/stats` takes `hours` for a rolling window. */
+const HOURS_SINCE = '3.6.0';
+
+/** Whether dotted version `a` is at least `b`; a missing or odd version is older. */
+function atLeast(a: string | undefined, b: string): boolean {
+  const left = /^v?(\d+)\.(\d+)\.(\d+)/
+    .exec(a ?? '')
+    ?.slice(1)
+    .map(Number);
+  if (left === undefined) return false;
+  const right = b.split('.').map(Number);
+  const at = left.findIndex((n, i) => n !== right[i]);
+  return at === -1 || (left[at] ?? 0) > (right[at] ?? 0);
+}
 /** At most one `ld.changed` post per interval; Orca allows 200 per 10 s. */
 const PANEL_POST_MS = 250;
 const POLL_MS = 60_000;
@@ -143,6 +161,9 @@ class Runtime {
   lastDecision: string | undefined;
   launch: string | undefined;
   lastPostAt = Number.NEGATIVE_INFINITY;
+  recentCache: RecentStats | undefined;
+  recentCalledAt = Number.NEGATIVE_INFINITY;
+  recentFlight: Promise<RecentStats | null> | undefined;
   postTimer: (() => void) | undefined;
   disposed = false;
   client: GatewayClient;
@@ -360,6 +381,29 @@ class Runtime {
     return statsRow(await this.client.stats(STATS_DAYS, CONTROL_TIMEOUT_MS));
   }
 
+  /** The last 24 hours of `command-risk`, cached; the last good value when the gateway fails. */
+  recent(force = false): Promise<RecentStats | null> {
+    if (this.recentFlight !== undefined) return this.recentFlight;
+    const now = (this.options.now ?? Date.now)();
+    const cached = this.recentCache;
+    const fresh = cached !== undefined && now - cached.fetchedAt < RECENT_TTL_MS;
+    const tooSoon = now - this.recentCalledAt < RECENT_MIN_GAP_MS;
+    if ((fresh && !force) || tooSoon) return Promise.resolve(cached ?? null);
+    this.recentCalledAt = now;
+    this.recentFlight = this.fetchRecent(now).finally(() => {
+      this.recentFlight = undefined;
+    });
+    return this.recentFlight;
+  }
+
+  private async fetchRecent(now: number): Promise<RecentStats | null> {
+    const stats = statsRow(await this.client.stats(1, CONTROL_TIMEOUT_MS, 24));
+    if (stats === null) return this.recentCache ?? null;
+    const window = atLeast(this.gateway?.version, HOURS_SINCE) ? 'last-24h' : 'since-yesterday';
+    this.recentCache = { stats, window, fetchedAt: now };
+    return this.recentCache;
+  }
+
   /** Post the latest state now, or once the interval since the last post has passed. */
   postPanel(): void {
     if (this.disposed || this.postTimer !== undefined || this.orca.panels === undefined) return;
@@ -524,6 +568,7 @@ export function activateWith(orca: OrcaWorker, options: WorkerOptions = {}): Run
       loadEngine: (input) => rt.loadEngine(input),
       token: () => rt.reloadToken(),
       stats: () => rt.stats(),
+      recent: (force) => rt.recent(force),
     }),
     orca.settings.onDidChange(() => {
       void rt.loadSettings().then(() => {

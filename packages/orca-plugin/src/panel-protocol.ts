@@ -13,6 +13,7 @@ export const PANEL_REQUESTS = {
   policyMode: 'ld.policy-mode',
   engine: 'ld.engine',
   stats: 'ld.stats',
+  recent: 'ld.recent',
   token: 'ld.token',
 } as const;
 
@@ -94,6 +95,17 @@ export interface CommandRiskStats {
   readonly p95Ms?: number;
 }
 
+/** The `command-risk` stats of the recent window, as the quick panel shows them. */
+export interface RecentStats {
+  readonly stats: CommandRiskStats;
+  readonly window: 'last-24h' | 'since-yesterday';
+  readonly fetchedAt: number;
+}
+
+export interface RecentInput {
+  readonly force?: boolean;
+}
+
 export interface ActionResult {
   readonly ok: boolean;
   readonly message: string;
@@ -117,4 +129,11 @@ export function isPolicyModeInput(x: unknown): x is PolicyModeInput {
 
 export function isEngineInput(x: unknown): x is EngineInput {
   return isRecord(x) && (x['action'] === 'load' || x['action'] === 'unload');
+}
+
+export function isRecentInput(x: unknown): x is RecentInput | undefined {
+  if (x === undefined) return true;
+  if (!isRecord(x)) return false;
+  const keys = Object.keys(x);
+  return keys.length === 0 || (keys.length === 1 && typeof x['force'] === 'boolean');
 }

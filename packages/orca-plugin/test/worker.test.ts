@@ -969,3 +969,106 @@ describe('worker end of turn', () => {
     assert.equal(await f.sendHooks[0]?.({ ...risky, inputKind: 'driving' }), undefined);
   });
 });
+
+describe('worker recent stats', () => {
+  const ROW = { policy: 'command-risk', decisions: 4 };
+
+  /** A gateway that counts `/v1/stats` calls; `down` makes them fail. */
+  function statsGateway(version: string | undefined): {
+    state: { urls: string[]; down: boolean; hold: Promise<void> | undefined };
+    fetch: typeof fetch;
+  } {
+    const state = {
+      urls: [] as string[],
+      down: false,
+      hold: undefined as Promise<void> | undefined,
+    };
+    const f: typeof fetch = async (url) => {
+      const path = url instanceof Request ? url.url : url.toString();
+      if (path.includes('/v1/stats')) {
+        state.urls.push(path);
+        await state.hold;
+        if (state.down) throw new Error('ECONNREFUSED');
+        return new Response(JSON.stringify([ROW]));
+      }
+      if (path.endsWith('/health')) {
+        return new Response(JSON.stringify({ status: 'ok', ...(version ? { version } : {}) }));
+      }
+      return answering()(url);
+    };
+    return { state, fetch: f };
+  }
+
+  async function runtime(version: string | undefined): Promise<{
+    rt: ReturnType<typeof activateWith>;
+    clock: { t: number };
+    state: ReturnType<typeof statsGateway>['state'];
+    fetch: typeof fetch;
+  }> {
+    const clock = { t: 1_000_000 };
+    const g = statsGateway(version);
+    const rt = activateWith(fakeOrca().orca, {
+      fetch: g.fetch,
+      env: {},
+      launch: failLaunch,
+      root: root(),
+      now: () => clock.t,
+    });
+    await settle();
+    return { rt, clock, ...g };
+  }
+
+  it('reuses the cache within 60 s and refetches after, with days 1 and hours 24', async () => {
+    const { rt, clock, state } = await runtime('3.6.0');
+    await rt.recent();
+    clock.t += 59_000;
+    await rt.recent();
+    assert.equal(state.urls.length, 1);
+    assert.ok(state.urls[0]?.endsWith('/v1/stats?days=1&hours=24'));
+    clock.t += 2_000;
+    await rt.recent();
+    assert.equal(state.urls.length, 2);
+  });
+
+  it('shares one call between concurrent requests', async () => {
+    const { rt, state } = await runtime('3.6.0');
+    state.hold = new Promise((r) => setTimeout(r, 20));
+    const [a, b] = await Promise.all([rt.recent(), rt.recent()]);
+    assert.equal(state.urls.length, 1);
+    assert.equal(a, b);
+  });
+
+  it('forces a refetch only 5 s after the previous call', async () => {
+    const { rt, clock, state } = await runtime('3.6.0');
+    await rt.recent();
+    clock.t += 3_000;
+    await rt.recent(true);
+    assert.equal(state.urls.length, 1);
+    clock.t += 3_000;
+    await rt.recent(true);
+    assert.equal(state.urls.length, 2);
+  });
+
+  it('serves the last value when the gateway is down, null with none', async () => {
+    const { rt, clock, state } = await runtime('3.6.0');
+    state.down = true;
+    assert.equal(await rt.recent(), null);
+    state.down = false;
+    clock.t += 10_000;
+    const first = await rt.recent();
+    assert.equal(first?.stats.decisions, 4);
+    state.down = true;
+    clock.t += 70_000;
+    assert.deepEqual(await rt.recent(), first);
+  });
+
+  it('names the window by the gateway version', async () => {
+    const seen: (string | undefined)[] = [];
+    for (const v of ['3.5.0', '3.6.0', '3.10.0', undefined]) {
+      const { rt } = await runtime(v);
+      seen.push((await rt.recent())?.window);
+      deactivate();
+    }
+    assert.deepEqual(seen, ['since-yesterday', 'last-24h', 'last-24h', 'since-yesterday']);
+  });
+});
