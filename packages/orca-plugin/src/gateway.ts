@@ -64,6 +64,11 @@ export type ControlResult =
   | { readonly ok: true }
   | { readonly ok: false; readonly status?: number; readonly message: string };
 
+/** A control call's answer: the reply body on success, the gateway's error text otherwise. */
+export type ControlBody =
+  | { readonly ok: true; readonly body: unknown }
+  | { readonly ok: false; readonly status?: number; readonly message: string };
+
 export interface GatewayClient {
   /** The decision; null when the gateway is unreachable; `Rejected` on a 4xx refusal. */
   decide(policy: string, body: DecideBody, timeoutMs: number): Promise<DecideReply>;
@@ -75,6 +80,8 @@ export interface GatewayClient {
   setPolicyMode(policy: string, mode: PolicyMode, timeoutMs: number): Promise<ControlResult>;
   /** `POST /v1/policies/:id/variant`. Gateway-wide; needs the local control token. */
   setPolicyVariant(policy: string, variant: string, timeoutMs: number): Promise<ControlResult>;
+  /** A control-route GET (`/v1/engines`, `/v1/config`): the parsed body. Needs the local control token. */
+  controlGet(path: string, timeoutMs: number): Promise<ControlBody>;
   /** `POST /v1/engine/load` or `/unload`; 200 and 202 are ok. */
   engineLoad(action: 'load' | 'unload', timeoutMs: number): Promise<ControlResult>;
   /** `GET /v1/stats?days=` (plus `&hours=` for a rolling window): the rows, or null. */
@@ -179,6 +186,7 @@ interface Reply {
 }
 
 interface CallOptions {
+  readonly method?: 'GET' | 'POST';
   readonly body?: unknown;
   readonly headers?: Readonly<Record<string, string>>;
   /** Read the body of a non-2xx reply too, for its error text. */
@@ -215,7 +223,7 @@ export function createGatewayClient(options: ClientOptions): GatewayClient {
     if (base === null) return null;
     try {
       const res = await send(prefix + path, {
-        method: opts.body === undefined ? 'GET' : 'POST',
+        method: opts.method ?? (opts.body === undefined ? 'GET' : 'POST'),
         headers: requestHeaders(opts),
         redirect: 'error',
         signal: AbortSignal.timeout(timeoutMs),
@@ -234,10 +242,11 @@ export function createGatewayClient(options: ClientOptions): GatewayClient {
   }
 
   async function controlCall(
+    method: 'GET' | 'POST',
     path: string,
     body: unknown,
     timeoutMs: number,
-  ): Promise<ControlResult> {
+  ): Promise<ControlBody> {
     const state = control();
     if (state === 'remote') return { ok: false, message: 'needs a local gateway' };
     const secret = controlToken();
@@ -245,17 +254,28 @@ export function createGatewayClient(options: ClientOptions): GatewayClient {
       return { ok: false, message: 'needs the local control token' };
     }
     const reply = await call(path, timeoutMs, {
-      body,
+      method,
+      ...(method === 'POST' ? { body } : {}),
       headers: { [CONTROL_HEADER]: secret },
       errorBody: true,
     });
     if (reply === null) return { ok: false, message: 'gateway unreachable' };
-    if (reply.status >= 200 && reply.status < 300) return { ok: true };
+    if (reply.status >= 200 && reply.status < 300) return { ok: true, body: reply.body };
     return {
       ok: false,
       status: reply.status,
       message: errorText(reply.body, [secret, ...(token === undefined ? [] : [token])]),
     };
+  }
+
+  /** A POST whose answer body is not needed. */
+  async function controlPost(
+    path: string,
+    body: unknown,
+    timeoutMs: number,
+  ): Promise<ControlResult> {
+    const reply = await controlCall('POST', path, body, timeoutMs);
+    return reply.ok ? { ok: true } : reply;
   }
 
   return {
@@ -276,17 +296,20 @@ export function createGatewayClient(options: ClientOptions): GatewayClient {
       return reply === null ? null : parsePolicyList(reply.body);
     },
     setPolicyMode(policy, mode, timeoutMs) {
-      return controlCall(`/v1/policies/${encodeURIComponent(policy)}/mode`, { mode }, timeoutMs);
+      return controlPost(`/v1/policies/${encodeURIComponent(policy)}/mode`, { mode }, timeoutMs);
     },
     setPolicyVariant(policy, variant, timeoutMs) {
-      return controlCall(
+      return controlPost(
         `/v1/policies/${encodeURIComponent(policy)}/variant`,
         { variant },
         timeoutMs,
       );
     },
+    controlGet(path, timeoutMs) {
+      return controlCall('GET', path, undefined, timeoutMs);
+    },
     engineLoad(action, timeoutMs) {
-      return controlCall(`/v1/engine/${action}`, {}, timeoutMs);
+      return controlPost(`/v1/engine/${action}`, {}, timeoutMs);
     },
     async stats(days, timeoutMs, hours) {
       const window = hours === undefined ? '' : `&hours=${Math.trunc(hours)}`;

@@ -40,6 +40,16 @@ export {
 export { guardCommand, MAX_COMMAND_CHARS, OVERSIZE_COMMAND, type GuardHit } from './guard.ts';
 export { inputHash, rulesHash } from './hash.ts';
 export { CALL_ID } from './ids.ts';
+export {
+  MAX_MODEL_ROWS,
+  parseEngineSummary,
+  type ActiveModel,
+  type DownloadRow,
+  type EngineRow,
+  type EngineSummary,
+  type ModelRecommendation,
+  type ModelRow,
+} from './engine-summary.ts';
 export { modeOf, parsePolicyList, type ListedMode, type PolicyRow } from './policy-list.ts';
 export { patchTargets } from './patch.ts';
 export {
