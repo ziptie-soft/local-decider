@@ -8,6 +8,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { createAgentTerminals, type AgentTerminals } from './agent-terminals.ts';
+import { parseBenchmarkSummary } from './core/benchmark-summary.ts';
 import { parseEngineSummary } from './core/engine-summary.ts';
 import { modeOf, type PolicyRow } from './core/policy-list.ts';
 import { orcaPresetBody } from './core/routing-presets.ts';
@@ -44,6 +45,8 @@ import {
   type DefaultModelInput,
   type EngineInput,
   type LifecycleInput,
+  type BenchmarkRunInput,
+  type BenchmarkView,
   type ModelFileInput,
   type ModelsView,
   type PresetInput,
@@ -106,6 +109,7 @@ const MODELS_DOWNLOAD_TTL_MS = 2_000;
 const MODELS_TIMEOUT_MS = 3_000;
 const DOWNLOAD_START_TIMEOUT_MS = 10_000;
 const REMOVE_TIMEOUT_MS = 90_000;
+const BENCHMARK_TIMEOUT_MS = 10_000;
 const AUTO_NOTICE =
   'Automatic selection is on: the gateway picks the best model for this computer.';
 /** The idle minutes sent with `eager` when the gateway reports none. */
@@ -594,6 +598,28 @@ class Runtime {
       : { ok: false, message: result.message };
   }
 
+  /** `ld.benchmark`: the benchmark job and its results. */
+  async benchmark(): Promise<BenchmarkView | Unavailable> {
+    const reason = controlReason(this.client.control());
+    if (reason !== undefined) return { unavailable: reason };
+    const reply = await this.client.controlGet('/v1/benchmark', MODELS_TIMEOUT_MS);
+    return reply.ok ? parseBenchmarkSummary(reply.body) : { unavailable: reply.message };
+  }
+
+  /** `ld.benchmark-run`: start a benchmark of the installed models, or cancel the running one. */
+  async applyBenchmarkRun(input: BenchmarkRunInput): Promise<ActionResult> {
+    const result =
+      input.action === 'start'
+        ? await this.client.benchmarkStart(BENCHMARK_TIMEOUT_MS)
+        : await this.client.benchmarkCancel(BENCHMARK_TIMEOUT_MS);
+    if (!result.ok) return { ok: false, message: result.message };
+    this.modelsCache = undefined;
+    return {
+      ok: true,
+      message: input.action === 'start' ? 'Benchmark started.' : 'Cancelling the benchmark…',
+    };
+  }
+
   /** `ld.models`: the gateway's models, cached for 10 s (2 s while a download runs). */
   async models(force = false): Promise<ModelsView | Unavailable> {
     const control = this.client.control();
@@ -863,6 +889,8 @@ export function activateWith(orca: OrcaWorker, options: WorkerOptions = {}): Run
       applyDefaultModel: (input) => rt.applyDefaultModel(input),
       applyLifecycle: (input) => rt.applyLifecycle(input),
       applyModelFile: (input) => rt.applyModelFile(input),
+      benchmark: () => rt.benchmark(),
+      applyBenchmarkRun: (input) => rt.applyBenchmarkRun(input),
       applyPolicyModel: (input) => rt.applyPolicyModel(input),
       token: () => rt.reloadToken(),
       stats: () => rt.stats(),

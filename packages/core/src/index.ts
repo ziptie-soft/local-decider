@@ -41,6 +41,12 @@ export { guardCommand, MAX_COMMAND_CHARS, OVERSIZE_COMMAND, type GuardHit } from
 export { inputHash, rulesHash } from './hash.ts';
 export { CALL_ID } from './ids.ts';
 export {
+  parseBenchmarkSummary,
+  type BenchmarkState,
+  type BenchmarkSummary,
+  type BenchmarkTarget,
+} from './benchmark-summary.ts';
+export {
   MAX_MODEL_ROWS,
   parseEngineSummary,
   type ActiveModel,

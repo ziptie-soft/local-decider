@@ -1225,12 +1225,17 @@ function enginesGateway(reads: string[], posts: string[] = []): typeof fetch {
     const path = url instanceof Request ? url.url : String(url);
     if (
       init?.method === 'POST' &&
-      /\/v1\/(engine(\/mode|\/lifecycle)?|models\/(download|remove)|policies\/[\w-]+\/selection|routing\/presets)$/.test(
+      /\/v1\/(engine(\/mode|\/lifecycle)?|models\/(download|remove)|benchmark(\/cancel)?|policies\/[\w-]+\/selection|routing\/presets)$/.test(
         path,
       )
     ) {
       posts.push(`${path.split('/v1')[1]} ${typeof init.body === 'string' ? init.body : ''}`);
       return new Response('{}');
+    }
+    if (path.endsWith('/v1/benchmark')) {
+      return new Response(
+        JSON.stringify({ state: 'running', total: 2, completed: 1, current: { model: 'm' } }),
+      );
     }
     if (path.endsWith('/v1/config')) {
       reads.push(new Headers(init?.headers).get('x-local-decider-control') ?? '');
@@ -1416,6 +1421,26 @@ describe('worker model files', () => {
       '/models/download {"engine":"e","model":"new"}',
       '/models/remove {"engine":"e","model":"big"}',
     ]);
+  });
+});
+
+describe('worker benchmark', () => {
+  it('start posts scope installed', async () => {
+    const posts: string[] = [];
+    const rt = await startedRuntime(posts);
+    assert.deepEqual(await rt.applyBenchmarkRun({ action: 'start' }), {
+      ok: true,
+      message: 'Benchmark started.',
+    });
+    assert.equal((await rt.applyBenchmarkRun({ action: 'cancel' })).ok, true);
+    assert.deepEqual(posts, [
+      '/benchmark {"scope":"installed","client":"api"}',
+      '/benchmark/cancel {}',
+    ]);
+    const view = await rt.benchmark();
+    assert.ok(!('unavailable' in view));
+    assert.equal(view.state, 'running');
+    assert.equal(view.current, 'm');
   });
 });
 
