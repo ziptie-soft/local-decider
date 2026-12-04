@@ -828,9 +828,9 @@ describe('worker launch routing', () => {
   it('health check reads policies once', async () => {
     const f = fakeOrca();
     let reads = 0;
-    const counting: typeof fetch = async (url, init) => {
+    const counting: typeof fetch = async (url) => {
       if ((url instanceof Request ? url.url : String(url)).endsWith('/v1/policies')) reads += 1;
-      return turnOutcomeAct(url, init);
+      return turnOutcomeAct(url);
     };
     const rt = activateWith(f.orca, { fetch: counting, root: root(), launch: failLaunch });
     await settle();
