@@ -176,12 +176,41 @@ describe('panel api', () => {
   it('ld.policy-mode sends the POST for a valid mode and nothing for a bad one', async () => {
     const posts: string[] = [];
     const { ask } = await start(posts);
-    const bad = await ask(PANEL_REQUESTS.policyMode, { mode: 'bogus' });
-    assert.deepEqual(bad, { ok: false, message: 'invalid request' });
+    const invalid = { ok: false, message: 'invalid request' };
+    const policy = 'command-risk';
+    assert.deepEqual(await ask(PANEL_REQUESTS.policyMode, { policy, mode: 'bogus' }), invalid);
+    assert.deepEqual(await ask(PANEL_REQUESTS.policyMode, { mode: 'act' }), invalid);
+    assert.deepEqual(
+      await ask(PANEL_REQUESTS.policyMode, { policy: 'engine', mode: 'act' }),
+      invalid,
+    );
     assert.deepEqual(posts, []);
-    const good = (await ask(PANEL_REQUESTS.policyMode, { mode: 'act' })) as { ok: boolean };
+    const good = (await ask(PANEL_REQUESTS.policyMode, { policy, mode: 'act' })) as {
+      ok: boolean;
+    };
     assert.equal(good.ok, true);
     assert.deepEqual(posts, ['/v1/policies/command-risk/mode']);
+  });
+
+  it('ld.policy-mode sets routing and turn-outcome and says so', async () => {
+    const posts: string[] = [];
+    const { ask } = await start(posts);
+    const routing = await ask(PANEL_REQUESTS.policyMode, { policy: 'routing', mode: 'act' });
+    assert.deepEqual(routing, {
+      ok: true,
+      message: 'routing is now act for every client of this gateway',
+    });
+    await ask(PANEL_REQUESTS.policyMode, { policy: 'turn-outcome', mode: 'shadow' });
+    assert.deepEqual(posts, ['/v1/policies/routing/mode', '/v1/policies/turn-outcome/mode']);
+  });
+
+  it('ld.state lists the three decisions', async () => {
+    const { ask } = await start();
+    const state = (await ask(PANEL_REQUESTS.state)) as PanelState;
+    assert.deepEqual(
+      state.decisions.map((d) => d.id),
+      ['command-risk', 'routing', 'turn-outcome'],
+    );
   });
 
   it('ld.engine sends the unload POST and rejects a bad action', async () => {

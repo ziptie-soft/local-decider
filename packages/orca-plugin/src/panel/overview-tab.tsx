@@ -92,7 +92,7 @@ function RecentCounts(props: { mode: PolicyMode | 'unknown' }): OrcaNode {
 function CommandRiskCard(props: { state: PanelState; busy: boolean }): OrcaNode {
   const { state } = props;
   const reason = actionReason(state);
-  const picked = pickedMode(state, read(pickedAtom));
+  const picked = pickedMode(state, read(pickedAtom)['command-risk'] ?? null);
   return (
     <Card title="Command risk">
       <Stack gap="sm">
@@ -109,7 +109,9 @@ function CommandRiskCard(props: { state: PanelState; busy: boolean }): OrcaNode 
           {...(picked === undefined ? {} : { value: picked })}
           options={modeOptions()}
           disabled={state.control !== 'ok'}
-          onChange={(value) => set(pickedAtom, value as PolicyMode)}
+          onChange={(value) =>
+            set(pickedAtom, { ...read(pickedAtom), 'command-risk': value as PolicyMode })
+          }
         />
         <Callout tone="warning">
           This changes command-risk for every client of this gateway: Claude Code hooks, Codex, pi
@@ -121,7 +123,9 @@ function CommandRiskCard(props: { state: PanelState; busy: boolean }): OrcaNode 
             onPress={() =>
               picked === undefined
                 ? undefined
-                : run('mode', () => act(PANEL_REQUESTS.policyMode, { mode: picked }))
+                : run('mode', () =>
+                    act(PANEL_REQUESTS.policyMode, { policy: 'command-risk', mode: picked }),
+                  )
             }
           >
             Apply
