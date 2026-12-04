@@ -14,6 +14,7 @@ import {
   isPolicyModelInput,
   isPresetInput,
   isRecentInput,
+  isInstallYoungInput,
   isPolicyModeInput,
   isVariantInput,
   PANEL_REQUESTS,
@@ -46,6 +47,8 @@ export interface PanelRuntime {
   /** Re-read the stored bearer token; takes no input. */
   token(): Promise<PanelState>;
   start(): Promise<PanelState>;
+  /** Install the pinned gateway release even when it is younger than 72 hours. */
+  installYoung(): Promise<ActionResult>;
   applyMode(input: PolicyModeInput): Promise<ActionResult>;
   applyVariant(input: VariantInput): Promise<ActionResult>;
   loadEngine(input: EngineInput): Promise<ActionResult>;
@@ -122,6 +125,9 @@ export function registerPanelApi(orca: OrcaWorker, rt: PanelRuntime): Disposable
     panels.handle(PANEL_REQUESTS.state, () => rt.panelState()),
     panels.handle(PANEL_REQUESTS.refresh, () => rt.refresh()),
     panels.handle(PANEL_REQUESTS.start, () => rt.start()),
+    panels.handle(PANEL_REQUESTS.installYoung, (input) =>
+      isInstallYoungInput(input) ? rt.installYoung() : REJECTED,
+    ),
     panels.handle(PANEL_REQUESTS.policyMode, (input) =>
       isPolicyModeInput(input) ? rt.applyMode(input) : REJECTED,
     ),

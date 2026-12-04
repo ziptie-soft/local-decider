@@ -14,7 +14,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, it } from 'node:test';
 
-import { findGatewayCli, isLoopbackUrl, launchGateway, type ExecFile } from '../src/launch.ts';
+import {
+  findGatewayCli,
+  isLoopbackUrl,
+  launchGateway,
+  type ExecFile,
+  type LaunchResult,
+} from '../src/launch.ts';
 
 const roots: string[] = [];
 
@@ -36,6 +42,52 @@ function options(root: string, env: NodeJS.ProcessEnv = {}): Parameters<typeof l
     pinnedVersion: '3.2.0',
     guideUrl: 'https://example.test/install.ai.md',
   };
+}
+
+function youngInstall(
+  root: string,
+  allow: boolean | undefined,
+): { run: () => Promise<LaunchResult>; seen: { args: readonly string[]; installs: number } } {
+  const nodeDir = join(root, 'node-prefix', 'bin');
+  const npm = join(root, 'node-prefix', 'lib', 'node_modules', 'npm', 'bin', 'npm-cli.js');
+  mkdirSync(nodeDir, { recursive: true });
+  mkdirSync(join(root, 'node-prefix', 'lib', 'node_modules', 'npm', 'bin'), { recursive: true });
+  writeFileSync(join(nodeDir, 'node'), '');
+  writeFileSync(npm, '');
+  const seen: { args: readonly string[]; installs: number } = { args: [], installs: 0 };
+  const exec: ExecFile = async (_file, args) => {
+    if (args.length === 1 && args[0] === '--version') return { stdout: 'v24.15.0', stderr: '' };
+    if (args[1] === 'install') {
+      seen.args = args;
+      seen.installs += 1;
+      const stage = args[args.indexOf('--prefix') + 1] ?? '';
+      const installed = join(stage, 'node_modules', '@ziptie-soft', 'local-decider');
+      mkdirSync(join(installed, 'dist'), { recursive: true });
+      writeFileSync(join(installed, 'package.json'), JSON.stringify({ version: '3.2.0' }));
+      writeFileSync(join(installed, 'dist', 'cli.js'), '#!/usr/bin/env node\n');
+      return { stdout: '', stderr: '' };
+    }
+    return {
+      stdout: JSON.stringify({ listener: 'started', engine: null, message: 'gateway started' }),
+      stderr: '',
+    };
+  };
+  const run = (): Promise<LaunchResult> =>
+    launchGateway({
+      ...options(root, { LOCAL_DECIDER_AUTOINSTALL: '1', PATH: nodeDir }),
+      ...(allow === undefined ? {} : { allowYoungRelease: allow }),
+      deps: {
+        now: () => Date.parse('2026-11-27T00:00:00Z'),
+        home: root,
+        nodeReleaseName: 'electron',
+        electronVersion: '40.0.0',
+        execPath: '/untrusted/electron',
+        execFile: exec,
+        fetch: async () =>
+          new Response(JSON.stringify({ time: { '3.2.0': '2026-11-25T12:00:00Z' } })),
+      },
+    });
+  return { run, seen };
 }
 
 describe('launchGateway', () => {
@@ -359,6 +411,25 @@ describe('launchGateway', () => {
     });
     assert.equal(result.status, 'too-new');
     assert.equal(result.guideUrl, 'https://example.test/install.ai.md');
+  });
+
+  it('a young release installs only when allowed', async () => {
+    const refused = youngInstall(tempRoot(), undefined);
+    assert.equal((await refused.run()).status, 'too-new');
+    assert.equal(refused.seen.installs, 0);
+    const explicitNo = youngInstall(tempRoot(), false);
+    assert.equal((await explicitNo.run()).status, 'too-new');
+    const allowed = youngInstall(tempRoot(), true);
+    assert.equal((await allowed.run()).status, 'started');
+    assert.equal(allowed.seen.installs, 1);
+    assert.ok(allowed.seen.args.includes('@ziptie-soft/local-decider@3.2.0'));
+    assert.ok(allowed.seen.args.includes('--ignore-scripts'));
+  });
+
+  it('an allowed young release keeps dependencies no newer than the release', async () => {
+    const allowed = youngInstall(tempRoot(), true);
+    await allowed.run();
+    assert.ok(allowed.seen.args.includes('--before=2026-11-25T12:10:00.000Z'));
   });
 
   it('installs an old pinned release with isolated npm arguments and environment', async () => {

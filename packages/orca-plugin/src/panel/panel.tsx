@@ -27,6 +27,7 @@ import {
 
 import { PANEL_CHANGED, PANEL_REQUESTS, type PanelState } from '../panel-protocol.ts';
 import {
+  act,
   benchmarkAtom,
   busyAtom,
   GUIDE_URL,
@@ -44,7 +45,13 @@ import {
 import { isBenchmarkRunning } from './benchmark-model.ts';
 import DecisionsTab from './decisions-tab.tsx';
 import { skipWhileInFlight } from './in-flight.ts';
-import { healthBadge, offlineStart } from './model.ts';
+import {
+  healthBadge,
+  offlineStart,
+  YOUNG_RELEASE_TEXT,
+  YOUNG_RELEASE_TITLE,
+  youngRelease,
+} from './model.ts';
 import { hasRunningDownload } from './models-model.ts';
 import ModelsTab from './models-tab.tsx';
 import OverviewTab from './overview-tab.tsx';
@@ -135,6 +142,25 @@ function OfflineNotice(props: { state: PanelState; busy: boolean }): OrcaNode {
   );
 }
 
+function YoungReleaseNotice(props: { state: PanelState; busy: boolean }): OrcaNode {
+  if (!youngRelease(props.state)) return null;
+  return (
+    <Callout tone="warning" title={YOUNG_RELEASE_TITLE}>
+      <Stack gap="sm">
+        <Text>{YOUNG_RELEASE_TEXT}</Text>
+        <Row gap="sm">
+          <Button
+            disabled={props.busy}
+            onPress={() => run('install-young', () => act(PANEL_REQUESTS.installYoung, {}))}
+          >
+            Install now anyway
+          </Button>
+        </Row>
+      </Stack>
+    </Callout>
+  );
+}
+
 export default function Panel(): OrcaNode {
   const state = read(stateAtom);
   const busy = read(busyAtom) !== null;
@@ -144,6 +170,7 @@ export default function Panel(): OrcaNode {
     <Stack gap="md">
       <Header state={state} busy={busy} />
       <OfflineNotice state={state} busy={busy} />
+      <YoungReleaseNotice state={state} busy={busy} />
       {notice === null ? null : (
         <Callout tone={notice.ok ? 'success' : 'danger'}>{notice.message}</Callout>
       )}

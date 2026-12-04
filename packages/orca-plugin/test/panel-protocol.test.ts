@@ -9,10 +9,20 @@ import {
   isPolicyModeInput,
   isPolicyModelInput,
   isModelsInput,
+  isInstallYoungInput,
   isRecentInput,
   isRecentStats,
   isVariantInput,
 } from '../src/panel-protocol.ts';
+
+describe('isInstallYoungInput', () => {
+  it('accepts only undefined, null and {}', () => {
+    for (const x of [undefined, null, {}]) assert.equal(isInstallYoungInput(x), true);
+    for (const x of [{ force: true }, { allow: true }, [], 1, 'x']) {
+      assert.equal(isInstallYoungInput(x), false);
+    }
+  });
+});
 
 describe('isRecentInput', () => {
   it('accepts undefined, null, {} and a boolean force', () => {

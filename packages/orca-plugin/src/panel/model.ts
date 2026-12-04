@@ -123,6 +123,15 @@ export function offlineStart(state: PanelState): { canStart: boolean; note?: str
   return missing ? { canStart: true, note: INSTALL_HINT } : { canStart: true };
 }
 
+export const YOUNG_RELEASE_TITLE = 'This gateway release is less than 72 hours old';
+export const YOUNG_RELEASE_TEXT =
+  'Automatic install waits 72 hours after a release so a bad release can be pulled first. Installing it now is at your own risk.';
+
+/** True when the last start refused the pinned release for being younger than 72 hours. */
+export function youngRelease(state: PanelState): boolean {
+  return state.launch?.startsWith('too-new:') === true && state.health === 'offline';
+}
+
 export function modeLine(mode: PolicyMode | 'unknown'): string {
   return `${mode} (${modeMeaning(mode)})`;
 }
