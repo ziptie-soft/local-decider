@@ -141,8 +141,8 @@ spaces. The control token for mode changes and model loading is read from
 refuses calls. To let the model refuse calls too, the user switches it to `act` in one of three
 ways:
 
-- the **local-decider** panel: open the lightning-bolt icon in the right sidebar, then Command
-  risk → act → Apply;
+- the **local-decider** panel: open the lightning-bolt icon in the right sidebar, then Overview →
+  Command risk → act → Apply;
 - the command palette: **local-decider: Enforce command-risk (act)**;
 - the CLI: `local-decider policies mode command-risk act`.
 
@@ -152,6 +152,36 @@ ways:
 **Ask the user first.** The switch is gateway-wide: it applies to every client of this gateway
 (Claude Code hooks, Codex, pi, Paseo), and the gateway keeps it across restarts. Suggest a week in
 `shadow` first (see [install.md](install.md#your-first-week)).
+
+### Put the CLI on PATH
+
+Commands in this guide use `local-decider`. If `local-decider --version` fails, use one of these:
+
+- the npm global bin: `npm install --global @ziptie-soft/local-decider`, with
+  `$(npm prefix --global)/bin` on `PATH`;
+- a mise shim: `~/.local/share/mise/shims` on `PATH`;
+- a symlink to a checkout:
+  `ln -s <checkout>/packages/gateway/dist/cli.js ~/.local/bin/local-decider`;
+- no install: `npx --yes @ziptie-soft/local-decider@<version> <command>` or
+  `node <absolute path>/cli.js <command>` in place of `local-decider`.
+
+The panel's More settings shows its commands with the CLI it found, so they run as printed.
+
+### The panel
+
+The **local-decider** panel has four tabs. The settings above are editable in its **Plugin** tab as
+well:
+
+- **Overview:** gateway status, the `command-risk` mode and the last 7 days of statistics.
+- **Decisions:** the mode, model and variant of `command-risk`, `routing` (with the preset models
+  for Orca) and `turn-outcome`. These apply to every client of the gateway: **ask the user first**.
+- **Models:** the default model or Automatic, unload when idle, download and remove models, and
+  the benchmark.
+- **Plugin:** the plugin's settings, the Gateway token card and More settings.
+
+Left on the CLI: the LM Studio or OpenAI-compatible connection, the routing-policy authoring
+prompt, policy reload, review, the `permission` mode, thresholds, tool paths and pricing, and
+stopping or restarting the gateway. More settings lists each command.
 
 ### Routing (optional)
 
@@ -208,7 +238,8 @@ orca plugin logs ziptie-soft.local-decider
 | item hidden | Normal while all is well, or Mode is `off`, or Status bar item is `off` | Set Status bar item to `always` to see it |
 | Tool calls never checked, agent status empty; the panel says `Agent hooks: not seen` or the log says `no agent status from terminal` | A PTY wrapper in the shell start-up (such as `lig`) sits between the pane and the agent, so Orca drops its hooks. The plugin sets `LIG_DISABLE=1` for agents Orca launches; agents typed into an Orca terminal and other wrappers are not covered | For `lig`, put `set -q ORCA_PANE_KEY; and set -gx LIG_DISABLE 1` before the line that starts it; for others, skip the wrapper when `ORCA_PANE_KEY` is set (see the plugin README, Troubleshooting). **Ask the user before editing their shell files** |
 | Last route says `preset is for …` or `names no agent` | The `orca` preset names no model for this agent, or lacks the `claude/` / `codex/` prefix | Add one with `--also <agent>/<model>`, or map it as `<agent>/<model>` |
-| Panel buttons disabled | Remote gateway, or no control token at `~/.config/local-decider/control-token` | Mode changes and model loading need a local gateway; use the CLI on the gateway's host |
+| Panel controls disabled | Remote gateway, or no control token at `~/.config/local-decider/control-token` | Mode and model changes, downloads and benchmarks need a local gateway; use the CLI on the gateway's host |
+| Panel says the CLI was not found | `local-decider` is not on `PATH` and no install was found | See Put the CLI on PATH in step 6 |
 | Gateway token Save disabled | No OS key store (on Linux, no Secret Service such as GNOME Keyring or KWallet) | Start one, or run the gateway on loopback, which needs no bearer token |
 
 Logs: `orca plugin logs ziptie-soft.local-decider`, and `~/.local/share/local-decider/logs/`.

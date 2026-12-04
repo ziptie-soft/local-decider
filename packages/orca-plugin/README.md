@@ -234,23 +234,38 @@ describes the tools, their inputs and their results.
 
 ## Panel, status bar and commands
 
-The **local-decider** panel sits in Orca's right sidebar (the lightning-bolt icon):
+The **local-decider** panel sits in Orca's right sidebar (the lightning-bolt icon). The header
+(gateway health and a Refresh button), the Offline card (a Start button and the last launch
+message) and any notice stay above four tabs:
 
-- **Header:** the gateway's health and a Refresh button.
-- **Offline:** a Start button and the last launch message, when the gateway is not running.
-- **Gateway:** URL and transport, version, engine and model, latency, the last decision, the last
-  route and the last start, with **Load model** and **Unload model** buttons.
-- **Gateway token:** only for a gateway that needs a bearer token (see [Settings](#settings)).
-- **Command risk:** the gateway's mode (off, shadow or act) with an Apply button, and the decision
-  counts for the last 24 hours ("since yesterday" with a gateway older than 3.6.0).
-- **Last 7 days:** decisions, enforced, actions, errors and latency, loaded on demand.
-- **This plugin:** the plugin's settings, read-only. Change them in Settings → Plugins →
-  local-decider.
-- **More settings:** the CLI commands for engine choice, benchmarks, the binary variant and stats.
+- **Overview:** the **Gateway** card (URL and transport, version, engine and model, latency, the
+  last decision, the last route and the last start, with **Load model** and **Unload model**), the
+  **Command risk** card (its mode with an Apply button, and the decision counts for the last 24
+  hours, "since yesterday" with a gateway older than 3.6.0) and **Last 7 days**, loaded on demand,
+  with command risk, routing and end of turn side by side.
+- **Decisions:** one card each for **Command risk** (rules and model), **Routing** (mode, routing
+  policy, model and the preset models for Orca) and **End of turn** (mode and model).
+- **Models:** the default model (or Automatic, and when to unload it), the models on this gateway
+  with Use as default, Download and Remove, and the benchmark with its results.
+- **Plugin:** **This plugin**, the settings below, editable here; the **Gateway token** card, only
+  for a gateway that needs a bearer token (see [Settings](#settings)); and **More settings**, the
+  CLI commands for what the panel leaves out.
+
+The settings are editable in the Plugin tab as well as in Settings → Plugins → local-decider.
+
+What stays on the CLI: the LM Studio or other OpenAI-compatible connection (`engine configure`),
+the prompt that writes your own routing policy (`policies prompt routing`), reloading policy files,
+the review of disagreements (`review`), the `permission` mode (Orca can't approve a tool call),
+thresholds, tool paths and pricing (`config path`), and restarting or stopping the gateway.
+
+**The CLI commands that the panel shows work as printed.** It resolves `local-decider` for you and
+shows `'<node>' '<script>'` or `node '<path>'` when it is not on `PATH`. When it finds none, it
+shows the install command. See [Put the CLI on PATH](#put-the-cli-on-path).
 
 **The mode switch is gateway-wide:** it changes command-risk for every client of this gateway,
-including the Claude Code hooks, Codex, pi and Paseo. Changing the mode or loading the model needs
-a local gateway and its control token; without them the buttons are disabled and say why.
+including the Claude Code hooks, Codex, pi and Paseo. Changing a mode or a model, loading or
+downloading a model and running a benchmark need a local gateway and its
+control token; without them the controls are disabled and say why.
 
 The **status bar item** is hidden while all is well and appears on a problem: `ld: offline`,
 `ld: down`, `ld: degraded`, or `ld: rejected` (an old gateway, or a wrong token). Its tooltip
@@ -317,6 +332,21 @@ Orca does not pass environment variables such as `LOCAL_DECIDER_TOKEN` or
   replaces `LOCAL_DECIDER_AUTOSTART=0`.
 - The control token is read from `~/.config/local-decider/control-token`. A custom
   `XDG_CONFIG_HOME` or `LOCAL_DECIDER_CONFIG_DIR` does not reach the plugin.
+
+## Put the CLI on PATH
+
+Several commands in this README and in the panel's More settings use `local-decider`. If your
+shell says `command not found`, use one of these:
+
+- **npm global bin:** `npm install --global @ziptie-soft/local-decider`, with the output of
+  `npm prefix --global` plus `/bin` on `PATH`.
+- **mise shim:** with the gateway installed through mise
+  (`mise use -g npm:@ziptie-soft/local-decider`), put `~/.local/share/mise/shims` on `PATH`.
+- **Symlink from a checkout:** after `pnpm -r build`, run
+  `ln -s <checkout>/packages/gateway/dist/cli.js ~/.local/bin/local-decider`, with `~/.local/bin`
+  on `PATH`.
+- **No install:** run `npx --yes @ziptie-soft/local-decider@<version> <command>`, or
+  `node <absolute path>/cli.js <command>`.
 
 ## Install options
 
