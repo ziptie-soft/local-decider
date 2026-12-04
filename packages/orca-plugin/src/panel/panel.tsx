@@ -43,6 +43,7 @@ import {
 } from './actions.ts';
 import { isBenchmarkRunning } from './benchmark-model.ts';
 import DecisionsTab from './decisions-tab.tsx';
+import { skipWhileInFlight } from './in-flight.ts';
 import { healthBadge, offlineStart } from './model.ts';
 import { hasRunningDownload } from './models-model.ts';
 import ModelsTab from './models-tab.tsx';
@@ -60,18 +61,20 @@ export function setup(ctx: PanelContext): void {
   const timer = setInterval(() => {
     if (read(ctx.visible)) void loadRecent(false);
   }, RECENT_REFRESH_MS);
+  const pollModels = skipWhileInFlight(() => loadModels(true));
   const downloads = setInterval(() => {
     if (read(ctx.visible) && read(tabAtom) === 'models' && hasRunningDownload(read(modelsAtom))) {
-      void loadModels(true);
+      pollModels();
     }
   }, DOWNLOAD_POLL_MS);
+  const pollBenchmark = skipWhileInFlight(loadBenchmark);
   const benchmark = setInterval(() => {
     if (
       read(ctx.visible) &&
       read(tabAtom) === 'models' &&
       isBenchmarkRunning(read(benchmarkAtom))
     ) {
-      void loadBenchmark();
+      pollBenchmark();
     }
   }, DOWNLOAD_POLL_MS);
   ctx.subscriptions.push({
