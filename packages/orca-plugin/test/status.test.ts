@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
+import type { RecentStats } from '../src/panel-protocol.ts';
 import {
   isProblem,
   polledHealth,
@@ -143,5 +144,48 @@ describe('statusParams', () => {
     for (const display of ['always', 'problems', 'off'] as const) {
       assert.deepEqual(statusParams('status', state, display), { id: 'status', visible: false });
     }
+  });
+});
+
+function recent(window: RecentStats['window'] = 'last-24h'): RecentStats {
+  return {
+    stats: { decisions: 12, enforced: 0, actions: { ask: 3, deny: 1 }, errors: 0, busy: 0 },
+    window,
+    fetchedAt: 0,
+  };
+}
+
+describe('tooltip counts', () => {
+  const act = { ...healthy, gatewayMode: 'act' } as const;
+  const shadow = { ...healthy, gatewayMode: 'shadow' } as const;
+
+  it('appends the counts, and none without them', () => {
+    const plain = statusView(act).tooltip;
+    assert.equal(statusView(act, null).tooltip, plain);
+    assert.equal(
+      statusView(act, recent()).tooltip,
+      `${plain} · 12 decisions, 3 asked, 1 refused in the last 24 h`,
+    );
+    assert.match(statusView(act, recent('since-yesterday')).tooltip, / 1 refused since yesterday$/);
+  });
+
+  it('says would ask and would refuse in shadow', () => {
+    assert.match(
+      statusView(shadow, recent()).tooltip,
+      / · 12 decisions, 3 would ask, 1 would refuse in the last 24 h$/,
+    );
+  });
+
+  it('clips the tooltip to 256 characters', () => {
+    const long = { ...act, health: 'degraded', url: GATEWAY_URL } as const;
+    const wide = { ...long, gatewayMode: 'x'.repeat(300) } as unknown as typeof act;
+    const tooltip = statusView({ ...wide, health: 'ok' }, recent()).tooltip;
+    assert.equal(tooltip.length, 256);
+    assert.ok(statusView(long, recent()).tooltip.length <= 256);
+  });
+
+  it('adds nothing while the mode is off', () => {
+    const view = statusView({ ...act, mode: 'off' }, recent());
+    assert.equal(view.tooltip, 'local-decider: off');
   });
 });
