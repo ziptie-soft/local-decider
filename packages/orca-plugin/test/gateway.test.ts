@@ -278,4 +278,15 @@ describe('gateway client reads and control', () => {
     assert.deepEqual(rows, [{ policy: 'x' }]);
     assert.equal(await client('http://127.0.0.1:1', fetchReturning(200, {})).stats(7, 100), null);
   });
+
+  it('builds the stats URL with and without an hours window', async () => {
+    const seen: Seen[] = [];
+    const gw = client('http://127.0.0.1:1', fetchReturning(200, [], seen));
+    await gw.stats(1, 100, 24);
+    await gw.stats(7, 100);
+    assert.deepEqual(
+      seen.map((s) => s.url),
+      ['http://127.0.0.1:1/v1/stats?days=1&hours=24', 'http://127.0.0.1:1/v1/stats?days=7'],
+    );
+  });
 });

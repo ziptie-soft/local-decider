@@ -74,8 +74,8 @@ export interface GatewayClient {
   setPolicyMode(policy: string, mode: PolicyMode, timeoutMs: number): Promise<ControlResult>;
   /** `POST /v1/engine/load` or `/unload`; 200 and 202 are ok. */
   engineLoad(action: 'load' | 'unload', timeoutMs: number): Promise<ControlResult>;
-  /** `GET /v1/stats?days=`: the rows, or null. */
-  stats(days: number, timeoutMs: number): Promise<unknown[] | null>;
+  /** `GET /v1/stats?days=` (plus `&hours=` for a rolling window): the rows, or null. */
+  stats(days: number, timeoutMs: number, hours?: number): Promise<unknown[] | null>;
   /** Whether control calls can be sent: `remote` URLs never get the control token. */
   control(): 'ok' | 'no-token' | 'remote';
   /** Whether requests carry the bearer token: one is set and the URL is https or loopback. */
@@ -287,8 +287,9 @@ export function createGatewayClient(options: ClientOptions): GatewayClient {
     engineLoad(action, timeoutMs) {
       return controlCall(`/v1/engine/${action}`, {}, timeoutMs);
     },
-    async stats(days, timeoutMs) {
-      const rows = (await call(`/v1/stats?days=${Math.trunc(days)}`, timeoutMs))?.body;
+    async stats(days, timeoutMs, hours) {
+      const window = hours === undefined ? '' : `&hours=${Math.trunc(hours)}`;
+      const rows = (await call(`/v1/stats?days=${Math.trunc(days)}${window}`, timeoutMs))?.body;
       return Array.isArray(rows) ? (rows as unknown[]) : null;
     },
     control,

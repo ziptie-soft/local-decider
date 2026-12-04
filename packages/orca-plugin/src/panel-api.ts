@@ -6,6 +6,7 @@
 import type { Disposable, OrcaWorker } from './orca-types.ts';
 import {
   isEngineInput,
+  isRecentInput,
   isPolicyModeInput,
   PANEL_REQUESTS,
   type ActionResult,
@@ -13,6 +14,7 @@ import {
   type EngineInput,
   type PanelState,
   type PolicyModeInput,
+  type RecentStats,
 } from './panel-protocol.ts';
 
 /** What the panel API needs from the worker. */
@@ -25,6 +27,7 @@ export interface PanelRuntime {
   applyMode(input: PolicyModeInput): Promise<ActionResult>;
   loadEngine(input: EngineInput): Promise<ActionResult>;
   stats(): Promise<CommandRiskStats | null>;
+  recent(force: boolean): Promise<RecentStats | null>;
 }
 
 const REJECTED: ActionResult = { ok: false, message: 'invalid request' };
@@ -81,6 +84,9 @@ export function registerPanelApi(orca: OrcaWorker, rt: PanelRuntime): Disposable
       isEngineInput(input) ? rt.loadEngine(input) : REJECTED,
     ),
     panels.handle(PANEL_REQUESTS.stats, () => rt.stats()),
+    panels.handle(PANEL_REQUESTS.recent, (input) =>
+      isRecentInput(input) ? rt.recent(input?.force ?? false) : REJECTED,
+    ),
     panels.handle(PANEL_REQUESTS.token, () => rt.token()),
   ];
 }

@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { afterEach, describe, it } from 'node:test';
 
 import type { OrcaWorker } from '../src/orca-types.ts';
-import { statsRow } from '../src/panel-api.ts';
+import { registerPanelApi, statsRow, type PanelRuntime } from '../src/panel-api.ts';
 import { PANEL_CHANGED, PANEL_REQUESTS, type PanelState } from '../src/panel-protocol.ts';
 import { activateWith, deactivate } from '../src/worker.ts';
 import { decision } from './fixtures.ts';
@@ -288,6 +288,27 @@ describe('panel posts', () => {
     timers[0]?.();
     rt.showStatus();
     assert.equal(f.posts.length, 0);
+  });
+});
+
+describe('ld.recent', () => {
+  it('passes force to recent() and rejects bad input without calling it', async () => {
+    const f = fake();
+    const forces: boolean[] = [];
+    registerPanelApi(f.orca, {
+      recent: async (force: boolean) => {
+        forces.push(force);
+        return null;
+      },
+    } as unknown as PanelRuntime);
+    const ask = async (input?: unknown): Promise<unknown> =>
+      f.handlers.get(PANEL_REQUESTS.recent)?.(input, { signal: new AbortController().signal });
+    await ask({});
+    await ask({ force: true });
+    assert.deepEqual(forces, [false, true]);
+    assert.deepEqual(await ask({ force: 'x' }), { ok: false, message: 'invalid request' });
+    assert.deepEqual(await ask({ a: 1 }), { ok: false, message: 'invalid request' });
+    assert.deepEqual(forces, [false, true]);
   });
 });
 
