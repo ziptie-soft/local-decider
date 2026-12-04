@@ -1,18 +1,39 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { isRecentInput } from '../src/panel-protocol.ts';
+import { isRecentInput, isRecentStats } from '../src/panel-protocol.ts';
 
 describe('isRecentInput', () => {
-  it('accepts undefined, {} and a boolean force', () => {
-    for (const x of [undefined, {}, { force: true }, { force: false }]) {
+  it('accepts undefined, null, {} and a boolean force', () => {
+    for (const x of [undefined, null, {}, { force: true }, { force: false }]) {
       assert.equal(isRecentInput(x), true);
     }
   });
 
   it('rejects anything else', () => {
-    for (const x of [{ force: 'yes' }, { force: true, x: 1 }, [], null, 1]) {
+    for (const x of [{ force: 'yes' }, { force: true, x: 1 }, [], 1]) {
       assert.equal(isRecentInput(x), false);
+    }
+  });
+});
+
+describe('isRecentStats', () => {
+  const stats = { decisions: 3, enforced: 3, actions: { deny: 1 }, errors: 0, busy: 0 };
+  it('accepts a recent answer', () => {
+    assert.equal(isRecentStats({ stats, window: 'last-24h', fetchedAt: 1 }), true);
+    assert.equal(isRecentStats({ stats, window: 'since-yesterday', fetchedAt: 1 }), true);
+  });
+
+  it('rejects a rejection and other shapes', () => {
+    for (const x of [
+      { ok: false, message: 'invalid request' },
+      null,
+      undefined,
+      { stats, window: 'week' },
+      { stats: { decisions: '3', actions: {} }, window: 'last-24h' },
+      { stats: { decisions: 3 }, window: 'last-24h' },
+    ]) {
+      assert.equal(isRecentStats(x), false);
     }
   });
 });

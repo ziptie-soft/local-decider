@@ -37,6 +37,7 @@ import {
   PANEL_CHANGED,
   TOKEN_MAX_CHARS,
   PANEL_REQUESTS,
+  isRecentStats,
   type ActionResult,
   type CommandRiskStats,
   type PanelState,
@@ -115,10 +116,8 @@ function loadStats(): Promise<void> {
 /** The 24-hour counts; a failure leaves the last value, and the worker caches the window. */
 async function loadRecent(force: boolean): Promise<void> {
   try {
-    set(
-      recentAtom,
-      (await ask(PANEL_REQUESTS.recent, force ? { force: true } : undefined)) as RecentStats | null,
-    );
+    const answer = await ask(PANEL_REQUESTS.recent, force ? { force: true } : {});
+    set(recentAtom, isRecentStats(answer) ? answer : null);
   } catch {
     // keep the last counts; the next refresh retries
   }
