@@ -70,6 +70,12 @@ export function fakeGateway(reply: DecideReply): GatewayClient & {
     async engineLifecycle() {
       return { ok: false, message: 'not available' };
     },
+    async modelDownload() {
+      return { ok: false, message: 'not available' };
+    },
+    async modelRemove() {
+      return { ok: false, message: 'not available' };
+    },
     async stats() {
       return null;
     },

@@ -4,6 +4,7 @@ import { describe, it } from 'node:test';
 import {
   isDefaultModelInput,
   isLifecycleInput,
+  isModelFileInput,
   isPolicyModeInput,
   isPolicyModelInput,
   isModelsInput,
@@ -117,6 +118,22 @@ describe('isDefaultModelInput', () => {
       { engine: 1, model: 'k' },
     ]) {
       assert.equal(isDefaultModelInput(x), false);
+    }
+  });
+});
+
+describe('isModelFileInput', () => {
+  it('takes exactly an action, an engine and a model', () => {
+    assert.equal(isModelFileInput({ action: 'download', engine: 'e', model: 'm' }), true);
+    assert.equal(isModelFileInput({ action: 'remove', engine: 'e', model: 'm' }), true);
+    for (const x of [
+      null,
+      {},
+      { action: 'delete', engine: 'e', model: 'm' },
+      { action: 'remove', engine: '', model: 'm' },
+      { action: 'remove', engine: 'e', model: 'm', extra: 1 },
+    ]) {
+      assert.equal(isModelFileInput(x), false);
     }
   });
 });
