@@ -420,8 +420,10 @@ asks you to approve its access; the CLI prints the command to run with `--approv
 orca plugin install ziptie-soft/local-decider
 ```
 
-Configure it in **Settings → Plugins → local-decider** and switch `command-risk` between `shadow`
-and `act` in the **local-decider** sidebar panel. Step by step:
+Open the **local-decider** sidebar panel: its Overview, Decisions, Models and Plugin tabs show the
+gateway, switch modes, pick models and edit the plugin's settings (also in **Settings → Plugins →
+local-decider**). The CLI stays for the rest; if `local-decider` isn't on `PATH`, see
+[Put the CLI on PATH](install-orca.ai.md#put-the-cli-on-path). Step by step:
 [install-orca.ai.md](install-orca.ai.md). Details: [Orca plugin README](../packages/orca-plugin/README.md).
 
 ## Verify it works
