@@ -3,11 +3,14 @@ import { describe, it } from 'node:test';
 
 import type { ModelsView } from '../src/panel-protocol.ts';
 import {
+  canUseAsDefault,
+  canUseAutomatic,
   defaultModelItems,
   formatSize,
   isModelsAnswer,
   modelState,
   modelTableRows,
+  selectedModel,
 } from '../src/panel/models-model.ts';
 
 function view(over: Partial<ModelsView> = {}): ModelsView {
@@ -113,5 +116,34 @@ describe('models model', () => {
     assert.equal(isModelsAnswer(view()), true);
     assert.equal(isModelsAnswer(null), false);
     assert.equal(isModelsAnswer({ unavailable: 3 }), false);
+  });
+});
+
+describe('choosing the default model', () => {
+  it('offers Use as default only for an installed model that fits and is not in use', () => {
+    const v = view();
+    assert.equal(canUseAsDefault(v, selectedModel(v, ['strands/kev'])), false);
+    assert.equal(canUseAsDefault(v, selectedModel(v, ['strands/missing'])), false);
+    assert.equal(canUseAsDefault(v, selectedModel(v, [])), false);
+    const other = v.models.find((m) => m.id !== 'kev');
+    assert.equal(canUseAsDefault({ ...v, switchable: false }, other), false);
+    assert.equal(
+      canUseAsDefault(
+        v,
+        other === undefined ? undefined : { ...other, installed: true, fits: true },
+      ),
+      true,
+    );
+  });
+
+  it('offers Use automatic only when the selection is manual', () => {
+    const v = view();
+    assert.equal(canUseAutomatic(v), false);
+    const manual = {
+      ...v,
+      active: v.active === null ? null : { ...v.active, selectionMode: 'manual' as const },
+    };
+    assert.equal(canUseAutomatic(manual), true);
+    assert.equal(canUseAutomatic({ ...manual, switchable: false }), false);
   });
 });

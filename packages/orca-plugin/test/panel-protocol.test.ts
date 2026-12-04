@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
 import {
+  isDefaultModelInput,
   isPolicyModeInput,
   isModelsInput,
   isRecentInput,
@@ -92,5 +93,28 @@ describe('isModelsInput', () => {
   it('takes nothing or force, and refuses the rest', () => {
     for (const x of [undefined, null, {}, { force: true }]) assert.equal(isModelsInput(x), true);
     for (const x of [{ force: 1 }, { extra: 1 }, 'x', []]) assert.equal(isModelsInput(x), false);
+  });
+});
+
+describe('isDefaultModelInput', () => {
+  it('accepts automatic, or an engine and a model', () => {
+    for (const x of [{ auto: true }, { engine: 'strands', model: 'kev' }]) {
+      assert.equal(isDefaultModelInput(x), true);
+    }
+  });
+
+  it('rejects anything else', () => {
+    for (const x of [
+      null,
+      {},
+      { auto: false },
+      { auto: true, model: 'k' },
+      { model: 'k' },
+      { engine: 'e', model: '' },
+      { engine: 'e', model: 'k', x: 1 },
+      { engine: 1, model: 'k' },
+    ]) {
+      assert.equal(isDefaultModelInput(x), false);
+    }
   });
 });

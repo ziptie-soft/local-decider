@@ -96,3 +96,22 @@ export function defaultModelItems(
     },
   ];
 }
+
+/** The row behind the table's selected key, or undefined when nothing is selected. */
+export function selectedModel(view: ModelsView, keys: readonly string[]): ModelRow | undefined {
+  const key = keys[0];
+  return key === undefined ? undefined : view.models.find((row) => modelKey(row) === key);
+}
+
+/** Whether "Use as default" applies: the gateway can switch, and the model is installed and fits. */
+export function canUseAsDefault(view: ModelsView, row: ModelRow | undefined): row is ModelRow {
+  return view.switchable && row !== undefined && row.installed && row.fits && !inUse(view, row);
+}
+
+/** Whether "Use automatic" applies: the gateway can switch and a model was picked by hand. */
+export function canUseAutomatic(view: ModelsView): boolean {
+  return view.switchable && view.active?.selectionMode === 'manual';
+}
+
+export const NOT_SWITCHABLE_NOTE =
+  "This gateway's engine can't switch models (remote or engine.url).";

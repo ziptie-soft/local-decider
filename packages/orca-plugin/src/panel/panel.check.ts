@@ -240,6 +240,13 @@ export default defineCheck({
     ...answering(healthy, recent(412, 9, 3), modelsView),
     persisted: { plugin: { tab: 'models' } },
   },
+  'models choose': {
+    ...answering(healthy, recent(412, 9, 3), {
+      ...modelsView,
+      active: { ...modelsView.active, selectionMode: 'manual' },
+    }),
+    persisted: { plugin: { tab: 'models' } },
+  },
   'models remote': {
     ...answering(remote, recent(412, 9, 3), {
       unavailable: 'Needs a local gateway: run the local-decider CLI on the gateway host.',

@@ -1214,13 +1214,23 @@ describe('worker recent stats', () => {
   });
 });
 
-function enginesGateway(reads: string[]): typeof fetch {
+function enginesGateway(reads: string[], posts: string[] = []): typeof fetch {
   return async (url, init) => {
     const path = url instanceof Request ? url.url : String(url);
+    if (init?.method === 'POST' && /\/v1\/engine(\/mode)?$/.test(path)) {
+      posts.push(`${path.split('/v1')[1]} ${typeof init.body === 'string' ? init.body : ''}`);
+      return new Response('{}');
+    }
     if (path.endsWith('/v1/engines')) {
       reads.push(new Headers(init?.headers).get('x-local-decider-control') ?? '');
       return new Response(
-        JSON.stringify({ models: [{ engine: 'e', id: 'm', label: 'M' }], switchable: true }),
+        JSON.stringify({
+          models: [
+            { engine: 'e', id: 'm', label: 'M', installed: true, fits: true },
+            { engine: 'e', id: 'big', label: 'Big', installed: true, fits: false },
+          ],
+          switchable: true,
+        }),
       );
     }
     return answering()(url);
@@ -1240,7 +1250,7 @@ describe('worker models', () => {
     });
     await settle();
     const first = await rt.models();
-    assert.deepEqual('models' in first ? first.models.map((m) => m.id) : [], ['m']);
+    assert.deepEqual('models' in first ? first.models.map((m) => m.id) : [], ['m', 'big']);
     clock.t += 9_000;
     await rt.models();
     assert.equal(reads.length, 1);
@@ -1263,5 +1273,39 @@ describe('worker models', () => {
     const view = await rt.models();
     assert.ok('unavailable' in view && /control token/.test(view.unavailable));
     assert.equal(reads.length, 0);
+  });
+});
+
+async function startedRuntime(posts: string[]): Promise<ReturnType<typeof activateWith>> {
+  const rt = activateWith(fakeOrca().orca, {
+    fetch: enginesGateway([], posts),
+    root: root(),
+    launch: failLaunch,
+    env: { LOCAL_DECIDER_CONFIG_DIR: withToken() },
+  });
+  await settle();
+  return rt;
+}
+
+describe('worker default model', () => {
+  it('refuses a model missing from the catalog', async () => {
+    const posts: string[] = [];
+    const rt = await startedRuntime(posts);
+    const result = await rt.applyDefaultModel({ engine: 'e', model: 'nope' });
+    assert.equal(result.ok, false);
+    assert.deepEqual((await rt.applyDefaultModel({ engine: 'e', model: 'big' })).ok, false);
+    assert.equal(posts.length, 0);
+  });
+
+  it('sets the default model and automatic selection', async () => {
+    const posts: string[] = [];
+    const rt = await startedRuntime(posts);
+    assert.deepEqual(await rt.applyDefaultModel({ engine: 'e', model: 'm' }), {
+      ok: true,
+      message: 'The default model is now M for every client of this gateway.',
+    });
+    const auto = await rt.applyDefaultModel({ auto: true });
+    assert.equal(auto.ok, true);
+    assert.deepEqual(posts, ['/engine {"engine":"e","model":"m"}', '/engine/mode {"mode":"auto"}']);
   });
 });

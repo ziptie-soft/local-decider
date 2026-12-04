@@ -84,7 +84,11 @@ export interface GatewayClient {
   controlGet(path: string, timeoutMs: number): Promise<ControlBody>;
   /** `POST /v1/engine/load` or `/unload`; 200 and 202 are ok. */
   engineLoad(action: 'load' | 'unload', timeoutMs: number): Promise<ControlResult>;
-  /** `GET /v1/stats?days=` (plus `&hours=` for a rolling window): the rows, or null. */
+  /** `POST /v1/engine`: run this catalog model as the default. Gateway-wide; needs control. */
+  engineUse(engine: string, model: string, timeoutMs: number): Promise<ControlResult>;
+  /** `POST /v1/engine/mode`: automatic model selection. Gateway-wide; needs control. */
+  engineAuto(timeoutMs: number): Promise<ControlResult>;
+  /** `GET /v1/stats?days= (plus `&hours=` for a rolling window): the rows, or null. */
   stats(days: number, timeoutMs: number, hours?: number): Promise<unknown[] | null>;
   /** Whether control calls can be sent: `remote` URLs never get the control token. */
   control(): 'ok' | 'no-token' | 'remote';
@@ -310,6 +314,12 @@ export function createGatewayClient(options: ClientOptions): GatewayClient {
     },
     engineLoad(action, timeoutMs) {
       return controlPost(`/v1/engine/${action}`, {}, timeoutMs);
+    },
+    engineUse(engine, model, timeoutMs) {
+      return controlPost('/v1/engine', { engine, model }, timeoutMs);
+    },
+    engineAuto(timeoutMs) {
+      return controlPost('/v1/engine/mode', { mode: 'auto' }, timeoutMs);
     },
     async stats(days, timeoutMs, hours) {
       const window = hours === undefined ? '' : `&hours=${Math.trunc(hours)}`;
