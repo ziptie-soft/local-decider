@@ -240,6 +240,13 @@ export default defineCheck({
     ...answering(healthy, recent(412, 9, 3), modelsView),
     persisted: { plugin: { tab: 'models' } },
   },
+  'models custom idle': {
+    ...answering(healthy, recent(412, 9, 3), {
+      ...modelsView,
+      active: { ...modelsView.active, lifecycle: 'lazy', idleUnloadMinutes: 7 },
+    }),
+    persisted: { plugin: { tab: 'models' } },
+  },
   'models choose': {
     ...answering(healthy, recent(412, 9, 3), {
       ...modelsView,

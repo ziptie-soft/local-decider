@@ -44,7 +44,7 @@ export const timeoutDraftAtom = atom<string | null>(null);
 
 export async function ask(
   name: string,
-  input?: Record<string, string | boolean>,
+  input?: Record<string, string | boolean | number | null>,
 ): Promise<unknown> {
   return plugin.request(name, input, { timeoutMs: START_TIMEOUT_MS });
 }

@@ -22,6 +22,7 @@ export const PANEL_REQUESTS = {
   engine: 'ld.engine',
   models: 'ld.models',
   defaultModel: 'ld.default-model',
+  lifecycle: 'ld.lifecycle',
   stats: 'ld.stats',
   recent: 'ld.recent',
   token: 'ld.token',
@@ -181,6 +182,11 @@ export type DefaultModelInput =
   | { readonly auto: true }
   | { readonly engine: string; readonly model: string };
 
+/** `ld.lifecycle` input: minutes of idleness before the model unloads, or null to keep it loaded. */
+export interface LifecycleInput {
+  readonly minutes: number | null;
+}
+
 export interface EngineInput {
   readonly action: 'load' | 'unload';
 }
@@ -224,6 +230,16 @@ export function isDefaultModelInput(x: unknown): x is DefaultModelInput {
   const keys = Object.keys(x);
   if (keys.length === 1 && x['auto'] === true) return true;
   return keys.length === 2 && isModelText(x['engine']) && isModelText(x['model']);
+}
+
+/** `{minutes}` with null or an integer from 1 to 1440, the range the gateway accepts. */
+export function isLifecycleInput(x: unknown): x is LifecycleInput {
+  if (!isRecord(x) || Object.keys(x).length !== 1) return false;
+  const minutes = x['minutes'];
+  return (
+    minutes === null ||
+    (typeof minutes === 'number' && Number.isInteger(minutes) && minutes >= 1 && minutes <= 1440)
+  );
 }
 
 /** `ld.models` takes nothing, or `{force}`; anything else is refused. */

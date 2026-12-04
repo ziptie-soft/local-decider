@@ -7,6 +7,7 @@ import {
   Link,
   read,
   Row,
+  Select,
   set,
   shell,
   Stack,
@@ -28,6 +29,10 @@ import {
 import {
   canUseAsDefault,
   canUseAutomatic,
+  idleMinutes,
+  idleOptions,
+  idleValue,
+  IDLE_HINT,
   defaultModelItems,
   isUnavailable,
   MODELS_DESCRIPTION,
@@ -92,6 +97,33 @@ function ChooseButtons(props: { view: ModelsView }): OrcaNode {
   );
 }
 
+function setIdle(value: string): Promise<void> {
+  return run('lifecycle', async () => {
+    set(
+      noticeAtom,
+      (await ask(PANEL_REQUESTS.lifecycle, { minutes: idleMinutes(value) })) as ActionResult,
+    );
+    await loadModels(true);
+  });
+}
+
+function IdleSelect(props: { view: ModelsView }): OrcaNode {
+  const { view } = props;
+  const value = idleValue(view);
+  return (
+    <Stack gap="sm">
+      <Select
+        label="Unload when idle"
+        {...(value === undefined ? {} : { value })}
+        options={idleOptions(view)}
+        disabled={read(busyAtom) !== null}
+        onChange={(next) => setIdle(next)}
+      />
+      <Text muted>{IDLE_HINT}</Text>
+    </Stack>
+  );
+}
+
 export default function ModelsTab(): OrcaNode {
   const answer = read(modelsAtom);
   if (answer === null) return <Text muted>Loading the gateway's models.</Text>;
@@ -99,7 +131,10 @@ export default function ModelsTab(): OrcaNode {
   return (
     <Stack gap="md">
       <Card title="Default model" description={MODELS_DESCRIPTION}>
-        <KeyValue items={defaultModelItems(answer)} />
+        <Stack gap="sm">
+          <KeyValue items={defaultModelItems(answer)} />
+          <IdleSelect view={answer} />
+        </Stack>
       </Card>
       <Card title="Models on this gateway">
         <Stack gap="sm">

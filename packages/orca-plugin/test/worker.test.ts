@@ -1217,7 +1217,7 @@ describe('worker recent stats', () => {
 function enginesGateway(reads: string[], posts: string[] = []): typeof fetch {
   return async (url, init) => {
     const path = url instanceof Request ? url.url : String(url);
-    if (init?.method === 'POST' && /\/v1\/engine(\/mode)?$/.test(path)) {
+    if (init?.method === 'POST' && /\/v1\/engine(\/mode|\/lifecycle)?$/.test(path)) {
       posts.push(`${path.split('/v1')[1]} ${typeof init.body === 'string' ? init.body : ''}`);
       return new Response('{}');
     }
@@ -1307,5 +1307,18 @@ describe('worker default model', () => {
     const auto = await rt.applyDefaultModel({ auto: true });
     assert.equal(auto.ok, true);
     assert.deepEqual(posts, ['/engine {"engine":"e","model":"m"}', '/engine/mode {"mode":"auto"}']);
+  });
+});
+
+describe('worker lifecycle', () => {
+  it('keeps the model loaded with eager and unloads lazily after minutes', async () => {
+    const posts: string[] = [];
+    const rt = await startedRuntime(posts);
+    assert.equal((await rt.applyLifecycle({ minutes: null })).ok, true);
+    assert.equal((await rt.applyLifecycle({ minutes: 30 })).ok, true);
+    assert.deepEqual(posts, [
+      '/engine/lifecycle {"lifecycle":"eager","idleUnloadMinutes":15}',
+      '/engine/lifecycle {"lifecycle":"lazy","idleUnloadMinutes":30}',
+    ]);
   });
 });

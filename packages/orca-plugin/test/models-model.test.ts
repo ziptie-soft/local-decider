@@ -7,6 +7,9 @@ import {
   canUseAutomatic,
   defaultModelItems,
   formatSize,
+  idleMinutes,
+  idleOptions,
+  idleValue,
   isModelsAnswer,
   modelState,
   modelTableRows,
@@ -145,5 +148,27 @@ describe('choosing the default model', () => {
     };
     assert.equal(canUseAutomatic(manual), true);
     assert.equal(canUseAutomatic({ ...manual, switchable: false }), false);
+  });
+});
+
+const lifecycle = (l: 'lazy' | 'eager', m: number): ModelsView => {
+  const base = view();
+  return { ...base, active: { ...base.active!, lifecycle: l, idleUnloadMinutes: m } };
+};
+
+describe('idle unload', () => {
+  it('maps the gateway lifecycle to a value', () => {
+    assert.equal(idleValue(lifecycle('eager', 15)), 'never');
+    assert.equal(idleValue(lifecycle('lazy', 30)), '30');
+  });
+
+  it('adds After N min for a custom value only', () => {
+    assert.equal(idleOptions(lifecycle('lazy', 30)).length, 6);
+    assert.equal(idleOptions(lifecycle('lazy', 7)).at(-1)?.label, 'After 7 min');
+  });
+
+  it('turns a value into minutes', () => {
+    assert.equal(idleMinutes('never'), null);
+    assert.equal(idleMinutes('240'), 240);
   });
 });

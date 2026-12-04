@@ -61,6 +61,9 @@ export function fakeGateway(reply: DecideReply): GatewayClient & {
     async engineAuto() {
       return { ok: false, message: 'not available' };
     },
+    async engineLifecycle() {
+      return { ok: false, message: 'not available' };
+    },
     async stats() {
       return null;
     },
