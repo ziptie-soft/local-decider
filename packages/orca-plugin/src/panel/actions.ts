@@ -11,6 +11,7 @@ import {
   isRecentStats,
   type ActionResult,
   type ModelsView,
+  type PresetResult,
   type Unavailable,
   type CommandRiskStats,
   type PanelState,
@@ -18,6 +19,7 @@ import {
   type VariantPolicy,
 } from '../panel-protocol.ts';
 import { isModelsAnswer } from './models-model.ts';
+import { isPresetsAnswer, type PresetsAnswer } from './presets-model.ts';
 
 export const GUIDE_URL =
   'https://github.com/ziptie-soft/local-decider/blob/master/packages/orca-plugin/README.md';
@@ -37,6 +39,13 @@ export const variantPickedAtom = atom<Partial<Record<VariantPolicy, string>>>({}
 export const policyModelPickedAtom = atom<Partial<Record<DecisionPolicy, string>>>({});
 /** What `ld.models` last answered; null until the Models tab loads it. */
 export const modelsAtom = atom<ModelsView | Unavailable | null>(null);
+/** What `ld.presets` last answered; null until the Decisions tab loads it. */
+export const presetsAtom = atom<PresetsAnswer | null>(null);
+/** The Preset Select's pick and the editor's typed text, not yet saved; null shows the saved value. */
+export const presetPickedAtom = atom<string | null>(null);
+export const presetClaudeAtom = atom<string | null>(null);
+export const presetCodexAtom = atom<string | null>(null);
+export const presetEffortAtom = atom<string | null>(null);
 /** The Models table's selected row keys. */
 export const modelSelectedAtom = atom<string[]>([]);
 export const tokenDraftAtom = atom('');
@@ -88,4 +97,31 @@ export async function loadModels(force: boolean): Promise<void> {
   } catch {
     // keep the last answer; the next visit retries
   }
+}
+
+/** The gateway's Orca presets; a failure leaves the last answer. */
+async function loadPresets(): Promise<void> {
+  try {
+    const answer = await ask(PANEL_REQUESTS.presets);
+    if (isPresetsAnswer(answer)) set(presetsAtom, answer);
+  } catch {
+    // keep the last answer; the next visit retries
+  }
+}
+
+/** Save or remove one preset: the notice is the answer, the table the presets after it. */
+export async function savePreset(input: Record<string, string>): Promise<void> {
+  const answer = (await ask(PANEL_REQUESTS.preset, input)) as PresetResult;
+  set(noticeAtom, { ok: answer.ok, message: answer.message });
+  if (answer.presets !== undefined) set(presetsAtom, { presets: answer.presets });
+  if (!answer.ok) return;
+  set(presetClaudeAtom, null);
+  set(presetCodexAtom, null);
+  set(presetEffortAtom, null);
+}
+
+/** What a tab needs from the worker when it is shown: models for Decisions and Models, presets too. */
+export async function loadTabData(tab: string, force: boolean): Promise<void> {
+  if (tab === 'models' || tab === 'decisions') await loadModels(force);
+  if (tab === 'decisions') await loadPresets();
 }

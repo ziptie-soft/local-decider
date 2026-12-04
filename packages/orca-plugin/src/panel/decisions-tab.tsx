@@ -49,6 +49,7 @@ import {
   type ModeCardPolicy,
 } from './decisions-model.ts';
 import { actionReason } from './model.ts';
+import PresetsEditor from './presets-editor.tsx';
 
 function VariantSelect(props: {
   policy: VariantPolicy;
@@ -185,6 +186,7 @@ function ModeCard(props: {
           <VariantSelect policy="routing" label="Routing policy" state={state} busy={props.busy} />
         ) : null}
         <ModelSelect policy={policy} state={state} busy={props.busy} />
+        {policy === 'routing' ? <PresetsEditor state={state} busy={props.busy} /> : null}
         {quiet === undefined ? null : <Text muted>{quiet}</Text>}
       </Stack>
     </Card>

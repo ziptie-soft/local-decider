@@ -180,6 +180,7 @@ function answering(
   state: object,
   recentStats: object | null,
   models: object | null = null,
+  presets: object | null = null,
 ): { requests: Record<string, object | null> } {
   return {
     requests: {
@@ -187,9 +188,25 @@ function answering(
       'ld.refresh': state,
       'ld.recent': recentStats,
       'ld.models': models,
+      'ld.presets': presets,
     },
   };
 }
+
+const presetsView = {
+  presets: [
+    {
+      preset: 'fast',
+      claude: 'claude/haiku',
+      codex: 'codex/gpt-6.1',
+      thinking: 'low',
+      editable: true,
+    },
+    { preset: 'balanced', claude: 'claude/sonnet', editable: true },
+    { preset: 'premium', codex: 'codex/gpt-6.1', thinking: 'xhigh', editable: true },
+    { preset: 'many', claude: 'claude/a', editable: false },
+  ],
+};
 
 export default defineCheck({
   'healthy': answering(healthy, recent(412, 9, 3)),
@@ -258,6 +275,16 @@ export default defineCheck({
       recent(412, 9, 3),
       modelsView,
     ),
+    persisted: { plugin: { tab: 'decisions' } },
+  },
+  'routing presets': {
+    ...answering(healthy, recent(412, 9, 3), modelsView, presetsView),
+    persisted: { plugin: { tab: 'decisions' } },
+  },
+  'routing presets remote': {
+    ...answering(remote, recent(412, 9, 3), null, {
+      unavailable: 'Needs a local gateway: run the local-decider CLI on the gateway host.',
+    }),
     persisted: { plugin: { tab: 'decisions' } },
   },
   'decisions remote': {

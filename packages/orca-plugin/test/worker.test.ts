@@ -1225,7 +1225,7 @@ function enginesGateway(reads: string[], posts: string[] = []): typeof fetch {
     const path = url instanceof Request ? url.url : String(url);
     if (
       init?.method === 'POST' &&
-      /\/v1\/(engine(\/mode|\/lifecycle)?|policies\/[\w-]+\/selection)$/.test(path)
+      /\/v1\/(engine(\/mode|\/lifecycle)?|policies\/[\w-]+\/selection|routing\/presets)$/.test(path)
     ) {
       posts.push(`${path.split('/v1')[1]} ${typeof init.body === 'string' ? init.body : ''}`);
       return new Response('{}');
@@ -1428,5 +1428,44 @@ describe('worker policy model', () => {
       false,
     );
     assert.deepEqual(posts, ['/policies/routing/selection {"engine":"e","model":"m"}']);
+  });
+});
+
+describe('worker preset', () => {
+  it('removing sends no model', async () => {
+    const posts: string[] = [];
+    const rt = await startedRuntime(posts);
+    const result = await rt.applyPreset({ preset: 'fast', claude: '', codex: '', thinking: '' });
+    assert.equal(result.ok, true);
+    assert.deepEqual(posts, ['/routing/presets {"harness":"orca","preset":"fast"}']);
+  });
+
+  it('saves both models and the effort', async () => {
+    const posts: string[] = [];
+    const rt = await startedRuntime(posts);
+    const result = await rt.applyPreset({
+      preset: 'fast',
+      claude: 'claude/sonnet',
+      codex: 'codex/gpt-6.1',
+      thinking: 'high',
+    });
+    assert.equal(result.ok, true);
+    assert.deepEqual(posts, [
+      '/routing/presets {"harness":"orca","preset":"fast","model":"claude/sonnet","models":["codex/gpt-6.1"],"thinking":"high"}',
+    ]);
+  });
+
+  it('refuses a bad model, an unknown preset and one with extra models', async () => {
+    const posts: string[] = [];
+    const rt = await startedRuntime(posts);
+    const base = { preset: 'fast', claude: '', codex: '', thinking: '' };
+    const bad = await rt.applyPreset({ ...base, claude: 'gpt-5' });
+    assert.deepEqual(bad, {
+      ok: false,
+      message: 'Write the model as claude/<model> or codex/<model>.',
+    });
+    assert.equal((await rt.applyPreset({ ...base, preset: 'nope' })).ok, false);
+    assert.equal((await rt.applyPreset({ ...base, preset: 'many' })).ok, false);
+    assert.equal(posts.length, 0);
   });
 });
