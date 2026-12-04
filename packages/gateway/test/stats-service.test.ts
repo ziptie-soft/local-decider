@@ -169,3 +169,60 @@ describe('GET /v1/stats?days=', () => {
     }
   });
 });
+
+const count = async (r: Response): Promise<number | undefined> =>
+  decisions((await r.json()) as { decisions: number }[]);
+
+describe('GET /v1/stats?hours=', () => {
+  const HOUR = 3_600_000;
+  function seededHours(): ReturnType<typeof tempPaths> {
+    const paths = tempPaths();
+    const log = openLogStore(paths);
+    log.append({ ...decision('in', 0), ts: new Date(Date.now() - 2 * HOUR).toISOString() });
+    log.append({ ...decision('out', 0), ts: new Date(Date.now() - 30 * HOUR).toISOString() });
+    log.close();
+    return paths;
+  }
+  async function withGateway(
+    fn: (get: (q: string) => Promise<Response>) => Promise<void>,
+  ): Promise<void> {
+    const gw = await startGateway({
+      config: testConfig(),
+      paths: seededHours(),
+      engine: new FakeEngine(),
+      env: {},
+    });
+    try {
+      await fn(async (q) => fetch(`${gw.url}/v1/stats${q}`));
+    } finally {
+      await gw.close();
+    }
+  }
+  it('answers a rolling window and lets hours win over days', async () => {
+    await withGateway(async (get) => {
+      assert.equal(await count(await get('?hours=24')), 1);
+      assert.equal(await count(await get('?hours=48')), 2);
+      assert.equal(await count(await get('?days=30&hours=24')), 1);
+    });
+  });
+
+  it('rejects a bad hours with the days-style 400 body', async () => {
+    await withGateway(async (get) => {
+      const badDays = await (await get('?days=0')).json();
+      assert.deepEqual(badDays, { error: 'days must be an integer from 1 to 365' });
+      for (const bad of ['0', '169', 'x']) {
+        const res = await get(`?hours=${bad}`);
+        assert.equal(res.status, 400, bad);
+        assert.deepEqual(await res.json(), { error: 'hours must be an integer from 1 to 168' });
+      }
+    });
+  });
+
+  it('does not share a days=1 run with an hours=24 run', async () => {
+    const service = new StatsService({ log: tempLog(), paths: seededHours() });
+    const a = service.compute({ days: 1 });
+    const b = service.compute({ days: 1, hours: 24 });
+    assert.notEqual(a, b);
+    await Promise.all([a, b]);
+  });
+});
