@@ -3,6 +3,7 @@
  * Plain types and guards only, so the panel can import it. A token value never appears here; at most where one comes from.
  */
 import type { EngineSummary } from './core/engine-summary.ts';
+import type { OrcaPresetInput } from './core/routing-presets.ts';
 import type { GatewayHealth, PolicyMode } from './gateway.ts';
 import type {
   AskAction,
@@ -22,6 +23,7 @@ export const PANEL_REQUESTS = {
   engine: 'ld.engine',
   models: 'ld.models',
   presets: 'ld.presets',
+  preset: 'ld.preset',
   defaultModel: 'ld.default-model',
   lifecycle: 'ld.lifecycle',
   policyModel: 'ld.policy-model',
@@ -199,6 +201,14 @@ export interface PresetsView {
   readonly presets: readonly PresetRow[];
 }
 
+/** `ld.preset` input: one Orca preset's models and effort; empty models and effort remove it. */
+export type PresetInput = OrcaPresetInput;
+
+/** The `ld.preset` answer: the notice, and the presets as they are now when they could be read. */
+export interface PresetResult extends ActionResult {
+  readonly presets?: readonly PresetRow[];
+}
+
 /** `ld.models` input: `force` skips the worker's short cache. */
 export interface ModelsInput {
   readonly force?: boolean;
@@ -245,6 +255,20 @@ export function isPolicyModelInput(x: unknown): x is PolicyModelInput {
     Object.keys(model).length === 2 &&
     isModelText(model['engine']) &&
     isModelText(model['model'])
+  );
+}
+
+const PRESET_FIELD_MAX = 300;
+
+/** Exactly a preset, two model texts and an effort; core's `orcaPresetBody` checks their content. */
+export function isPresetInput(x: unknown): x is PresetInput {
+  return (
+    isRecord(x) &&
+    Object.keys(x).length === 4 &&
+    ['preset', 'claude', 'codex', 'thinking'].every((key) => {
+      const value = x[key];
+      return typeof value === 'string' && value.length <= PRESET_FIELD_MAX;
+    })
   );
 }
 

@@ -10,6 +10,7 @@ import { join } from 'node:path';
 import { createAgentTerminals, type AgentTerminals } from './agent-terminals.ts';
 import { parseEngineSummary } from './core/engine-summary.ts';
 import { modeOf, type PolicyRow } from './core/policy-list.ts';
+import { orcaPresetBody } from './core/routing-presets.ts';
 import { createGate, type Gate } from './gate.ts';
 import { readGatewayToken, tokenFromEnv, type GatewayToken } from './gateway-token.ts';
 import {
@@ -44,6 +45,8 @@ import {
   type EngineInput,
   type LifecycleInput,
   type ModelsView,
+  type PresetInput,
+  type PresetResult,
   type PresetsView,
   type Unavailable,
   type PanelState,
@@ -592,6 +595,24 @@ class Runtime {
     return { presets: presetRows(reply.body, active?.routes ?? routing?.routes ?? []) };
   }
 
+  /** `ld.preset`: map or remove one Orca preset the gateway lists; refuses what the panel can't edit. */
+  async applyPreset(input: PresetInput): Promise<PresetResult> {
+    const body = orcaPresetBody(input);
+    if (!body.ok) return { ok: false, message: body.error };
+    const view = await this.presets();
+    if ('unavailable' in view) return { ok: false, message: view.unavailable };
+    const row = view.presets.find((p) => p.preset === input.preset);
+    if (row === undefined) return { ok: false, message: `${input.preset} is not a routing preset` };
+    if (!row.editable)
+      return { ok: false, message: `${input.preset} has more models than the panel edits` };
+    const result = await this.client.setRoutingPreset(body.body, CONTROL_TIMEOUT_MS);
+    if (!result.ok) return { ok: false, message: result.message };
+    const now = await this.presets();
+    const message =
+      body.body.model === undefined ? `Removed ${input.preset}.` : `Saved ${input.preset}.`;
+    return 'presets' in now ? { ok: true, message, presets: now.presets } : { ok: true, message };
+  }
+
   async stats(): Promise<CommandRiskStats | null> {
     return statsRow(await this.client.stats(STATS_DAYS, CONTROL_TIMEOUT_MS));
   }
@@ -810,6 +831,7 @@ export function activateWith(orca: OrcaWorker, options: WorkerOptions = {}): Run
       loadEngine: (input) => rt.loadEngine(input),
       models: (force) => rt.models(force),
       presets: () => rt.presets(),
+      applyPreset: (input) => rt.applyPreset(input),
       applyDefaultModel: (input) => rt.applyDefaultModel(input),
       applyLifecycle: (input) => rt.applyLifecycle(input),
       applyPolicyModel: (input) => rt.applyPolicyModel(input),

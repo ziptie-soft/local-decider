@@ -1,4 +1,5 @@
 import { parsePolicyList, type PolicyRow } from './core/policy-list.ts';
+import type { OrcaPresetBody } from './core/routing-presets.ts';
 import { readControlToken } from './launcher/local-token.ts';
 import { gatewaySocketPathForEnv } from './launcher/socket-path.ts';
 /**
@@ -92,6 +93,8 @@ export interface GatewayClient {
     body: { readonly clear: true } | { readonly engine: string; readonly model: string },
     timeoutMs: number,
   ): Promise<ControlResult>;
+  /** `POST /v1/routing/presets`: map or remove an Orca preset. Gateway-wide; needs control. */
+  setRoutingPreset(body: OrcaPresetBody, timeoutMs: number): Promise<ControlResult>;
   /** `POST /v1/engine/mode`: automatic model selection. Gateway-wide; needs control. */
   engineAuto(timeoutMs: number): Promise<ControlResult>;
   /** `POST /v1/engine/lifecycle`: eager (never unload) or lazy with the idle minutes. Gateway-wide. */
@@ -332,6 +335,9 @@ export function createGatewayClient(options: ClientOptions): GatewayClient {
     },
     setPolicySelection(policy, body, timeoutMs) {
       return controlPost(`/v1/policies/${encodeURIComponent(policy)}/selection`, body, timeoutMs);
+    },
+    setRoutingPreset(body, timeoutMs) {
+      return controlPost('/v1/routing/presets', body, timeoutMs);
     },
     engineAuto(timeoutMs) {
       return controlPost('/v1/engine/mode', { mode: 'auto' }, timeoutMs);
