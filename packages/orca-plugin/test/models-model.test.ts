@@ -1,0 +1,117 @@
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+
+import type { ModelsView } from '../src/panel-protocol.ts';
+import {
+  defaultModelItems,
+  formatSize,
+  isModelsAnswer,
+  modelState,
+  modelTableRows,
+} from '../src/panel/models-model.ts';
+
+function view(over: Partial<ModelsView> = {}): ModelsView {
+  return {
+    active: {
+      engine: 'strands',
+      model: 'kev',
+      label: 'Kev 0.8B',
+      device: null,
+      state: 'ready',
+      selectionMode: 'auto',
+      lifecycle: 'lazy',
+      idleUnloadMinutes: 15,
+    },
+    switchable: true,
+    recommendation: { engine: 'strands', model: 'kev', label: 'Kev 0.8B', reason: 'fits' },
+    models: [
+      {
+        engine: 'strands',
+        id: 'kev',
+        label: 'Kev 0.8B',
+        memoryGb: 1.5,
+        installed: true,
+        fits: true,
+        recommended: true,
+      },
+      {
+        engine: 'strands',
+        id: 'two',
+        label: 'Two',
+        memoryGb: 3,
+        installed: true,
+        fits: true,
+        recommended: false,
+      },
+      {
+        engine: 'llama',
+        id: 'new',
+        label: 'New',
+        memoryGb: 5,
+        installed: false,
+        fits: true,
+        recommended: false,
+      },
+      {
+        engine: 'llama',
+        id: 'big',
+        label: 'Big',
+        memoryGb: null,
+        installed: false,
+        fits: false,
+        recommended: false,
+      },
+    ],
+    engines: [{ id: 'strands', label: 'Strands Decider', devices: [] }],
+    downloads: [],
+    ...over,
+  };
+}
+
+describe('models model', () => {
+  it('formats sizes', () => {
+    assert.equal(formatSize(1.5), '1.5 GB');
+    assert.equal(formatSize(3), '3 GB');
+    assert.equal(formatSize(null), '—');
+  });
+
+  it('labels each row state', () => {
+    const v = view();
+    assert.deepEqual(
+      v.models.map((row) => modelState(v, row)),
+      ['In use', 'Downloaded', 'Not downloaded', 'Too big for this machine'],
+    );
+  });
+
+  it('builds table rows with runtime labels', () => {
+    const rows = modelTableRows(view());
+    assert.equal(rows[0]?.key, 'strands/kev');
+    assert.deepEqual(rows[0]?.cells, {
+      model: 'Kev 0.8B',
+      runtime: 'Strands Decider',
+      size: '1.5 GB',
+      state: 'In use',
+    });
+    assert.equal(rows[2]?.cells['runtime'], 'llama');
+  });
+
+  it('lists the default model rows', () => {
+    assert.deepEqual(defaultModelItems(view()), [
+      { label: 'Model', value: 'Kev 0.8B' },
+      { label: 'Runtime', value: 'Strands Decider' },
+      { label: 'State', value: 'Ready' },
+      { label: 'Selection', value: 'Automatic' },
+      { label: 'Recommended', value: 'Kev 0.8B · fits' },
+    ]);
+    const bare = defaultModelItems(view({ active: null }));
+    assert.equal(bare[0]?.value, '—');
+    assert.equal(bare[3]?.value, '—');
+  });
+
+  it('recognises an answer', () => {
+    assert.equal(isModelsAnswer({ unavailable: 'why' }), true);
+    assert.equal(isModelsAnswer(view()), true);
+    assert.equal(isModelsAnswer(null), false);
+    assert.equal(isModelsAnswer({ unavailable: 3 }), false);
+  });
+});

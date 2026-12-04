@@ -10,11 +10,14 @@ import {
   type DecisionPolicy,
   isRecentStats,
   type ActionResult,
+  type ModelsView,
+  type Unavailable,
   type CommandRiskStats,
   type PanelState,
   type RecentStats,
   type VariantPolicy,
 } from '../panel-protocol.ts';
+import { isModelsAnswer } from './models-model.ts';
 
 export const GUIDE_URL =
   'https://github.com/ziptie-soft/local-decider/blob/master/packages/orca-plugin/README.md';
@@ -30,6 +33,10 @@ export const recentAtom = atom<RecentStats | null>(null);
 export const pickedAtom = atom<Partial<Record<DecisionPolicy, PolicyMode>>>({});
 /** The variant picked in each policy's Select, not yet applied. */
 export const variantPickedAtom = atom<Partial<Record<VariantPolicy, string>>>({});
+/** What `ld.models` last answered; null until the Models tab loads it. */
+export const modelsAtom = atom<ModelsView | Unavailable | null>(null);
+/** The Models table's selected row keys. */
+export const modelSelectedAtom = atom<string[]>([]);
 export const tokenDraftAtom = atom('');
 /** Text typed into a plugin setting's Input and not yet saved; null shows the saved value. */
 export const urlDraftAtom = atom<string | null>(null);
@@ -71,5 +78,15 @@ export async function loadRecent(force: boolean): Promise<void> {
     set(recentAtom, isRecentStats(answer) ? answer : null);
   } catch {
     // keep the last counts; the next refresh retries
+  }
+}
+
+/** The gateway's models; a failure leaves the last answer. */
+export async function loadModels(force: boolean): Promise<void> {
+  try {
+    const answer = await ask(PANEL_REQUESTS.models, force ? { force: true } : {});
+    if (isModelsAnswer(answer)) set(modelsAtom, answer);
+  } catch {
+    // keep the last answer; the next visit retries
   }
 }

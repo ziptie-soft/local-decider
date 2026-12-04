@@ -29,6 +29,7 @@ import { PANEL_CHANGED, PANEL_REQUESTS, type PanelState } from '../panel-protoco
 import {
   busyAtom,
   GUIDE_URL,
+  loadModels,
   loadRecent,
   noticeAtom,
   refreshState,
@@ -38,6 +39,7 @@ import {
 } from './actions.ts';
 import DecisionsTab from './decisions-tab.tsx';
 import { healthBadge, offlineStart } from './model.ts';
+import ModelsTab from './models-tab.tsx';
 import OverviewTab from './overview-tab.tsx';
 import PluginTab from './plugin-tab.tsx';
 
@@ -47,6 +49,7 @@ export function setup(ctx: PanelContext): void {
   ctx.subscriptions.push(plugin.on(PANEL_CHANGED, (payload) => set(stateAtom, payload as never)));
   void run('refresh', () => refreshState(PANEL_REQUESTS.state));
   void loadRecent(false);
+  if (read(tabAtom) === 'models') void loadModels(false);
   const timer = setInterval(() => {
     if (read(ctx.visible)) void loadRecent(false);
   }, RECENT_REFRESH_MS);
@@ -68,6 +71,7 @@ function Header(props: { state: PanelState; busy: boolean }): OrcaNode {
             run('refresh', async () => {
               await refreshState(PANEL_REQUESTS.refresh);
               await loadRecent(true);
+              if (read(tabAtom) === 'models') await loadModels(true);
             })
           }
         />
@@ -116,13 +120,19 @@ export default function Panel(): OrcaNode {
       <Tabs
         label="local-decider sections"
         value={read(tabAtom)}
-        onChange={(value) => set(tabAtom, value)}
+        onChange={(value) => {
+          set(tabAtom, value);
+          if (value === 'models') void loadModels(false);
+        }}
       >
         <Tab value="overview" label="Overview">
           <OverviewTab state={state} busy={busy} />
         </Tab>
         <Tab value="decisions" label="Decisions">
           <DecisionsTab state={state} busy={busy} />
+        </Tab>
+        <Tab value="models" label="Models">
+          <ModelsTab />
         </Tab>
         <Tab value="plugin" label="Plugin">
           <PluginTab state={state} busy={busy} />
