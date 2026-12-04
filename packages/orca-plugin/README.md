@@ -254,8 +254,9 @@ a local gateway and its control token; without them the buttons are disabled and
 
 The **status bar item** is hidden while all is well and appears on a problem: `ld: offline`,
 `ld: down`, `ld: degraded`, or `ld: rejected` (an old gateway, or a wrong token). Its tooltip
-shows the 24-hour decision counts. Clicking it runs **local-decider: Show status**. The plugin
-cannot open its panel from the status bar yet (Orca has no API for it) and does not use
+shows the 24-hour decision counts. Clicking it runs **local-decider: Show status**. Clicking it
+shows a desktop notification with the health, model, command-risk mode and 24-hour counts. The
+plugin cannot open its panel from the status bar yet (Orca has no API for it) and does not use
 `sidebar.right.toggle`, which would need `workspace:write`.
 
 <details>

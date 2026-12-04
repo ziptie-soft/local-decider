@@ -195,3 +195,34 @@ export function statusReport(state: StatusState, recent?: RecentStats | null): s
   ];
   return lines.filter((line) => line !== undefined).join('\n');
 }
+
+const NOTIFY_TITLE_MAX = 80;
+const NOTIFY_BODY_MAX = 300;
+const NOTIFY_LINES = 4;
+
+/**
+ * The press notification: the gateway line, model, command-risk and 24-hour counts, at most 4
+ * lines and 300 characters. Leaves out the last start and settings lines and any URL.
+ */
+export function statusNotification(
+  state: StatusState,
+  recent?: RecentStats | null,
+): { readonly title: string; readonly body: string } {
+  const counts = countsOf(state, recent).replace(/^ · /, '');
+  const lines = [
+    gatewayLine(state),
+    modelLine(state.gateway),
+    `Command risk: ${state.gatewayMode}. ${modeSummary(state.gatewayMode)}`,
+    counts === '' ? undefined : counts,
+  ];
+  const body = lines
+    .filter((line) => line !== undefined)
+    .slice(0, NOTIFY_LINES)
+    .join('\n')
+    .replace(/https?:\/\/\S*/gi, '')
+    .slice(0, NOTIFY_BODY_MAX);
+  return {
+    title: `local-decider: ${GATEWAY_TEXT[state.health]}`.slice(0, NOTIFY_TITLE_MAX),
+    body,
+  };
+}
