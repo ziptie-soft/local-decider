@@ -214,8 +214,9 @@ orca plugin install ziptie-soft/local-decider
 The Orca plugin checks Claude Code tool calls in Orca terminals and refuses risky ones; it can
 only refuse, never approve. It also guards shell commands typed into terminals by Orca or other
 plugins, can route each new agent to a model tier, can notify you when an agent's turn needs you,
-and offers the local-decider [MCP server](docs/mcp.md) to Orca's agents. Use it or the Claude
-Code plugin, not both. Orca asks you to approve its access during the install. Configure it in
+and offers the local-decider [MCP server](docs/mcp.md) to Orca's agents. Install it alongside
+the Claude Code plugin: the gateway decides a tool call both ask about once. Orca asks you to
+approve its access during the install. Configure it in
 **Settings → Plugins → local-decider**, and switch `command-risk` to `act` in its sidebar panel
 once you trust it. See
 [docs/install-orca.ai.md](docs/install-orca.ai.md) and
@@ -229,7 +230,7 @@ and feedback buttons.
 ![Turn-outcome decision row](docs/assets/screenshots/chat-decision.png)
 
 <details>
-<summary>More screenshots: quick status, settings, service and statistics</summary>
+<summary>More screenshots: quick status, settings, service, statistics and Orca</summary>
 
 Quick status from the sidebar: the default model's state, latency and each decision's mode.
 
@@ -257,6 +258,12 @@ How decisions show in chat, and the sidebar item.
 Gateway service controls and shadow statistics.
 
 ![Gateway service and shadow statistics](docs/assets/screenshots/status.png)
+
+The Orca plugin's panel in Orca's right sidebar: the gateway, and the command-risk mode switch.
+
+![Orca panel: gateway](packages/orca-plugin/images/screenshot-gateway.png)
+
+![Orca panel: command risk](packages/orca-plugin/images/screenshot-command-risk.png)
 
 </details>
 
