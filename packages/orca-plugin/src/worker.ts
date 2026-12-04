@@ -42,7 +42,8 @@ import {
   PANEL_CHANGED,
   type DecisionInfo,
   type ActionResult,
-  type CommandRiskStats,
+  type PolicyStats,
+  type StatsBundle,
   type DefaultModelInput,
   type EngineInput,
   type LifecycleInput,
@@ -96,7 +97,7 @@ const STATS_DAYS = 7;
 const STATUS_RECENT_MS = 1500;
 /** `ld.recent`: how long a fetched window is reused, and the least time between gateway calls. */
 const RECENT_TTL_MS = 60_000;
-const EMPTY_STATS: CommandRiskStats = {
+const EMPTY_STATS: PolicyStats = {
   decisions: 0,
   enforced: 0,
   actions: {},
@@ -697,8 +698,14 @@ class Runtime {
     return 'presets' in now ? { ok: true, message, presets: now.presets } : { ok: true, message };
   }
 
-  async stats(): Promise<CommandRiskStats | null> {
-    return statsRow(await this.client.stats(STATS_DAYS, CONTROL_TIMEOUT_MS));
+  async stats(): Promise<StatsBundle | null> {
+    const rows = await this.client.stats(STATS_DAYS, CONTROL_TIMEOUT_MS);
+    if (rows === null) return null;
+    return {
+      commandRisk: statsRow(rows, 'command-risk'),
+      routing: statsRow(rows, 'routing'),
+      turnOutcome: statsRow(rows, 'turn-outcome'),
+    };
   }
 
   /** The last 24 hours of `command-risk`, cached; the last good value when the gateway fails. */

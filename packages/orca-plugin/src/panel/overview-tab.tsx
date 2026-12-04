@@ -16,7 +16,7 @@ import {
 } from 'orca';
 
 import type { PolicyMode } from '../gateway.ts';
-import { PANEL_REQUESTS, type CommandRiskStats, type PanelState } from '../panel-protocol.ts';
+import { PANEL_REQUESTS, type PanelState, type StatsBundle } from '../panel-protocol.ts';
 import { act, ask, pickedAtom, recentAtom, run, statsAtom } from './actions.ts';
 import {
   actionReason,
@@ -30,7 +30,7 @@ import { modeSummary, recentEmpty, recentTitle, statCells } from './popup-model.
 
 function loadStats(): Promise<void> {
   return run('stats', async () => {
-    set(statsAtom, (await ask(PANEL_REQUESTS.stats)) as CommandRiskStats | null);
+    set(statsAtom, (await ask(PANEL_REQUESTS.stats)) as StatsBundle | null);
   });
 }
 
@@ -143,11 +143,17 @@ function StatsCard(props: { busy: boolean }): OrcaNode {
   return (
     <Card title="Last 7 days" description="All clients of this gateway">
       <Stack gap="sm">
-        {view.empty === undefined ? (
-          <KeyValue items={view.rows} />
-        ) : (
-          <Text muted>{view.empty}</Text>
-        )}
+        {view.empty === undefined ? null : <Text muted>{view.empty}</Text>}
+        {view.groups.map((group) => (
+          <Stack key={group.title} gap="xs">
+            <Text weight="semibold">{group.title}</Text>
+            {group.empty === undefined ? (
+              <KeyValue items={group.rows} />
+            ) : (
+              <Text muted>{group.empty}</Text>
+            )}
+          </Stack>
+        ))}
         <Row gap="sm">
           <Button disabled={props.busy} onPress={() => loadStats()}>
             Load stats

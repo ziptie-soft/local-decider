@@ -13,7 +13,7 @@ import {
   type ModelsView,
   type PresetResult,
   type Unavailable,
-  type CommandRiskStats,
+  type StatsBundle,
   type PanelState,
   type RecentStats,
   type VariantPolicy,
@@ -30,7 +30,7 @@ export const tabAtom = atom('tab', 'overview', { persist: 'plugin' });
 export const stateAtom = atom<PanelState | null>(null);
 export const busyAtom = atom<string | null>(null);
 export const noticeAtom = atom<ActionResult | null>(null);
-export const statsAtom = atom<CommandRiskStats | null>(null);
+export const statsAtom = atom<StatsBundle | null>(null);
 export const recentAtom = atom<RecentStats | null>(null);
 /** The mode picked in each policy's radio, not yet applied. */
 export const pickedAtom = atom<Partial<Record<DecisionPolicy, PolicyMode>>>({});

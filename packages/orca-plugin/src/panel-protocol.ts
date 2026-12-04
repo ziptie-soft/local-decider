@@ -146,8 +146,8 @@ export interface PanelState {
   };
 }
 
-/** The `command-risk` row of `GET /v1/stats`, cut down to what the panel shows. */
-export interface CommandRiskStats {
+/** One policy's row of `GET /v1/stats`, cut down to what the panel shows. */
+export interface PolicyStats {
   readonly decisions: number;
   readonly enforced: number;
   readonly actions: Readonly<Record<string, number>>;
@@ -156,11 +156,22 @@ export interface CommandRiskStats {
   readonly busy: number;
   readonly p50Ms?: number;
   readonly p95Ms?: number;
+  /** Routing: net dollars saved by enforced moves, when the gateway prices them. */
+  readonly savedUsd?: number;
+  /** Routing: net dollars shadow decisions would have saved, when the gateway prices them. */
+  readonly potentialUsd?: number;
+}
+
+/** `ld.stats`: the 7-day row of each decision; null when the gateway has none. */
+export interface StatsBundle {
+  readonly commandRisk: PolicyStats | null;
+  readonly routing: PolicyStats | null;
+  readonly turnOutcome: PolicyStats | null;
 }
 
 /** The `command-risk` stats of the recent window, as the quick panel shows them. */
 export interface RecentStats {
-  readonly stats: CommandRiskStats;
+  readonly stats: PolicyStats;
   readonly window: 'last-24h' | 'since-yesterday';
   readonly fetchedAt: number;
 }
