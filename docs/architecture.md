@@ -55,6 +55,22 @@ flowchart LR
 | Paseo plugin | `packages/paseo-plugin` | Hooks, decision rows, settings and status screens; never runs a model in-process |
 | Policies | `policies/` | Default policies and eval fixtures |
 
+### Repository layout
+
+| Path | What it is |
+|---|---|
+| [`packages/core`](../packages/core) | `@ziptie-soft/local-decider-core`: `/v1/systemone` types, policy schema and rules, redaction, truncation, gateway client |
+| [`packages/gateway`](../packages/gateway) | `@ziptie-soft/local-decider`: the local HTTP service, engine adapters, MCP server and CLI |
+| [`packages/hooks`](../packages/hooks) | The Claude Code and Codex hook runner, bundled into `plugins/local-decider/dist/local-decider-hook.mjs` at release and published to npm |
+| [`packages/paseo-plugin`](../packages/paseo-plugin) | `@ziptie-soft/paseo-plugin-local-decider`: the Paseo plugin, with settings, chat rows and sidebar status |
+| [`packages/pi-plugin`](../packages/pi-plugin) | `@ziptie-soft/pi-local-decider`: the pi extension |
+| [`packages/orca-plugin`](../packages/orca-plugin) | The Orca plugin: refuses risky Claude Code tool calls in Orca terminals with the guard and `command-risk` |
+| [`packages/launcher`](../packages/launcher) | Finds, installs and starts the gateway for the plugins |
+| [`plugins/local-decider`](../plugins/local-decider) | One plugin directory for both Claude Code and Codex (both manifests) |
+| [`policies/`](../policies) | Default policies: `turn-outcome`, `permission`, `routing` (plus two variants), `command-risk` (plus `command-risk-binary`); fixtures in `policies/fixtures/` |
+| [`schemas/`](../schemas) | JSON Schemas for `config.yaml` and policy files |
+| [`docs/`](.) | Architecture, install, policies, security, benchmarks and the other guides |
+
 ## One decision
 
 ```mermaid
