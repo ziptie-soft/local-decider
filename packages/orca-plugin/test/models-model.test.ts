@@ -5,8 +5,10 @@ import type { ModelsView } from '../src/panel-protocol.ts';
 import {
   canDownload,
   canRemove,
-  canUseAsDefault,
-  canUseAutomatic,
+  canUseDefaultPick,
+  defaultModelChoice,
+  defaultModelOptions,
+  defaultModelValue,
   defaultModelItems,
   downloadBars,
   hasRunningDownload,
@@ -17,7 +19,6 @@ import {
   isModelsAnswer,
   modelState,
   modelTableRows,
-  selectedModel,
 } from '../src/panel/models-model.ts';
 
 function view(over: Partial<ModelsView> = {}): ModelsView {
@@ -107,15 +108,13 @@ describe('models model', () => {
 
   it('lists the default model rows', () => {
     assert.deepEqual(defaultModelItems(view()), [
-      { label: 'Model', value: 'Kev 0.8B' },
       { label: 'Runtime', value: 'Strands Decider' },
       { label: 'State', value: 'Ready' },
-      { label: 'Selection', value: 'Automatic' },
       { label: 'Recommended', value: 'Kev 0.8B · fits' },
     ]);
     const bare = defaultModelItems(view({ active: null }));
     assert.equal(bare[0]?.value, '—');
-    assert.equal(bare[3]?.value, '—');
+    assert.equal(bare[2]?.value, 'Kev 0.8B · fits');
   });
 
   it('recognises an answer', () => {
@@ -127,31 +126,56 @@ describe('models model', () => {
 });
 
 describe('choosing the default model', () => {
-  it('offers Use as default only for an installed model that fits and is not in use', () => {
-    const v = view();
-    assert.equal(canUseAsDefault(v, selectedModel(v, ['strands/kev'])), false);
-    assert.equal(canUseAsDefault(v, selectedModel(v, ['strands/missing'])), false);
-    assert.equal(canUseAsDefault(v, selectedModel(v, [])), false);
-    const other = v.models.find((m) => m.id !== 'kev');
-    assert.equal(canUseAsDefault({ ...v, switchable: false }, other), false);
+  it('lists Automatic with the recommendation, then installed models that fit', () => {
+    const options = defaultModelOptions(view());
+    assert.deepEqual(options[0], { value: 'auto', label: 'Automatic: Kev 0.8B' });
+    assert.ok(options.some((o) => o.value === 'strands/kev'));
+    assert.ok(!options.some((o) => o.value === 'strands/missing'));
     assert.equal(
-      canUseAsDefault(
-        v,
-        other === undefined ? undefined : { ...other, installed: true, fits: true },
-      ),
-      true,
+      defaultModelOptions({ ...view(), recommendation: undefined } as unknown as ModelsView)[0]
+        ?.label,
+      'Automatic',
     );
   });
 
-  it('offers Use automatic only when the selection is manual', () => {
+  it('adds the runtime only for models that share a label', () => {
     const v = view();
-    assert.equal(canUseAutomatic(v), false);
+    const first = v.models[0]!;
+    const twin = { ...first, engine: 'llama', id: 'kev-gguf', installed: true, fits: true };
+    const options = defaultModelOptions({ ...v, models: [first, twin] });
+    assert.match(options.find((o) => o.value === 'llama/kev-gguf')?.label ?? '', /^Kev 0\.8B · /);
+    assert.match(options.find((o) => o.value === 'strands/kev')?.label ?? '', /^Kev 0\.8B · /);
+  });
+
+  it('keeps a manual default listed even when it no longer fits', () => {
+    const v = view();
     const manual = {
       ...v,
-      active: v.active === null ? null : { ...v.active, selectionMode: 'manual' as const },
+      active: { ...v.active!, selectionMode: 'manual' as const },
+      models: v.models.map((m) => (m.id === 'kev' ? { ...m, fits: false } : m)),
     };
-    assert.equal(canUseAutomatic(manual), true);
-    assert.equal(canUseAutomatic({ ...manual, switchable: false }), false);
+    assert.ok(defaultModelOptions(manual).some((o) => o.value === 'strands/kev'));
+    assert.equal(defaultModelValue(manual, null), 'strands/kev');
+    assert.equal(defaultModelValue(v, null), 'auto');
+    assert.equal(defaultModelValue(v, 'strands/other'), 'strands/other');
+  });
+
+  it('enables Use only for a switchable gateway and a pick that differs from the default', () => {
+    const v = view();
+    assert.equal(canUseDefaultPick(v, 'auto'), false);
+    assert.equal(canUseDefaultPick(v, 'strands/kev'), true);
+    assert.equal(canUseDefaultPick(v, undefined), false);
+    assert.equal(canUseDefaultPick({ ...v, switchable: false }, 'strands/kev'), false);
+    const manual = { ...v, active: { ...v.active!, selectionMode: 'manual' as const } };
+    assert.equal(canUseDefaultPick(manual, 'auto'), true);
+    assert.equal(canUseDefaultPick(manual, 'strands/kev'), false);
+  });
+
+  it('builds the ld.default-model input', () => {
+    const v = view();
+    assert.deepEqual(defaultModelChoice(v, 'auto'), { auto: true });
+    assert.deepEqual(defaultModelChoice(v, 'strands/kev'), { engine: 'strands', model: 'kev' });
+    assert.equal(defaultModelChoice(v, 'nope/x'), undefined);
   });
 });
 

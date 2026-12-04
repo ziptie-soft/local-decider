@@ -175,8 +175,8 @@ well:
 - **Overview:** gateway status, the `command-risk` mode and the last 7 days of statistics.
 - **Decisions:** the mode, model and variant of `command-risk`, `routing` (with the preset models
   for Orca) and `turn-outcome`. These apply to every client of the gateway: **ask the user first**.
-- **Models:** the default model or Automatic, unload when idle, download and remove models, and
-  the benchmark.
+- **Models:** the default model, picked from a dropdown of Automatic and the downloaded models,
+  unload when idle, download and remove models, and the benchmark.
 - **Plugin:** the plugin's settings, the Gateway token card and More settings.
 
 Left on the CLI: the LM Studio or OpenAI-compatible connection, the routing-policy authoring

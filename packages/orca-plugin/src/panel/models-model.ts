@@ -73,22 +73,14 @@ function capitalize(text: string): string {
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
-/** The Default model card's rows: Model, Runtime, State, Selection and Recommended. */
+/** The Default model card's rows: Runtime, State and Recommended. */
 export function defaultModelItems(
   view: ModelsView,
 ): readonly { readonly label: string; readonly value: string }[] {
   const { active, recommendation } = view;
-  const selection =
-    active?.selectionMode === 'auto'
-      ? 'Automatic'
-      : active?.selectionMode === 'manual'
-        ? 'Manual'
-        : NONE;
   return [
-    { label: 'Model', value: active?.label ?? active?.model ?? NONE },
     { label: 'Runtime', value: runtimeLabel(view, active?.engine ?? null) },
     { label: 'State', value: active?.state == null ? NONE : capitalize(active.state) },
-    { label: 'Selection', value: selection },
     {
       label: 'Recommended',
       value:
@@ -103,15 +95,72 @@ export function selectedModel(view: ModelsView, keys: readonly string[]): ModelR
   return key === undefined ? undefined : view.models.find((row) => modelKey(row) === key);
 }
 
-/** Whether "Use as default" applies: the gateway can switch, and the model is installed and fits. */
-export function canUseAsDefault(view: ModelsView, row: ModelRow | undefined): row is ModelRow {
-  return view.switchable && row !== undefined && row.installed && row.fits && !inUse(view, row);
+const AUTO_KEY = 'auto';
+
+/** The Select value of what the gateway uses now: 'auto', the active engine/model, or undefined. */
+function currentDefault(view: ModelsView): string | undefined {
+  const { active } = view;
+  if (active?.selectionMode === 'auto') return AUTO_KEY;
+  return active === null || active === undefined ? undefined : `${active.engine}/${active.model}`;
 }
 
-/** Whether "Use automatic" applies: the gateway can switch and a model was picked by hand. */
-export function canUseAutomatic(view: ModelsView): boolean {
-  return view.switchable && view.active?.selectionMode === 'manual';
+/**
+ * The default model Select's options: Automatic, then each installed model that fits, with the
+ * runtime added only when two rows share a label. The current default stays listed.
+ */
+export function defaultModelOptions(
+  view: ModelsView,
+): readonly { readonly value: string; readonly label: string }[] {
+  const { active, recommendation } = view;
+  const current = currentDefault(view);
+  const rows = view.models.filter(
+    (row) => (row.installed && row.fits) || modelKey(row) === current,
+  );
+  const options = rows.map((row) => ({
+    value: modelKey(row),
+    label: rows.some((o) => o !== row && o.label === row.label)
+      ? `${row.label} · ${runtimeLabel(view, row.engine)}`
+      : row.label,
+  }));
+  const missing =
+    current === undefined ||
+    current === AUTO_KEY ||
+    active?.model == null ||
+    options.some((o) => o.value === current)
+      ? []
+      : [{ value: current, label: active.label ?? active.model }];
+  return [
+    {
+      value: AUTO_KEY,
+      label: recommendation === undefined ? 'Automatic' : `Automatic: ${recommendation.label}`,
+    },
+    ...missing,
+    ...options,
+  ];
 }
+
+/** The Select's value: the person's pick, else Automatic, else the active model. */
+export function defaultModelValue(view: ModelsView, picked: string | null): string | undefined {
+  return picked ?? currentDefault(view);
+}
+
+/** Whether "Use" applies: the gateway can switch and the pick differs from the current default. */
+export function canUseDefaultPick(view: ModelsView, value: string | undefined): value is string {
+  return view.switchable && value !== undefined && value !== currentDefault(view);
+}
+
+/** The `ld.default-model` input behind a Select value; undefined for an unknown model. */
+export function defaultModelChoice(
+  view: ModelsView,
+  value: string,
+): Record<string, string | boolean> | undefined {
+  if (value === AUTO_KEY) return { auto: true };
+  const row = view.models.find((m) => modelKey(m) === value);
+  return row === undefined ? undefined : { engine: row.engine, model: row.id };
+}
+
+export const DEFAULT_MODEL_HINT =
+  'Only downloaded models are listed. Download others in the table below.';
 
 /** Whether "Download" applies: the model is not on disk and is not downloading now. */
 export function canDownload(view: ModelsView, row: ModelRow | undefined): row is ModelRow {

@@ -245,8 +245,9 @@ message) and any notice stay above four tabs:
   with command risk, routing and end of turn side by side.
 - **Decisions:** one card each for **Command risk** (rules and model), **Routing** (mode, routing
   policy, model and the preset models for Orca) and **End of turn** (mode and model).
-- **Models:** the default model (or Automatic, and when to unload it), the models on this gateway
-  with Use as default, Download and Remove, and the benchmark with its results.
+- **Models:** the default model, picked from a dropdown of Automatic and the downloaded models
+  (and when to unload it), the models on this gateway with Download and Remove, and the benchmark
+  with its results.
 - **Plugin:** **This plugin**, the settings below, editable here; the **Gateway token** card, only
   for a gateway that needs a bearer token (see [Settings](#settings)); and **More settings**, the
   CLI commands for what the panel leaves out.

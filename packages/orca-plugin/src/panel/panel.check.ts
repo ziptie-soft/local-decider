@@ -375,7 +375,7 @@ export default defineCheck({
     }),
     persisted: { plugin: { tab: 'models' } },
   },
-  'models choose': {
+  'models default manual': {
     ...answering(healthy, recent(412, 9, 3), {
       ...modelsView,
       active: { ...modelsView.active, selectionMode: 'manual' },
