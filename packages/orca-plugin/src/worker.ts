@@ -87,6 +87,7 @@ function atLeast(a: string | undefined, b: string): boolean {
 /** At most one `ld.changed` post per interval; Orca allows 200 per 10 s. */
 const PANEL_POST_MS = 250;
 const POLL_MS = 60_000;
+const RECENT_EVERY_TICKS = 5;
 const GUIDE_URL =
   'https://github.com/ziptie-soft/local-decider/blob/master/packages/orca-plugin/README.md';
 /** Used when `package.json` cannot be read; release-please keeps the file current. */
@@ -161,6 +162,8 @@ class Runtime {
   lastDecision: string | undefined;
   launch: string | undefined;
   lastPostAt = Number.NEGATIVE_INFINITY;
+  lastStatusKey: string | undefined;
+  pollTicks = 0;
   recentCache: RecentStats | undefined;
   recentCalledAt = Number.NEGATIVE_INFINITY;
   recentFlight: Promise<RecentStats | null> | undefined;
@@ -440,10 +443,27 @@ class Runtime {
 
   showStatus(): void {
     this.postPanel();
-    this.call(
-      'statusBar.update',
-      statusParams(STATUS_ITEM, this.state(), this.settings.statusBar),
-    ).catch(() => {});
+    const params = statusParams(
+      STATUS_ITEM,
+      this.state(),
+      this.settings.statusBar,
+      this.recentCache ?? null,
+    );
+    const key = JSON.stringify(params);
+    if (key === this.lastStatusKey) return;
+    this.lastStatusKey = key;
+    this.call('statusBar.update', params).catch(() => {
+      if (this.lastStatusKey === key) this.lastStatusKey = undefined;
+    });
+  }
+
+  /** One health poll tick; every fifth also refreshes the cached counts for the tooltip. */
+  async poll(): Promise<void> {
+    const refresh = this.pollTicks++ % RECENT_EVERY_TICKS === 0;
+    await this.checkHealth();
+    if (!refresh) return;
+    await this.recent();
+    this.showStatus();
   }
 
   async loadSettings(): Promise<void> {
@@ -581,7 +601,7 @@ export function activateWith(orca: OrcaWorker, options: WorkerOptions = {}): Run
     orca.log(`local-decider: start-up check failed: ${String(error)}`);
   });
   timer = setInterval(() => {
-    void rt.checkHealth();
+    void rt.poll();
   }, POLL_MS);
   timer.unref();
   return rt;

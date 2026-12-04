@@ -308,6 +308,17 @@ describe('worker', () => {
     assert.match(report, /last decision: deny/);
   });
 
+  it('sends one statusBar.update for two ticks with equal params', async () => {
+    const f = fakeOrca({ statusBar: 'always' });
+    const rt = activateWith(f.orca, { fetch: answering(), root: root(), env: {} });
+    await settle();
+    await rt.checkHealth();
+    const before = f.calls.filter((c) => c.method === 'statusBar.update').length;
+    await rt.checkHealth();
+    await rt.checkHealth();
+    assert.equal(f.calls.filter((c) => c.method === 'statusBar.update').length, before);
+  });
+
   it('hides the item while all is well in the default problems display', async () => {
     const f = fakeOrca();
     activateWith(f.orca, { fetch: answering(), root: root(), env: {} });

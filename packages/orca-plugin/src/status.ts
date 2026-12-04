@@ -1,5 +1,7 @@
 /** The status bar item's text, tone and tooltip, and the `local-decider.status` command's text. */
 import type { DecideReply, GatewayHealth, PolicyMode } from './gateway.ts';
+import type { RecentStats } from './panel-protocol.ts';
+import { statCells } from './panel/popup-model.ts';
 import type { GateMode, StatusBarDisplay } from './settings.ts';
 
 /**
@@ -65,7 +67,22 @@ export function modeMeaning(mode: PolicyMode | 'unknown'): string {
   }
 }
 
-function tooltipOf(state: StatusState): string {
+const TOOLTIP_MAX = 256;
+
+/** ` · 12 decisions, 3 asked, 1 refused in the last 24 h`; empty without counts or while off. */
+function countsOf(state: StatusState, recent: RecentStats | null | undefined): string {
+  if (state.mode === 'off' || recent === null || recent === undefined) return '';
+  const [decisions, asked, refused] = statCells(recent, state.gatewayMode);
+  if (decisions === undefined || asked === undefined || refused === undefined) return '';
+  const window = recent.window === 'last-24h' ? 'in the last 24 h' : 'since yesterday';
+  return ` · ${decisions.value} ${decisions.label}, ${asked.value} ${asked.label}, ${refused.value} ${refused.label} ${window}`;
+}
+
+function tooltipOf(state: StatusState, recent?: RecentStats | null): string {
+  return `${baseTooltip(state)}${countsOf(state, recent)}`.slice(0, TOOLTIP_MAX);
+}
+
+function baseTooltip(state: StatusState): string {
   if (state.mode === 'off') return 'local-decider: off';
   if (state.health === 'rejected') {
     return `local-decider: the gateway refuses this plugin's calls; only the guard is active. Run "local-decider: Show status".`;
@@ -89,12 +106,12 @@ export function isProblem(health: Health): boolean {
   );
 }
 
-export function statusView(state: StatusState): StatusView {
+export function statusView(state: StatusState, recent?: RecentStats | null): StatusView {
   const off = state.mode === 'off';
   return {
     text: `ld: ${labelOf(state)}`,
     tone: off ? 'neutral' : TONES[state.health],
-    tooltip: tooltipOf(state),
+    tooltip: tooltipOf(state, recent),
   };
 }
 
@@ -104,11 +121,12 @@ export function statusParams(
   id: string,
   state: StatusState,
   display: StatusBarDisplay,
+  recent?: RecentStats | null,
 ): Record<string, unknown> {
   if (display === 'off' || state.mode === 'off') return { id, visible: false };
   const problem = isProblem(state.health);
   if (display === 'problems' && !problem) return { id, visible: false };
-  const view = statusView(state);
+  const view = statusView(state, recent);
   const enforcing = state.health === 'ok' && state.gatewayMode === 'act';
   const tone = enforcing ? 'accent' : view.tone;
   return { id, icon: 'zap', ...view, tone, text: problem ? view.text : '', visible: true };
