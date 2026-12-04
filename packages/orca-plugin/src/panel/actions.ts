@@ -38,6 +38,8 @@ export const pickedAtom = atom<Partial<Record<DecisionPolicy, PolicyMode>>>({});
 export const variantPickedAtom = atom<Partial<Record<VariantPolicy, string>>>({});
 /** The model picked in each decision's Select ('default' is the default model), not yet applied. */
 export const policyModelPickedAtom = atom<Partial<Record<DecisionPolicy, string>>>({});
+/** The default model picked in its Select, not yet applied; null shows the current default. */
+export const defaultModelPickedAtom = atom<string | null>(null);
 /** What `ld.models` last answered; null until the Models tab loads it. */
 export const modelsAtom = atom<ModelsView | Unavailable | null>(null);
 /** What `ld.presets` last answered; null until the Decisions tab loads it. */

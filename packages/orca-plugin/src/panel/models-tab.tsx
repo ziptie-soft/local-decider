@@ -30,6 +30,7 @@ import {
   benchmarkAtom,
   benchmarkSelectedAtom,
   busyAtom,
+  defaultModelPickedAtom,
   loadBenchmark,
   loadModels,
   modelSelectedAtom,
@@ -55,8 +56,11 @@ import {
 import {
   canDownload,
   canRemove,
-  canUseAsDefault,
-  canUseAutomatic,
+  canUseDefaultPick,
+  DEFAULT_MODEL_HINT,
+  defaultModelChoice,
+  defaultModelOptions,
+  defaultModelValue,
   idleMinutes,
   idleOptions,
   idleValue,
@@ -74,7 +78,7 @@ import {
 const COLUMNS = [
   { key: 'model', label: 'Model', minWidth: 'md' },
   { key: 'runtime', label: 'Runtime', hideBelow: 'md' },
-  { key: 'size', label: 'Size', align: 'end', width: 'xs' },
+  { key: 'size', label: 'Size', align: 'end', width: 'xs', hideBelow: 'sm' },
   { key: 'state', label: 'State', width: 'sm' },
 ] as const;
 
@@ -100,28 +104,30 @@ function choose(input: Record<string, string | boolean>): Promise<void> {
   });
 }
 
-function ChooseButtons(props: { view: ModelsView }): OrcaNode {
+function DefaultModelSelect(props: { view: ModelsView }): OrcaNode {
   const { view } = props;
-  const busy = read(busyAtom) !== null;
-  const row = selectedModel(view, read(modelSelectedAtom));
+  const value = defaultModelValue(view, read(defaultModelPickedAtom));
+  const input = value === undefined ? undefined : defaultModelChoice(view, value);
   return (
     <Stack gap="sm">
       {view.switchable ? null : <Text muted>{NOT_SWITCHABLE_NOTE}</Text>}
+      <Select
+        label="Model"
+        {...(value === undefined ? {} : { value })}
+        options={defaultModelOptions(view)}
+        onChange={(next) => set(defaultModelPickedAtom, next)}
+      />
       <Row gap="sm">
         <Button
-          disabled={busy || !canUseAsDefault(view, row)}
-          onPress={() =>
-            canUseAsDefault(view, row) ? choose({ engine: row.engine, model: row.id }) : undefined
+          disabled={
+            read(busyAtom) !== null || input === undefined || !canUseDefaultPick(view, value)
           }
+          onPress={() => (input === undefined ? undefined : choose(input))}
         >
-          Use as default
+          Use
         </Button>
-        {canUseAutomatic(view) ? (
-          <Button disabled={busy} onPress={() => choose({ auto: true })}>
-            Use automatic
-          </Button>
-        ) : null}
       </Row>
+      <Text muted>{DEFAULT_MODEL_HINT}</Text>
     </Stack>
   );
 }
@@ -277,6 +283,7 @@ export default function ModelsTab(): OrcaNode {
     <Stack gap="md">
       <Card title="Default model" description={MODELS_DESCRIPTION}>
         <Stack gap="sm">
+          <DefaultModelSelect view={answer} />
           <KeyValue items={defaultModelItems(answer)} />
           <IdleSelect view={answer} />
         </Stack>
@@ -284,7 +291,6 @@ export default function ModelsTab(): OrcaNode {
       <Card title="Models on this gateway">
         <Stack gap="sm">
           <ModelsTable view={answer} />
-          <ChooseButtons view={answer} />
           <FileButtons view={answer} />
         </Stack>
       </Card>
