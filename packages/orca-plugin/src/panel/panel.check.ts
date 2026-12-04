@@ -61,17 +61,29 @@ const shadow = {
   lastRoute: 'route:docs (shadow, not applied)',
 };
 
-function answering(state: object): { requests: Record<string, object> } {
+function recent(decisions: number, ask: number, deny: number): object {
+  return {
+    stats: { decisions, enforced: decisions, actions: { ask, deny }, errors: 0, busy: 0 },
+    window: 'last-24h',
+    fetchedAt: 0,
+  };
+}
+
+function answering(
+  state: object,
+  recentStats: object | null,
+): { requests: Record<string, object | null> } {
   return {
     requests: {
       'ld.state': state,
       'ld.refresh': state,
+      'ld.recent': recentStats,
     },
   };
 }
 
 export default defineCheck({
-  healthy: answering(healthy),
-  shadow: answering(shadow),
-  offline: answering(offline),
+  healthy: answering(healthy, recent(412, 9, 3)),
+  shadow: answering(shadow, recent(57, 4, 0)),
+  offline: answering(offline, null),
 });

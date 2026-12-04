@@ -25,6 +25,7 @@ declare module 'orca' {
   export interface PanelContext {
     readonly subscriptions: Disposable[];
     readonly signal: AbortSignal;
+    readonly visible: Atom<boolean>;
   }
   export const plugin: {
     request(name: string, input?: Json, options?: { timeoutMs?: number }): Promise<Json>;
@@ -37,7 +38,10 @@ declare module 'orca' {
   }
   export function Stack(props: Children & { gap?: Gap }): OrcaNode;
   export function Row(props: Children & { gap?: Gap; justify?: string; align?: string }): OrcaNode;
-  export function Text(props: Children & { tone?: Tone; muted?: boolean; size?: string }): OrcaNode;
+  export function Text(
+    props: Children & { tone?: Tone; muted?: boolean; size?: string; weight?: string },
+  ): OrcaNode;
+  export function Grid(props: Children & { columns?: 1 | 2 | 3 | 4 | 5 | 6; gap?: Gap }): OrcaNode;
   export function Heading(props: Children & { level?: 1 | 2 | 3 }): OrcaNode;
   export function Badge(props: Children & { tone?: Tone }): OrcaNode;
   export function Button(
