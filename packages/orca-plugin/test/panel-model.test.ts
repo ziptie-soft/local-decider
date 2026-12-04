@@ -38,6 +38,8 @@ function state(over: Partial<PanelState> = {}): PanelState {
       preloadModel: false,
       routing: 'on',
       turnOutcome: 'on',
+      statusBar: 'problems',
+      gatewayUrl: '',
     },
     ...over,
   };
@@ -62,6 +64,8 @@ function endOfTurn(turnOutcome: 'on' | 'off', over: Partial<PanelState> = {}): s
         preloadModel: false,
         routing: 'on',
         turnOutcome,
+        statusBar: 'problems',
+        gatewayUrl: '',
       },
     }),
   ).find((r) => r.label === 'End of turn')?.value;
@@ -179,14 +183,6 @@ describe('panel model', () => {
     assert.equal(view.rows.find((r) => r.label === 'Actions')?.value, 'log 3 · deny 1');
   });
 
-  it('lists the plugin settings read-only', () => {
-    assert.equal(pluginRows(state()).find((r) => r.label === 'Start the gateway')?.value, 'on');
-  });
-
-  it('lists the Install the gateway setting', () => {
-    assert.equal(pluginRows(state()).find((r) => r.label === 'Install the gateway')?.value, 'off');
-  });
-
   it('shows a row only while launched agents have hidden hooks', () => {
     assert.equal(hooksRow({}), undefined);
     assert.equal(hooksRow({ hooksMissing: 1 }), 'not seen from 1 launched agent');
@@ -206,6 +202,8 @@ describe('panel model', () => {
           preloadModel: false,
           routing: 'off',
           turnOutcome: 'on',
+          statusBar: 'problems',
+          gatewayUrl: '',
         },
       }),
       'off',

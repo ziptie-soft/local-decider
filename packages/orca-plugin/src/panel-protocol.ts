@@ -3,7 +3,13 @@
  * Plain types and guards only, so the panel can import it. A token value never appears here; at most where one comes from.
  */
 import type { GatewayHealth, PolicyMode } from './gateway.ts';
-import type { AskAction, GateMode, RoutingSetting, TurnOutcomeSetting } from './settings.ts';
+import type {
+  AskAction,
+  GateMode,
+  RoutingSetting,
+  StatusBarDisplay,
+  TurnOutcomeSetting,
+} from './settings.ts';
 import type { Health } from './status.ts';
 
 export const PANEL_REQUESTS = {
@@ -110,6 +116,9 @@ export interface PanelState {
     readonly preloadModel: boolean;
     readonly routing: RoutingSetting;
     readonly turnOutcome: TurnOutcomeSetting;
+    readonly statusBar: StatusBarDisplay;
+    /** The Gateway URL as saved: empty for the local gateway. */
+    readonly gatewayUrl: string;
   };
 }
 

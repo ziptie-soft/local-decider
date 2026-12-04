@@ -12,6 +12,8 @@ const settings = {
   preloadModel: true,
   routing: 'on',
   turnOutcome: 'on',
+  statusBar: 'problems',
+  gatewayUrl: '',
 };
 
 function decisionRows(command: string, routing: string, turn: string): object[] {
@@ -131,6 +133,31 @@ export default defineCheck({
   'plugin tab': {
     ...answering(healthy, recent(412, 9, 3)),
     persisted: { plugin: { tab: 'plugin' } },
+  },
+  'plugin settings': {
+    ...answering(
+      {
+        ...healthy,
+        mode: 'off',
+        askAction: 'deny',
+        settings: {
+          ...settings,
+          autoInstall: true,
+          statusBar: 'always',
+          gatewayUrl: 'https://decider.example.com',
+        },
+      },
+      recent(412, 9, 3),
+    ),
+    persisted: { plugin: { tab: 'plugin' } },
+    settings: {
+      mode: 'off',
+      askAction: 'deny',
+      statusBar: 'always',
+      gatewayUrl: 'https://decider.example.com',
+      timeoutMs: 1500,
+      autoInstall: true,
+    },
   },
   'decisions': {
     ...answering(healthy, recent(412, 9, 3)),
