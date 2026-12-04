@@ -64,28 +64,18 @@ describe('gateway mode', () => {
       view.tooltip,
       'local-decider: guard on; command-risk in act (model refuses risky calls)',
     );
-    assert.match(statusReport({ ...healthy, gatewayMode: 'act' }), /command-risk: act/);
   });
 
   it('shows guard and a hint when the gateway only records', () => {
     const state = { ...healthy, gatewayMode: 'shadow' } as const;
     assert.equal(statusView(state).text, 'ld: guard');
     assert.match(statusView(state).tooltip, /command-risk in shadow \(model only records\)/);
-    assert.match(statusReport(state), /hint: the model's verdicts are only recorded/);
   });
 
   it('says unknown when the mode could not be read', () => {
     const view = statusView({ ...healthy, gatewayMode: 'unknown' });
     assert.equal(view.text, 'ld: guard');
     assert.match(view.tooltip, /command-risk in unknown \(unknown\)/);
-  });
-
-  it('lists the engine when known', () => {
-    const gateway = { status: 'ok', engine: 'llama', model: 'qwen', engineState: 'ready' };
-    assert.match(
-      statusReport({ ...healthy, gatewayMode: 'act', gateway }),
-      /engine: llama · qwen \(ready\)/,
-    );
   });
 });
 
@@ -189,3 +179,86 @@ describe('tooltip counts', () => {
     assert.equal(view.tooltip, 'local-decider: off');
   });
 });
+
+describe('statusReport', () => {
+  const gateway = {
+    status: 'ok',
+    version: '3.5.0',
+    model: '/models/qwen3-4b.gguf',
+    engineState: 'ready',
+    p50Ms: 535,
+    p95Ms: 1188,
+  };
+  const SETTINGS = 'Settings: open the local-decider panel (⚡) in the right sidebar.';
+
+  it('reports ok in act with counts', () => {
+    assert.equal(
+      statusReport({ ...healthy, gatewayMode: 'act', gateway }, recent()),
+      [
+        'Gateway ok · v3.5.0',
+        'Model: Ready · qwen3-4b',
+        'Latency: p50 535 ms · p95 1188 ms',
+        'Command risk: act. Asks before risky calls, blocks dangerous ones. Applies to every client.',
+        '12 decisions, 3 asked, 1 refused in the last 24 h',
+        SETTINGS,
+      ].join('\n'),
+    );
+  });
+
+  it('reports ok in shadow without counts or latency', () => {
+    const quiet = { status: 'ok', version: 'v3.5.0', model: 'qwen', engineState: 'loading' };
+    assert.equal(
+      statusReport({ ...healthy, gatewayMode: 'shadow', gateway: quiet }, null),
+      [
+        'Gateway ok · v3.5.0',
+        'Model: Loading · qwen',
+        'Command risk: shadow. Records verdicts only; asks and blocks nothing. Applies to every client.',
+        SETTINGS,
+      ].join('\n'),
+    );
+    assert.match(
+      statusReport({ ...healthy, gatewayMode: 'shadow', gateway }, recent()),
+      /12 decisions, 3 would ask, 1 would refuse in the last 24 h/,
+    );
+  });
+
+  it('reports offline', () => {
+    assert.equal(
+      statusReport({ mode: 'guard', health: 'offline', url: GATEWAY_URL, gatewayMode: 'unknown' }),
+      [
+        'Gateway offline',
+        'Command risk: unknown. The gateway did not report its mode.',
+        SETTINGS,
+      ].join('\n'),
+    );
+  });
+
+  it('reports rejected with the hint', () => {
+    const report = statusReport(rejected);
+    assert.equal(
+      report,
+      [
+        'Gateway refuses this plugin',
+        'Command risk: unknown. The gateway did not report its mode.',
+        REJECTED_HINT_TEXT,
+        SETTINGS,
+      ].join('\n'),
+    );
+  });
+
+  it('never shows the gateway URL or its userinfo', () => {
+    const url = 'http://u:p@gateway.example:8765';
+    for (const state of [
+      { ...healthy, url, gatewayMode: 'act', gateway },
+      { ...rejected, url },
+    ]) {
+      const report = statusReport(state as never, recent());
+      assert.doesNotMatch(report, /u:p|gateway\.example|8765/);
+    }
+  });
+});
+
+const REJECTED_HINT_TEXT =
+  'hint: the gateway refused the call. The orca harness needs a gateway released after ' +
+  '3.4.0 (update it, then local-decider gateway ensure); HTTP 401 or 403 means check ' +
+  "the token in the panel's Gateway token card and the gateway URL.";
