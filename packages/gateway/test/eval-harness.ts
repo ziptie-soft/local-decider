@@ -50,6 +50,7 @@ const NO_LOG: LogStore = {
   read: () => [],
   readRecent: () => [],
   iterateRecent: () => [],
+  iterateSince: () => [],
   readVerifiedPrecedent: () => [],
   prune: async () => 0,
   close: () => undefined,

@@ -45,6 +45,8 @@ export interface LogStore {
    * synchronously.
    */
   iterateRecent(maxAgeDays: number, scope?: Scope, now?: number): Iterable<LogRecord>;
+  /** Same stream with an exact start (epoch ms), for rolling windows. */
+  iterateSince(fromMs: number, scope?: Scope): Iterable<LogRecord>;
   /** Precedent evidence: keyed decisions, verified labels and configured unverified vetoes. */
   readVerifiedPrecedent(maxAgeDays: number, now?: number): LogRecord[];
   /** Chunked and cooperative; resolves to the number of decisions deleted. */

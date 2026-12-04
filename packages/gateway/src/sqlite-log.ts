@@ -199,9 +199,13 @@ export class SqliteLog implements LogStore {
    * SQL, and rows are decoded as they are consumed rather than held as arrays. Consume it
    * synchronously: it holds read statements open.
    */
-  *iterateRecent(maxAgeDays: number, scope?: Scope, now = Date.now()): Generator<LogRecord> {
+  iterateRecent(maxAgeDays: number, scope?: Scope, now = Date.now()): Generator<LogRecord> {
+    return this.iterateSince(utcDateStart(now - maxAgeDays * DAY_MS), scope);
+  }
+
+  /** `iterateRecent` with an exact start time in epoch milliseconds. */
+  *iterateSince(from: number, scope?: Scope): Generator<LogRecord> {
     this.flush();
-    const from = utcDateStart(now - maxAgeDays * DAY_MS);
     const skipped = new Set<string>();
     const filter = scope === undefined ? '' : ' AND scope = ?';
     const decisions = this.#database.prepare(
