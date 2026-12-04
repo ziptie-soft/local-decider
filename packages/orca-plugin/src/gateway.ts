@@ -1,3 +1,4 @@
+import { parsePolicyList, type PolicyRow } from './core/policy-list.ts';
 import { readControlToken } from './launcher/local-token.ts';
 import { gatewaySocketPathForEnv } from './launcher/socket-path.ts';
 /**
@@ -68,8 +69,8 @@ export interface GatewayClient {
   decide(policy: string, body: DecideBody, timeoutMs: number): Promise<DecideReply>;
   /** The gateway's `/health` (`status` is `ok`, `degraded`, `down`), or null when unreachable. */
   health(timeoutMs: number): Promise<GatewayHealth | null>;
-  /** The mode of `policy` from `GET /v1/policies`, or `unknown` on any failure. */
-  policyMode(policy: string, timeoutMs: number): Promise<PolicyMode | 'unknown'>;
+  /** The rows of `GET /v1/policies` in one request, or null when it fails. */
+  policies(timeoutMs: number): Promise<PolicyRow[] | null>;
   /** `POST /v1/policies/:id/mode`. Gateway-wide; needs the local control token. */
   setPolicyMode(policy: string, mode: PolicyMode, timeoutMs: number): Promise<ControlResult>;
   /** `POST /v1/engine/load` or `/unload`; 200 and 202 are ok. */
@@ -98,7 +99,6 @@ const DECISION_ID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 const ROUND_TRIP_MS = 300;
 const MESSAGE_CHARS = 200;
 const CONTROL_HEADER = 'x-local-decider-control';
-const POLICY_MODES: readonly string[] = ['off', 'shadow', 'act'];
 
 function baseOf(raw: string): URL | null {
   if (!URL.canParse(raw)) return null;
@@ -158,15 +158,6 @@ function asHealth(value: unknown): GatewayHealth | null {
   };
   const known = Object.entries(optional).filter(([, x]) => x !== undefined);
   return { status, ...Object.fromEntries(known) };
-}
-
-function modeIn(rows: unknown, policy: string): PolicyMode | 'unknown' {
-  if (!Array.isArray(rows)) return 'unknown';
-  const row = (rows as unknown[]).find(
-    (r) => typeof r === 'object' && r !== null && (r as Record<string, unknown>)['id'] === policy,
-  ) as Record<string, unknown> | undefined;
-  const mode = row?.['mode'];
-  return typeof mode === 'string' && POLICY_MODES.includes(mode) ? (mode as PolicyMode) : 'unknown';
 }
 
 /** The gateway's error text, with every copy of the control token and the bearer token taken out. */
@@ -278,8 +269,9 @@ export function createGatewayClient(options: ClientOptions): GatewayClient {
     async health(timeoutMs) {
       return asHealth((await call('/health', timeoutMs))?.body);
     },
-    async policyMode(policy, timeoutMs) {
-      return modeIn((await call('/v1/policies', timeoutMs))?.body, policy);
+    async policies(timeoutMs) {
+      const reply = await call('/v1/policies', timeoutMs);
+      return reply === null ? null : parsePolicyList(reply.body);
     },
     setPolicyMode(policy, mode, timeoutMs) {
       return controlCall(`/v1/policies/${encodeURIComponent(policy)}/mode`, { mode }, timeoutMs);

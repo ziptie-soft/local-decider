@@ -779,6 +779,23 @@ describe('worker launch routing', () => {
     assert.equal(rt.panelState().turnOutcomeMode, 'act');
   });
 
+  it('health check reads policies once', async () => {
+    const f = fakeOrca();
+    let reads = 0;
+    const counting: typeof fetch = async (url, init) => {
+      if ((url instanceof Request ? url.url : String(url)).endsWith('/v1/policies')) reads += 1;
+      return turnOutcomeAct(url, init);
+    };
+    const rt = activateWith(f.orca, { fetch: counting, root: root(), launch: failLaunch });
+    await settle();
+    reads = 0;
+    await rt.checkHealth();
+    assert.equal(reads, 1);
+    assert.deepEqual(rt.policies, [{ id: 'turn-outcome', mode: 'act' }]);
+    assert.equal(rt.turnOutcomeMode, 'act');
+    assert.equal(rt.gatewayMode, 'unknown');
+  });
+
   it('passes the launch when routing is off in the settings', async () => {
     const f = fakeOrca({ routing: 'off' });
     activateWith(f.orca, { fetch: routingAct, root: root(), launch: failLaunch });

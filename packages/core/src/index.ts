@@ -40,6 +40,7 @@ export {
 export { guardCommand, MAX_COMMAND_CHARS, OVERSIZE_COMMAND, type GuardHit } from './guard.ts';
 export { inputHash, rulesHash } from './hash.ts';
 export { CALL_ID } from './ids.ts';
+export { modeOf, parsePolicyList, type ListedMode, type PolicyRow } from './policy-list.ts';
 export { patchTargets } from './patch.ts';
 export {
   buildPermissionInput,
