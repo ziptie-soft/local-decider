@@ -89,6 +89,12 @@ declare module 'orca' {
     disabled?: boolean;
     onChange?: (value: string) => void;
   }): OrcaNode;
+  export function Switch(props: {
+    label: string;
+    checked?: boolean;
+    disabled?: boolean;
+    onChange?: (checked: boolean) => void;
+  }): OrcaNode;
   export function Tabs(
     props: Children & {
       label: string;
@@ -117,6 +123,8 @@ declare module 'orca' {
     onChange?: (value: string) => void;
     onSubmit?: (value: string) => void;
   }): OrcaNode;
+  /** The plugin's settings (`settings:own`): the panel writes the ones the manifest declares. */
+  export const settings: { set(key: string, value: string | number | boolean): Promise<void> };
   /** The plugin's secrets (`secrets:own`). No `get`: the panel writes the token, never reads it. */
   export const secrets: {
     set(key: string, value: string): Promise<void>;

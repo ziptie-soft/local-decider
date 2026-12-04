@@ -44,6 +44,8 @@ function state(over: Partial<PanelState> = {}): PanelState {
       preloadModel: false,
       routing: 'on',
       turnOutcome: 'on',
+      statusBar: 'problems',
+      gatewayUrl: '',
     },
     ...over,
   };

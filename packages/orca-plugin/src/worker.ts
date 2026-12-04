@@ -391,6 +391,8 @@ class Runtime {
         preloadModel: this.settings.preloadModel,
         routing: this.settings.routing,
         turnOutcome: this.settings.turnOutcome,
+        statusBar: this.settings.statusBar,
+        gatewayUrl: this.settings.defaultEndpoint ? '' : this.settings.url,
       },
     };
   }

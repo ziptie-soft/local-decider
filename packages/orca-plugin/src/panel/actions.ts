@@ -31,6 +31,9 @@ export const pickedAtom = atom<Partial<Record<DecisionPolicy, PolicyMode>>>({});
 /** The variant picked in each policy's Select, not yet applied. */
 export const variantPickedAtom = atom<Partial<Record<VariantPolicy, string>>>({});
 export const tokenDraftAtom = atom('');
+/** Text typed into a plugin setting's Input and not yet saved; null shows the saved value. */
+export const urlDraftAtom = atom<string | null>(null);
+export const timeoutDraftAtom = atom<string | null>(null);
 
 export async function ask(
   name: string,

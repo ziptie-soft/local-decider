@@ -186,10 +186,6 @@ function routingValue(state: PanelState): string {
   return mode === 'off' ? 'on (gateway routing off)' : 'on';
 }
 
-function on(flag: boolean): string {
-  return flag ? 'on' : 'off';
-}
-
 /** The end-of-turn setting, and what the gateway's `turn-outcome` mode makes of it. */
 function turnOutcomeValue(state: PanelState): string {
   if (state.settings.turnOutcome === 'off') return 'off';
@@ -199,16 +195,10 @@ function turnOutcomeValue(state: PanelState): string {
   return mode === 'off' ? 'on (gateway turn-outcome off)' : 'on';
 }
 
-/** The read-only "This plugin" rows. */
+/** The read-only rows under the plugin's settings: what the gateway does with them. */
 export function pluginRows(state: PanelState): Row[] {
   const missing = state.hooksMissing ?? 0;
   return [
-    { label: 'Mode', value: state.mode },
-    { label: 'When unsure', value: state.askAction },
-    { label: 'Decision timeout', value: `${String(state.settings.timeoutMs)} ms` },
-    { label: 'Start the gateway', value: on(state.settings.autoStart) },
-    { label: 'Install the gateway', value: on(state.settings.autoInstall) },
-    { label: 'Load the model at start-up', value: on(state.settings.preloadModel) },
     { label: 'Routing', value: routingValue(state) },
     { label: 'End of turn', value: turnOutcomeValue(state) },
     ...(missing > 0
