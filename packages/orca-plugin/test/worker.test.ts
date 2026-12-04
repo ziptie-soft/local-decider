@@ -304,8 +304,8 @@ describe('worker', () => {
       visible: true,
     });
     const report = String(await f.commands.get(STATUS_COMMAND)?.(undefined));
-    assert.match(report, /mode: guard/);
-    assert.match(report, /last decision: deny/);
+    assert.match(report, /^Gateway ok/);
+    assert.match(report, /Command risk: shadow\./);
   });
 
   it('sends one statusBar.update for two ticks with equal params', async () => {
@@ -357,7 +357,7 @@ describe('worker', () => {
     const params = update?.params as { tooltip: string } | undefined;
     assert.match(params?.tooltip ?? '', /command-risk in act/);
     const report = String(await f.commands.get(STATUS_COMMAND)?.(undefined));
-    assert.match(report, /command-risk: act/);
+    assert.match(report, /Command risk: act\./);
   });
 
   it('shows a gateway that refuses decide calls as rejected, across health polls', async () => {
@@ -370,7 +370,7 @@ describe('worker', () => {
     const last = updates.at(-1)?.params as { text: string; tone: string };
     assert.equal(last.text, 'ld: rejected');
     assert.equal(last.tone, 'warning');
-    assert.match(report, /last decision: rejected by the gateway \(HTTP 400\)/);
+    assert.match(report, /^Gateway refuses this plugin/);
     assert.match(report, /hint: the gateway refused/);
   });
 
@@ -1039,6 +1039,29 @@ describe('worker recent stats', () => {
     clock.t += 2_000;
     await rt.recent();
     assert.equal(state.urls.length, 2);
+  });
+
+  it('reports the press message without counts when the stats take over 1.5 s', async () => {
+    const g = statsGateway('3.6.0');
+    g.state.hold = new Promise(() => {});
+    const f = fakeOrca();
+    const waits: number[] = [];
+    activateWith(f.orca, {
+      fetch: g.fetch,
+      env: {},
+      launch: failLaunch,
+      root: root(),
+      after: (fn, ms) => {
+        waits.push(ms);
+        if (ms === 1500) fn();
+        return () => {};
+      },
+    });
+    await settle();
+    const report = String(await f.commands.get(STATUS_COMMAND)?.(undefined));
+    assert.ok(waits.includes(1500));
+    assert.match(report, /^Gateway ok · v3\.6\.0\n/);
+    assert.doesNotMatch(report, /decisions/);
   });
 
   it('shares one call between concurrent requests', async () => {

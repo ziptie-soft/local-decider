@@ -67,6 +67,8 @@ const HEALTH_TIMEOUT_MS = 1500;
 const POLICY = 'command-risk';
 const CONTROL_TIMEOUT_MS = 5000;
 const STATS_DAYS = 7;
+/** How long the press message waits for the 24-hour counts. */
+const STATUS_RECENT_MS = 1500;
 /** `ld.recent`: how long a fetched window is reused, and the least time between gateway calls. */
 const RECENT_TTL_MS = 60_000;
 const RECENT_MIN_GAP_MS = 5_000;
@@ -135,6 +137,26 @@ function defaultAfter(fn: () => void, ms: number): () => void {
   const handle = setTimeout(fn, ms);
   handle.unref();
   return () => clearTimeout(handle);
+}
+
+/** `rt.recent()`, or null when it takes longer than the press message waits. */
+function recentWithin(
+  rt: Runtime,
+  after: (fn: () => void, ms: number) => () => void,
+): Promise<RecentStats | null> {
+  return new Promise((resolve) => {
+    const cancel = after(() => resolve(null), STATUS_RECENT_MS);
+    rt.recent().then(
+      (recent) => {
+        cancel();
+        resolve(recent);
+      },
+      () => {
+        cancel();
+        resolve(null);
+      },
+    );
+  });
 }
 
 /**
@@ -572,7 +594,7 @@ export function activateWith(orca: OrcaWorker, options: WorkerOptions = {}): Run
     ...trackAgentTerminals(orca, rt),
     orca.commands.register(STATUS_COMMAND, async () => {
       await rt.checkHealth();
-      return statusReport(rt.state());
+      return statusReport(rt.state(), await recentWithin(rt, options.after ?? defaultAfter));
     }),
     orca.commands.register(ACT_COMMAND, () => rt.setGatewayMode('act')),
     orca.commands.register(SHADOW_COMMAND, () => rt.setGatewayMode('shadow')),

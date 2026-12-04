@@ -1,7 +1,7 @@
 /** The status bar item's text, tone and tooltip, and the `local-decider.status` command's text. */
 import type { DecideReply, GatewayHealth, PolicyMode } from './gateway.ts';
 import type { RecentStats } from './panel-protocol.ts';
-import { statCells } from './panel/popup-model.ts';
+import { modeSummary, statCells } from './panel/popup-model.ts';
 import type { GateMode, StatusBarDisplay } from './settings.ts';
 
 /**
@@ -137,28 +137,64 @@ const REJECTED_HINT =
   '3.4.0 (update it, then local-decider gateway ensure); HTTP 401 or 403 means check ' +
   "the token in the panel's Gateway token card and the gateway URL.";
 
-const SHADOW_HINT =
-  "hint: the model's verdicts are only recorded; switch with the panel or `local-decider: Enforce command-risk`.";
+const GATEWAY_TEXT: Readonly<Record<Health, string>> = {
+  ok: 'Gateway ok',
+  degraded: 'Gateway degraded',
+  down: 'Gateway down',
+  offline: 'Gateway offline',
+  rejected: 'Gateway refuses this plugin',
+  unknown: 'Checking the gateway',
+};
 
-function engineLine(gateway: GatewayHealth | undefined): string | undefined {
-  if (gateway?.engine === undefined && gateway?.model === undefined) return undefined;
-  const state = gateway.engineState === undefined ? '' : ` (${gateway.engineState})`;
-  return `engine: ${gateway.engine ?? '?'} · ${gateway.model ?? '?'}${state}`;
+const ENGINE_TEXT: Readonly<Record<string, string>> = {
+  ready: 'Ready',
+  loading: 'Loading',
+  starting: 'Loading',
+  stopped: 'Stopped',
+};
+
+/** The model's file or path name without directories or a `.gguf` suffix. */
+function shortModel(id: string): string {
+  const name = id.split(/[\\/]/).pop() ?? id;
+  return name.replace(/\.gguf$/i, '') || id;
 }
 
-/** A few lines for the status command; never includes the token. */
-export function statusReport(state: StatusState): string {
+function gatewayLine(state: StatusState): string {
+  const version = state.gateway?.version;
+  const text = GATEWAY_TEXT[state.health];
+  if (version === undefined) return text;
+  return `${text} · ${version.startsWith('v') ? version : `v${version}`}`;
+}
+
+function modelLine(gateway: GatewayHealth | undefined): string | undefined {
+  if (gateway?.model === undefined) return undefined;
+  const engine = gateway.engineState;
+  const label = engine === undefined ? 'Unknown' : (ENGINE_TEXT[engine] ?? engine);
+  return `Model: ${label} · ${shortModel(gateway.model)}`;
+}
+
+function latencyLine(gateway: GatewayHealth | undefined): string | undefined {
+  const parts = [
+    gateway?.p50Ms === undefined ? undefined : `p50 ${Math.round(gateway.p50Ms)} ms`,
+    gateway?.p95Ms === undefined ? undefined : `p95 ${Math.round(gateway.p95Ms)} ms`,
+  ].filter((part) => part !== undefined);
+  return parts.length === 0 ? undefined : `Latency: ${parts.join(' · ')}`;
+}
+
+/**
+ * The press message: gateway, model, latency, command-risk, 24-hour counts and where the
+ * settings live. Never includes the gateway URL (it may carry userinfo) or the token.
+ */
+export function statusReport(state: StatusState, recent?: RecentStats | null): string {
+  const counts = countsOf(state, recent).replace(/^ · /, '');
   const lines = [
-    `local-decider mode: ${state.mode}`,
-    `gateway: ${state.url} (${state.health})`,
-    `last decision: ${state.lastDecision ?? 'none yet'}`,
-    `command-risk: ${state.gatewayMode}`,
+    gatewayLine(state),
+    modelLine(state.gateway),
+    latencyLine(state.gateway),
+    `Command risk: ${state.gatewayMode}. ${modeSummary(state.gatewayMode)}`,
+    counts === '' ? undefined : counts,
+    state.health === 'rejected' ? REJECTED_HINT : undefined,
+    'Settings: open the local-decider panel (⚡) in the right sidebar.',
   ];
-  const engine = engineLine(state.gateway);
-  if (engine !== undefined) lines.push(engine);
-  if (state.mode !== 'off' && state.gatewayMode === 'shadow') lines.push(SHADOW_HINT);
-  if (state.health === 'rejected') lines.push(REJECTED_HINT);
-  if (state.launch !== undefined) lines.push(`last start: ${state.launch}`);
-  lines.push('panel: open the local-decider panel in the right sidebar to change the gateway.');
-  return lines.join('\n');
+  return lines.filter((line) => line !== undefined).join('\n');
 }
