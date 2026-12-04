@@ -4,7 +4,7 @@ import {
   type Mode,
   type PolicyThreshold,
 } from '@ziptie-soft/local-decider-core';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, realpathSync } from 'node:fs';
 import { totalmem } from 'node:os';
 import { join } from 'node:path';
 
@@ -223,6 +223,17 @@ export interface EngineConnectionView {
   readonly url: string;
   readonly model: string;
   readonly tokenEnv?: string;
+}
+
+/** The node binary and script running this gateway, as absolute paths; null when unknown. */
+function gatewayCli(): { node: string; script: string } | null {
+  const entry = process.argv[1];
+  if (entry === undefined) return null;
+  try {
+    return { node: process.execPath, script: realpathSync(entry) };
+  } catch {
+    return null;
+  }
 }
 
 export class EngineSwitchError extends Error {
@@ -1280,6 +1291,7 @@ export class EngineControl implements BenchmarkHost {
       connections: Object.fromEntries(
         OPENAI_LIKE_ENGINES.map((id) => [id, this.#connection(id) ?? null]),
       ),
+      cli: gatewayCli(),
       config: this.#config,
     };
   }

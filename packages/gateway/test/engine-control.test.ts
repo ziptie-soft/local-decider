@@ -5,13 +5,14 @@ import {
   existsSync,
   lstatSync,
   mkdirSync,
+  realpathSync,
   readFileSync,
   rmSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { createServer, type Server, type ServerResponse } from 'node:http';
-import { join } from 'node:path';
+import { isAbsolute, join } from 'node:path';
 import { describe, it, type Mock, type TestContext } from 'node:test';
 import { stringify } from 'yaml';
 
@@ -1560,6 +1561,14 @@ describe('EngineControl switching', () => {
 });
 
 describe('EngineControl state', () => {
+  it('config names the CLI', () => {
+    const { cli } = setup().control.describeSettings() as {
+      cli: { node: string; script: string };
+    };
+    assert.deepEqual(cli, { node: process.execPath, script: realpathSync(process.argv[1] ?? '') });
+    assert.ok(isAbsolute(cli.script));
+  });
+
   it('writes the selection, lifecycle and policy modes to config.yaml, and restores them', async () => {
     const paths = tempPaths();
     const first = setup({ paths, persist: true });
