@@ -20,6 +20,7 @@ export const PANEL_REQUESTS = {
   state: 'ld.state',
   refresh: 'ld.refresh',
   start: 'ld.start',
+  installYoung: 'ld.install-young',
   policyMode: 'ld.policy-mode',
   variant: 'ld.variant',
   engine: 'ld.engine',
@@ -369,6 +370,11 @@ export function isBenchmarkRunInput(x: unknown): x is BenchmarkRunInput {
 /** `ld.models` takes nothing, or `{force}`; anything else is refused. */
 export function isModelsInput(x: unknown): x is ModelsInput | null | undefined {
   return isRecentInput(x);
+}
+
+/** `ld.install-young` takes nothing: no input, or an empty object. */
+export function isInstallYoungInput(x: unknown): x is null | undefined | Record<string, never> {
+  return x === undefined || x === null || (isRecord(x) && Object.keys(x).length === 0);
 }
 
 /** Orca hands a request with no input to the handler as `null` or `undefined`. */

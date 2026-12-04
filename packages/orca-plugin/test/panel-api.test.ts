@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, it } from 'node:test';
 
+import type { LaunchOptions, LaunchResult } from '../src/launcher/launch.ts';
 import type { OrcaWorker } from '../src/orca-types.ts';
 import { registerPanelApi, statsRow, type PanelRuntime } from '../src/panel-api.ts';
 import { PANEL_CHANGED, PANEL_REQUESTS, type PanelState } from '../src/panel-protocol.ts';
@@ -21,7 +22,10 @@ interface Fake {
   failPosts(): void;
 }
 
-function fake(call: OrcaWorker['host']['call'] = async () => ({})): Fake {
+function fake(
+  call: OrcaWorker['host']['call'] = async () => ({}),
+  settings: Record<string, unknown> = {},
+): Fake {
   const handlers = new Map<string, Handler>();
   const posts: { event: string; payload: unknown }[] = [];
   let failing = false;
@@ -29,7 +33,7 @@ function fake(call: OrcaWorker['host']['call'] = async () => ({})): Fake {
   const orca: OrcaWorker = {
     hooks: { on: () => none },
     commands: { register: () => none },
-    settings: { get: async () => ({}), onDidChange: () => none },
+    settings: { get: async () => settings, onDidChange: () => none },
     host: { call },
     panels: {
       handle: (name, handler) => {
@@ -411,5 +415,71 @@ describe('statsRow', () => {
       errors: 0,
       busy: 0,
     });
+  });
+});
+
+async function young(settings: Record<string, unknown>): Promise<{
+  seen: LaunchOptions[];
+  ask: (input?: unknown) => Promise<unknown>;
+  release: () => void;
+}> {
+  const f = fake(async () => ({}), settings);
+  const seen: LaunchOptions[] = [];
+  let release: (() => void) | undefined;
+  const launch = async (o: LaunchOptions): Promise<LaunchResult> => {
+    seen.push(o);
+    if (o.allowYoungRelease === true) {
+      await new Promise<void>((resolve) => {
+        release = resolve;
+      });
+    }
+    return { ok: false, status: 'too-new', message: 'young' };
+  };
+  activateWith(f.orca, {
+    fetch: async () => new Response('{}', { status: 503 }),
+    root: configDir(),
+    env: {},
+    launch,
+  });
+  await settle();
+  const ask = async (input?: unknown): Promise<unknown> =>
+    f.handlers.get(PANEL_REQUESTS.installYoung)?.(input, { signal: new AbortController().signal });
+  return { seen, ask, release: () => release?.() };
+}
+
+describe('ld.install-young', () => {
+  it('installs a young release only on request', async () => {
+    const { seen, ask, release } = await young({ autoInstall: true });
+    assert.ok(seen.length > 0);
+    assert.ok(seen.every((o) => o.allowYoungRelease !== true));
+    const before = seen.length;
+    const answer = ask();
+    await settle();
+    release();
+    await answer;
+    assert.equal(seen.length, before + 1);
+    assert.equal(seen.filter((o) => o.allowYoungRelease === true).length, 1);
+  });
+
+  it('refuses without Install the gateway or for a custom URL', async () => {
+    const off = await young({});
+    const offAnswer = (await off.ask()) as { ok: boolean; message: string };
+    assert.equal(offAnswer.ok, false);
+    assert.match(offAnswer.message, /Install the gateway/);
+    const remote = await young({ autoInstall: true, gatewayUrl: 'http://gateway.lan:8765' });
+    assert.equal(((await remote.ask()) as { ok: boolean }).ok, false);
+    assert.ok(![...off.seen, ...remote.seen].some((o) => o.allowYoungRelease === true));
+  });
+
+  it('ignores a second request while one is running and rejects input', async () => {
+    const { seen, ask, release } = await young({ autoInstall: true });
+    const first = ask();
+    await settle();
+    const second = (await ask()) as { ok: boolean; message: string };
+    assert.equal(second.ok, false);
+    assert.equal(seen.filter((o) => o.allowYoungRelease === true).length, 1);
+    assert.deepEqual(await ask({ x: 1 }), { ok: false, message: 'invalid request' });
+    release();
+    await first;
   });
 });

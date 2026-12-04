@@ -234,6 +234,7 @@ class Runtime {
   gateway: GatewayHealth | undefined;
   lastDecision: string | undefined;
   launch: string | undefined;
+  youngInstalling = false;
   lastPostAt = Number.NEGATIVE_INFINITY;
   lastStatusKey: string | undefined;
   pollTicks = 0;
@@ -478,6 +479,31 @@ class Runtime {
   async startForPanel(): Promise<PanelState> {
     await this.start();
     return this.panelState();
+  }
+
+  /**
+   * `ld.install-young`: the person chose to install a release younger than 72 hours. Only for the
+   * local default endpoint with Install the gateway on, one at a time; nothing else sets the flag.
+   */
+  async installYoung(): Promise<ActionResult> {
+    if (this.youngInstalling) return { ok: false, message: 'An install is already running.' };
+    if (!this.settings.defaultEndpoint) {
+      return { ok: false, message: 'Only the local gateway can be installed from here.' };
+    }
+    if (!this.settings.autoInstall) {
+      return {
+        ok: false,
+        message:
+          'Turn on Install the gateway in Settings → Plugins → local-decider, then try again.',
+      };
+    }
+    this.youngInstalling = true;
+    try {
+      const result = await this.start(true);
+      return { ok: result.ok, message: `Gateway ${result.status}: ${result.message}` };
+    } finally {
+      this.youngInstalling = false;
+    }
   }
 
   async applyMode(input: PolicyModeInput): Promise<ActionResult> {
@@ -826,7 +852,7 @@ class Runtime {
     return this.health;
   }
 
-  async start(): Promise<LaunchResult> {
+  async start(allowYoungRelease = false): Promise<LaunchResult> {
     const launch = this.options.launch ?? launchGateway;
     const result = await launch({
       url: this.settings.url,
@@ -835,6 +861,7 @@ class Runtime {
       env: launcherEnv(this.env, this.settings),
       pinnedVersion: this.version.gateway,
       guideUrl: GUIDE_URL,
+      ...(allowYoungRelease ? { allowYoungRelease } : {}),
     });
     this.launch = `${result.status}: ${result.message}`;
     this.orca.log(`local-decider: gateway ${this.launch}`);
@@ -919,6 +946,7 @@ export function activateWith(orca: OrcaWorker, options: WorkerOptions = {}): Run
       panelState: () => rt.panelState(),
       refresh: () => rt.refresh(),
       start: () => rt.startForPanel(),
+      installYoung: () => rt.installYoung(),
       applyMode: (input) => rt.applyMode(input),
       applyVariant: (input) => rt.applyVariant(input),
       loadEngine: (input) => rt.loadEngine(input),

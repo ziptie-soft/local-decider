@@ -151,6 +151,12 @@ const offline = {
   launch: 'not-installed: no local-decider gateway found on PATH',
 };
 
+const youngReleaseState = {
+  ...offline,
+  launch: 'too-new: the pinned gateway release is younger than 72 hours',
+  settings: { ...settings, autoInstall: true },
+};
+
 const shadow = {
   ...healthy,
   gatewayMode: 'shadow',
@@ -278,6 +284,7 @@ export default defineCheck({
     ...answering(healthy, recent(412, 9, 3)),
     persisted: { plugin: { tab: 'plugin' } },
   },
+  'young release': answering(youngReleaseState, null),
   'cli missing': {
     ...answering({ ...healthy, cli: { missing: { version: '3.4.0' } } }, recent(412, 9, 3)),
     persisted: { plugin: { tab: 'plugin' } },

@@ -15,6 +15,9 @@ import {
   statsRows,
   TOKEN_RULE,
   tokenView,
+  YOUNG_RELEASE_TEXT,
+  YOUNG_RELEASE_TITLE,
+  youngRelease,
 } from '../src/panel/model.ts';
 import type { Health } from '../src/status.ts';
 
@@ -102,6 +105,16 @@ describe('panel model', () => {
     const remote = offlineStart(state({ health: 'offline', control: 'remote' }));
     assert.equal(remote.canStart, false);
     assert.match(remote.note ?? '', /started on their host/);
+  });
+
+  it('offers an install anyway after a release younger than 72 hours', () => {
+    const launch = 'too-new: the pinned gateway release is younger than 72 hours';
+    assert.equal(youngRelease(state({ health: 'offline', launch })), true);
+    assert.equal(youngRelease(state({ health: 'ok', launch })), false);
+    assert.equal(youngRelease(state({ health: 'offline', launch: 'failed: boom' })), false);
+    assert.equal(youngRelease(state({ health: 'offline' })), false);
+    assert.equal(YOUNG_RELEASE_TITLE, 'This gateway release is less than 72 hours old');
+    assert.match(YOUNG_RELEASE_TEXT, /at your own risk/);
   });
 
   it('hints at Install the gateway after a start found no gateway', () => {

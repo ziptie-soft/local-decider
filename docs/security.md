@@ -181,6 +181,13 @@ installed. The `--before` cutoff limits this to releases that existed 72 hours b
 A zero-dependency bundled gateway release is a planned follow-up. Installing by hand with
 `npm install -g` carries the same dependency risk.
 
+Override, at your own risk: when the pinned release is younger than 72 hours, the Orca panel offers
+**Install now anyway**. Only that click does it; no setting or environment variable does. The
+install is otherwise the same, but its `--before` cutoff is the release's publish time plus 10
+minutes, so dependencies are still limited to versions that existed when the gateway was released.
+The residual risk is that a bad release the 72-hour wait would have let the registry pull first is
+installed anyway.
+
 ## What it does not protect against
 
 - **Prompt injection.** The model reads attacker-controllable text. It cannot run tools, but it
