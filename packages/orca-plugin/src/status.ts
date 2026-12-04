@@ -1,7 +1,7 @@
 /** The status bar item's text, tone and tooltip, and the `local-decider.status` command's text. */
 import type { DecideReply, GatewayHealth, PolicyMode } from './gateway.ts';
 import type { RecentStats } from './panel-protocol.ts';
-import { modeSummary, statCells } from './panel/popup-model.ts';
+import { modeSummary, shortModel, statCells } from './panel/popup-model.ts';
 import type { GateMode, StatusBarDisplay } from './settings.ts';
 
 /**
@@ -153,12 +153,6 @@ const ENGINE_TEXT: Readonly<Record<string, string>> = {
   stopped: 'Stopped',
 };
 
-/** The model's file or path name without directories or a `.gguf` suffix. */
-function shortModel(id: string): string {
-  const name = id.split(/[\\/]/).pop() ?? id;
-  return name.replace(/\.gguf$/i, '') || id;
-}
-
 function gatewayLine(state: StatusState): string {
   const version = state.gateway?.version;
   const text = GATEWAY_TEXT[state.health];
@@ -194,6 +188,9 @@ export function statusReport(state: StatusState, recent?: RecentStats | null): s
     `Command risk: ${state.gatewayMode}. ${modeSummary(state.gatewayMode)}`,
     counts === '' ? undefined : counts,
     state.health === 'rejected' ? REJECTED_HINT : undefined,
+    state.launch !== undefined && (state.health === 'down' || state.health === 'offline')
+      ? `Last start: ${state.launch}`
+      : undefined,
     'Settings: open the local-decider panel (⚡) in the right sidebar.',
   ];
   return lines.filter((line) => line !== undefined).join('\n');

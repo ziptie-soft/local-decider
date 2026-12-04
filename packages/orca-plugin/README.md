@@ -270,7 +270,8 @@ Commands, also in the command palette:
 
 - **local-decider: Show status** lists the gateway health and version, the model and its state,
   latency (p50 and p95), the `command-risk` mode with a one-line summary, the 24-hour decision
-  counts, and where the settings live.
+  counts, and where the settings live. While the gateway is down or offline it also shows the
+  last start message.
 - **local-decider: Start the gateway** starts an installed gateway. Messages go to
   `orca plugin logs`.
 - **local-decider: Enforce command-risk (act)** and **local-decider: Record command-risk only

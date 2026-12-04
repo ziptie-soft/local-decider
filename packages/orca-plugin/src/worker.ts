@@ -71,6 +71,13 @@ const STATS_DAYS = 7;
 const STATUS_RECENT_MS = 1500;
 /** `ld.recent`: how long a fetched window is reused, and the least time between gateway calls. */
 const RECENT_TTL_MS = 60_000;
+const EMPTY_STATS: CommandRiskStats = {
+  decisions: 0,
+  enforced: 0,
+  actions: {},
+  errors: 0,
+  busy: 0,
+};
 const RECENT_MIN_GAP_MS = 5_000;
 /** The first gateway whose `/v1/stats` takes `hours` for a rolling window. */
 const HOURS_SINCE = '3.6.0';
@@ -422,11 +429,16 @@ class Runtime {
   }
 
   private async fetchRecent(now: number): Promise<RecentStats | null> {
-    const stats = statsRow(await this.client.stats(1, CONTROL_TIMEOUT_MS, 24));
-    if (stats === null) return this.recentCache ?? null;
-    const window = atLeast(this.gateway?.version, HOURS_SINCE) ? 'last-24h' : 'since-yesterday';
-    this.recentCache = { stats, window, fetchedAt: now };
-    return this.recentCache;
+    const rows = await this.client.stats(1, CONTROL_TIMEOUT_MS, 24);
+    if (rows === null) return this.recentCache ?? null;
+    // the gateway sends no command-risk row for a window without records: that is zero, not a failure
+    const stats = statsRow(rows) ?? EMPTY_STATS;
+    if (this.gateway?.version === undefined) await this.checkHealth();
+    const version = this.gateway?.version;
+    const window = atLeast(version, HOURS_SINCE) ? 'last-24h' : 'since-yesterday';
+    const result: RecentStats = { stats, window, fetchedAt: now };
+    if (version !== undefined) this.recentCache = result;
+    return result;
   }
 
   /** Post the latest state now, or once the interval since the last post has passed. */
@@ -484,7 +496,9 @@ class Runtime {
     const refresh = this.pollTicks++ % RECENT_EVERY_TICKS === 0;
     await this.checkHealth();
     if (!refresh) return;
-    await this.recent();
+    if (this.settings.mode !== 'off' && this.health !== 'down' && this.health !== 'offline') {
+      await this.recent();
+    }
     this.showStatus();
   }
 
@@ -623,7 +637,7 @@ export function activateWith(orca: OrcaWorker, options: WorkerOptions = {}): Run
     orca.log(`local-decider: start-up check failed: ${String(error)}`);
   });
   timer = setInterval(() => {
-    void rt.poll();
+    void rt.poll().catch(() => {});
   }, POLL_MS);
   timer.unref();
   return rt;

@@ -20,6 +20,7 @@ import type {
   ToolBeforeEvent,
   ToolBeforeResult,
 } from '../src/orca-types.ts';
+import { recentEmpty } from '../src/panel/popup-model.ts';
 import { parseSettings } from '../src/settings.ts';
 import {
   ACT_COMMAND,
@@ -986,13 +987,19 @@ describe('worker recent stats', () => {
 
   /** A gateway that counts `/v1/stats` calls; `down` makes them fail. */
   function statsGateway(version: string | undefined): {
-    state: { urls: string[]; down: boolean; hold: Promise<void> | undefined };
+    state: {
+      urls: string[];
+      down: boolean;
+      hold: Promise<void> | undefined;
+      rows: unknown[];
+    };
     fetch: typeof fetch;
   } {
     const state = {
       urls: [] as string[],
       down: false,
       hold: undefined as Promise<void> | undefined,
+      rows: [ROW] as unknown[],
     };
     const f: typeof fetch = async (url) => {
       const path = url instanceof Request ? url.url : url.toString();
@@ -1000,7 +1007,7 @@ describe('worker recent stats', () => {
         state.urls.push(path);
         await state.hold;
         if (state.down) throw new Error('ECONNREFUSED');
-        return new Response(JSON.stringify([ROW]));
+        return new Response(JSON.stringify(state.rows));
       }
       if (path.endsWith('/health')) {
         return new Response(JSON.stringify({ status: 'ok', ...(version ? { version } : {}) }));
@@ -1094,6 +1101,74 @@ describe('worker recent stats', () => {
     state.down = true;
     clock.t += 70_000;
     assert.deepEqual(await rt.recent(), first);
+  });
+
+  it('treats an empty window as zero decisions, not a failure', async () => {
+    const { rt, clock, state } = await runtime('3.6.0');
+    state.rows = [];
+    const empty = await rt.recent();
+    assert.deepEqual(empty?.stats, { decisions: 0, enforced: 0, actions: {}, errors: 0, busy: 0 });
+    assert.equal(empty?.window, 'last-24h');
+    assert.equal(recentEmpty(empty ?? null), 'No decisions in the last 24 hours.');
+    state.rows = [ROW];
+    clock.t += 70_000;
+    assert.equal((await rt.recent())?.stats.decisions, 4);
+    state.rows = [];
+    clock.t += 70_000;
+    assert.equal((await rt.recent())?.stats.decisions, 0);
+  });
+
+  it('keeps the cached value when the stats call fails', async () => {
+    const { rt, clock, state } = await runtime('3.6.0');
+    const first = await rt.recent();
+    state.down = true;
+    clock.t += 70_000;
+    assert.deepEqual(await rt.recent(), first);
+  });
+
+  it('does not cache a result while the gateway version is unknown', async () => {
+    const { rt, clock, state } = await runtime(undefined);
+    await rt.recent();
+    clock.t += 10_000;
+    await rt.recent();
+    assert.equal(state.urls.length, 2);
+  });
+
+  it('does not pin since-yesterday before the first health result', async () => {
+    const clock = { t: 1_000_000 };
+    const g = statsGateway('3.6.0');
+    const slow: typeof fetch = async (url, init) => {
+      const path = url instanceof Request ? url.url : url.toString();
+      if (path.endsWith('/health') && g.state.urls.length === 0) throw new Error('ECONNREFUSED');
+      return g.fetch(url, init);
+    };
+    const rt = activateWith(fakeOrca().orca, {
+      fetch: slow,
+      env: {},
+      launch: failLaunch,
+      root: root(),
+      now: () => clock.t,
+    });
+    await settle();
+    const first = await rt.recent();
+    assert.equal(first?.window, 'last-24h');
+    clock.t += 10_000;
+    assert.equal((await rt.recent())?.window, 'last-24h');
+  });
+
+  it('does not ask for stats on the poll tick while the mode is off', async () => {
+    const g = statsGateway('3.6.0');
+    const f = fakeOrca();
+    f.settings['mode'] = 'off';
+    const rt = activateWith(f.orca, {
+      fetch: g.fetch,
+      env: {},
+      launch: failLaunch,
+      root: root(),
+    });
+    await settle();
+    for (let i = 0; i < 5; i++) await rt.poll();
+    assert.equal(g.state.urls.length, 0);
   });
 
   it('names the window by the gateway version', async () => {

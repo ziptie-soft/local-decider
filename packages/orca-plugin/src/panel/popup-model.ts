@@ -46,3 +46,9 @@ export function recentEmpty(recent: RecentStats | null): string | undefined {
     ? 'No decisions in the last 24 hours.'
     : 'No decisions since yesterday.';
 }
+
+/** The model's file or path name without directories or a `.gguf` suffix. */
+export function shortModel(id: string): string {
+  const name = id.split(/[\\/]/).pop() ?? id;
+  return name.replace(/\.gguf$/i, '') || id;
+}
