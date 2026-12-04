@@ -1,5 +1,16 @@
 # Changelog
 
+## [3.4.0](https://github.com/ziptie-soft/local-decider/compare/core-v3.3.0...core-v3.4.0) (2026-12-04)
+
+
+### Features
+
+* **core:** share routing preset validation and read Orca presets ([f46c132](https://github.com/ziptie-soft/local-decider/commit/f46c13267a24b484e86b0de2152f3d803e7dd5b7))
+* **orca-plugin:** choose the command-risk and routing variants ([a116dc7](https://github.com/ziptie-soft/local-decider/commit/a116dc72041a8aa23ae9c143e70e29a214e84712))
+* **orca-plugin:** give a decision its own model ([8ce78ba](https://github.com/ziptie-soft/local-decider/commit/8ce78ba1735b6c1c91695408633bd5325610c5b6))
+* **orca-plugin:** read and run benchmarks ([4b2ac0c](https://github.com/ziptie-soft/local-decider/commit/4b2ac0c6fd8198ae9ae2651e7da158e31ce44f24))
+* **orca-plugin:** read the gateway's models ([a290f4b](https://github.com/ziptie-soft/local-decider/commit/a290f4b4dc016f7d584f0587e3f1508587c14322))
+
 ## [3.3.0](https://github.com/ziptie-soft/local-decider/compare/core-v3.2.0...core-v3.3.0) (2026-12-02)
 
 

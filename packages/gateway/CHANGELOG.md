@@ -1,5 +1,22 @@
 # Changelog
 
+## [3.6.0](https://github.com/ziptie-soft/local-decider/compare/local-decider-v3.5.0...local-decider-v3.6.0) (2026-12-04)
+
+
+### Features
+
+* **core:** share routing preset validation and read Orca presets ([f46c132](https://github.com/ziptie-soft/local-decider/commit/f46c13267a24b484e86b0de2152f3d803e7dd5b7))
+* **gateway:** accept a rolling hours window on GET /v1/stats ([355c1c6](https://github.com/ziptie-soft/local-decider/commit/355c1c657f89c76e89e08d95efd8f0af973c9aa2))
+* **gateway:** parse a rolling hours window in the stats job ([403c5fa](https://github.com/ziptie-soft/local-decider/commit/403c5faf4d8c7dee83ce9c065337d9ff46adc14a))
+* **gateway:** report its own CLI in GET /v1/config ([c6953c3](https://github.com/ziptie-soft/local-decider/commit/c6953c3c1f209dea06a747536658f44570eaff4f))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @ziptie-soft/local-decider-core bumped to 3.4.0
+
 ## [3.5.0](https://github.com/ziptie-soft/local-decider/compare/local-decider-v3.4.0...local-decider-v3.5.0) (2026-12-02)
 
 
