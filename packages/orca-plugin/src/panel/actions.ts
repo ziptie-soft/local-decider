@@ -1,0 +1,67 @@
+/**
+ * State and request helpers shared by the panel and its tabs. The panel never calls `fetch`: every
+ * gateway call goes through `plugin.request`.
+ */
+import { atom, plugin, read, set } from 'orca';
+
+import type { PolicyMode } from '../gateway.ts';
+import {
+  PANEL_REQUESTS,
+  isRecentStats,
+  type ActionResult,
+  type CommandRiskStats,
+  type PanelState,
+  type RecentStats,
+} from '../panel-protocol.ts';
+
+export const GUIDE_URL =
+  'https://github.com/ziptie-soft/local-decider/blob/master/packages/orca-plugin/README.md';
+const START_TIMEOUT_MS = 60_000;
+
+export const tabAtom = atom('tab', 'overview', { persist: 'plugin' });
+export const stateAtom = atom<PanelState | null>(null);
+export const busyAtom = atom<string | null>(null);
+export const noticeAtom = atom<ActionResult | null>(null);
+export const statsAtom = atom<CommandRiskStats | null>(null);
+export const recentAtom = atom<RecentStats | null>(null);
+export const pickedAtom = atom<PolicyMode | null>(null);
+export const tokenDraftAtom = atom('');
+
+export async function ask(
+  name: string,
+  input?: Record<string, string | boolean>,
+): Promise<unknown> {
+  return plugin.request(name, input, { timeoutMs: START_TIMEOUT_MS });
+}
+
+/** Run one request with the buttons disabled; a failure becomes the notice. */
+export async function run(label: string, action: () => Promise<void>): Promise<void> {
+  if (read(busyAtom) !== null) return;
+  set(busyAtom, label);
+  try {
+    await action();
+  } catch (error) {
+    set(noticeAtom, { ok: false, message: String(error) });
+  } finally {
+    set(busyAtom, null);
+  }
+}
+
+export async function refreshState(name: string): Promise<void> {
+  set(stateAtom, (await ask(name)) as PanelState);
+}
+
+export async function act(name: string, input: Record<string, string>): Promise<void> {
+  set(noticeAtom, (await ask(name, input)) as ActionResult);
+  await refreshState(PANEL_REQUESTS.state);
+}
+
+/** The 24-hour counts; a failure leaves the last value, and the worker caches the window. */
+export async function loadRecent(force: boolean): Promise<void> {
+  try {
+    const answer = await ask(PANEL_REQUESTS.recent, force ? { force: true } : {});
+    set(recentAtom, isRecentStats(answer) ? answer : null);
+  } catch {
+    // keep the last counts; the next refresh retries
+  }
+}
