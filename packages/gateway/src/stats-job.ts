@@ -67,9 +67,14 @@ export function parseDays(
 }
 
 /** `?hours=`: an integer from 1 to 168; absent means no rolling window. */
-export function parseHours(raw: string | null | undefined): number | undefined {
-  if (raw === null || raw === undefined) return undefined;
+export function parseHours(
+  raw: string | null | undefined,
+): { readonly hours: number | undefined } | { readonly error: string } {
+  if (raw === null || raw === undefined) {
+    return { hours: undefined };
+  }
   const hours = /^\d{1,6}$/.test(raw) ? Number(raw) : Number.NaN;
-  if (hours >= 1 && hours <= 168) return hours;
-  throw new Error('hours must be an integer from 1 to 168');
+  return hours >= 1 && hours <= 168
+    ? { hours }
+    : { error: 'hours must be an integer from 1 to 168' };
 }

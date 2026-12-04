@@ -24,16 +24,16 @@ function total(job: { days: number; hours?: number }, ids: [string, number][]): 
 
 describe('parseHours', () => {
   it('accepts 1..168 and absent', () => {
-    assert.equal(parseHours('1'), 1);
-    assert.equal(parseHours('24'), 24);
-    assert.equal(parseHours('168'), 168);
-    assert.equal(parseHours(undefined), undefined);
-    assert.equal(parseHours(null), undefined);
+    assert.deepEqual(parseHours('1'), { hours: 1 });
+    assert.deepEqual(parseHours('24'), { hours: 24 });
+    assert.deepEqual(parseHours('168'), { hours: 168 });
+    assert.deepEqual(parseHours(undefined), { hours: undefined });
+    assert.deepEqual(parseHours(null), { hours: undefined });
   });
 
   it('rejects everything else', () => {
     for (const bad of ['0', '169', '1.5', 'x', '-1', '']) {
-      assert.throws(() => parseHours(bad), /hours must be an integer from 1 to 168/, bad);
+      assert.deepEqual(parseHours(bad), { error: 'hours must be an integer from 1 to 168' }, bad);
     }
   });
 });

@@ -64,7 +64,7 @@ export class StatsService {
     if (paths === undefined) {
       return Promise.resolve().then(() => runStats(this.#options.log, job));
     }
-    const key = `${String(job.days)}:${job.scope ?? ''}`;
+    const key = `${String(job.days)}:${String(job.hours ?? '')}:${job.scope ?? ''}`;
     const existing = this.#shared.get(key);
     if (existing !== undefined) {
       return existing;

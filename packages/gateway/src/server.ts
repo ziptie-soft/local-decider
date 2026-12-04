@@ -45,7 +45,7 @@ import { reviewResponse } from './review-api.ts';
 import { withConfiguredRoutes, withRoute } from './routing.ts';
 import type { Pricing } from './savings.ts';
 import { settingsHandler } from './settings-routes.ts';
-import { parseDays } from './stats-job.ts';
+import { parseDays, parseHours } from './stats-job.ts';
 import { StatsFailedError, StatsService, StatsTimeoutError } from './stats-service.ts';
 import { GATEWAY_VERSION } from './version.ts';
 
@@ -673,7 +673,7 @@ const decideRoute = /^\/v1\/decide\/([a-z][a-z0-9_-]{0,63})$/;
 /** Retention bound for `days` when no live settings are wired (the config default). */
 const DEFAULT_RETAIN_DAYS = 365;
 
-/** `GET /v1/stats[?days=30][&scope=claude-auto]`. */
+/** `GET /v1/stats[?days=30|hours=24][&scope=claude-auto]`; `hours` wins over `days`. */
 const statsHandler: Handler = async (req, res, options) => {
   const { decider, log, pricing, settings } = options;
   const params = new URL(req.url ?? '/', 'http://localhost').searchParams;
@@ -681,9 +681,14 @@ const statsHandler: Handler = async (req, res, options) => {
   if ('error' in window) {
     throw new HttpError(400, window.error);
   }
+  const rolling = parseHours(params.get('hours'));
+  if ('error' in rolling) {
+    throw new HttpError(400, rolling.error);
+  }
   const service = options.stats ?? new StatsService({ log });
   const result = await service.compute({
     days: window.days,
+    hours: rolling.hours,
     scope: parseScope(params.get('scope')),
     pricing: settings?.().pricing ?? pricing,
     policies: decider.policies,
