@@ -2,6 +2,7 @@
  * What the local-decider panel and the worker say to each other (`plugin.request`, `orca.panels`).
  * Plain types and guards only, so the panel can import it. A token value never appears here; at most where one comes from.
  */
+import type { EngineSummary } from './core/engine-summary.ts';
 import type { GatewayHealth, PolicyMode } from './gateway.ts';
 import type {
   AskAction,
@@ -19,6 +20,7 @@ export const PANEL_REQUESTS = {
   policyMode: 'ld.policy-mode',
   variant: 'ld.variant',
   engine: 'ld.engine',
+  models: 'ld.models',
   stats: 'ld.stats',
   recent: 'ld.recent',
   token: 'ld.token',
@@ -160,6 +162,19 @@ export interface VariantInput {
   readonly variant: string;
 }
 
+/** The gateway's models, engines and downloads, as `GET /v1/engines` reports them. */
+export type ModelsView = EngineSummary;
+
+/** `ld.models` input: `force` skips the worker's short cache. */
+export interface ModelsInput {
+  readonly force?: boolean;
+}
+
+/** An `ld.models` answer when the view cannot be read: why, in words for the panel. */
+export interface Unavailable {
+  readonly unavailable: string;
+}
+
 export interface EngineInput {
   readonly action: 'load' | 'unload';
 }
@@ -189,6 +204,11 @@ export function isVariantInput(x: unknown): x is VariantInput {
 
 export function isEngineInput(x: unknown): x is EngineInput {
   return isRecord(x) && (x['action'] === 'load' || x['action'] === 'unload');
+}
+
+/** `ld.models` takes nothing, or `{force}`; anything else is refused. */
+export function isModelsInput(x: unknown): x is ModelsInput | null | undefined {
+  return isRecentInput(x);
 }
 
 /** Orca hands a request with no input to the handler as `null` or `undefined`. */

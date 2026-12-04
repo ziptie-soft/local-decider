@@ -3,6 +3,7 @@ import { describe, it } from 'node:test';
 
 import {
   isPolicyModeInput,
+  isModelsInput,
   isRecentInput,
   isRecentStats,
   isVariantInput,
@@ -84,5 +85,12 @@ describe('isVariantInput', () => {
     ]) {
       assert.equal(isVariantInput(x), false);
     }
+  });
+});
+
+describe('isModelsInput', () => {
+  it('takes nothing or force, and refuses the rest', () => {
+    for (const x of [undefined, null, {}, { force: true }]) assert.equal(isModelsInput(x), true);
+    for (const x of [{ force: 1 }, { extra: 1 }, 'x', []]) assert.equal(isModelsInput(x), false);
   });
 });

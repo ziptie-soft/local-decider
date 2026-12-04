@@ -1213,3 +1213,55 @@ describe('worker recent stats', () => {
     assert.deepEqual(seen, ['since-yesterday', 'last-24h', 'last-24h', 'since-yesterday']);
   });
 });
+
+function enginesGateway(reads: string[]): typeof fetch {
+  return async (url, init) => {
+    const path = url instanceof Request ? url.url : String(url);
+    if (path.endsWith('/v1/engines')) {
+      reads.push(new Headers(init?.headers).get('x-local-decider-control') ?? '');
+      return new Response(
+        JSON.stringify({ models: [{ engine: 'e', id: 'm', label: 'M' }], switchable: true }),
+      );
+    }
+    return answering()(url);
+  };
+}
+
+describe('worker models', () => {
+  it('models cached for 10 s, force refetches', async () => {
+    const clock = { t: 1_000_000 };
+    const reads: string[] = [];
+    const rt = activateWith(fakeOrca().orca, {
+      fetch: enginesGateway(reads),
+      root: root(),
+      launch: failLaunch,
+      now: () => clock.t,
+      env: { LOCAL_DECIDER_CONFIG_DIR: withToken() },
+    });
+    await settle();
+    const first = await rt.models();
+    assert.deepEqual('models' in first ? first.models.map((m) => m.id) : [], ['m']);
+    clock.t += 9_000;
+    await rt.models();
+    assert.equal(reads.length, 1);
+    await rt.models(true);
+    assert.equal(reads.length, 2);
+    clock.t += 11_000;
+    await rt.models();
+    assert.equal(reads.length, 3);
+  });
+
+  it('models answers unavailable without control, and asks the gateway nothing', async () => {
+    const reads: string[] = [];
+    const rt = activateWith(fakeOrca().orca, {
+      fetch: enginesGateway(reads),
+      root: root(),
+      launch: failLaunch,
+      env: { LOCAL_DECIDER_CONFIG_DIR: mkdtempSync(join(tmpdir(), 'orca-plugin-none-')) },
+    });
+    await settle();
+    const view = await rt.models();
+    assert.ok('unavailable' in view && /control token/.test(view.unavailable));
+    assert.equal(reads.length, 0);
+  });
+});

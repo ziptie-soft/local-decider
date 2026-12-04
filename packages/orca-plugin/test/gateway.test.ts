@@ -227,6 +227,22 @@ describe('gateway client reads and control', () => {
     assert.equal(await reqs[0]?.text(), '{"mode":"act"}');
   });
 
+  it('controlGet sends the control header only to a local gateway', async () => {
+    const local = recording(200, { models: [] });
+    const ok = await controlClient('http://127.0.0.1:8765', local.f).controlGet('/v1/engines', 100);
+    assert.deepEqual(ok, { ok: true, body: { models: [] } });
+    assert.equal(local.reqs[0]?.method, 'GET');
+    assert.equal(local.reqs[0]?.url, 'http://127.0.0.1:8765/v1/engines');
+    assert.equal(local.reqs[0]?.headers.get('x-local-decider-control'), TOKEN);
+    const remote = recording(200, {});
+    const refused = await controlClient('https://gw.example', remote.f).controlGet(
+      '/v1/engines',
+      100,
+    );
+    assert.deepEqual(refused, { ok: false, message: 'needs a local gateway' });
+    assert.equal(remote.reqs.length, 0);
+  });
+
   it('never puts the control token in an error message', async () => {
     const { f } = recording(403, { error: `bad token ${TOKEN} and again ${TOKEN}` });
     const gw = controlClient('http://127.0.0.1:8765', f);

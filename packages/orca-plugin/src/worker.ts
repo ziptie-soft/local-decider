@@ -8,6 +8,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { createAgentTerminals, type AgentTerminals } from './agent-terminals.ts';
+import { parseEngineSummary } from './core/engine-summary.ts';
 import { modeOf, type PolicyRow } from './core/policy-list.ts';
 import { createGate, type Gate } from './gate.ts';
 import { readGatewayToken, tokenFromEnv, type GatewayToken } from './gateway-token.ts';
@@ -40,12 +41,15 @@ import {
   type ActionResult,
   type CommandRiskStats,
   type EngineInput,
+  type ModelsView,
+  type Unavailable,
   type PanelState,
   type RecentStats,
   type PolicyModeInput,
   type VariantInput,
   type TokenState,
 } from './panel-protocol.ts';
+import { controlReason } from './panel/model.ts';
 import { createRouter, ROUTING_POLICY, type Router } from './routing.ts';
 import { createSendGuard, type SendGuard } from './send-guard.ts';
 import { DEFAULT_SETTINGS, parseSettings, type Settings } from './settings.ts';
@@ -84,6 +88,10 @@ const EMPTY_STATS: CommandRiskStats = {
   busy: 0,
 };
 const RECENT_MIN_GAP_MS = 5_000;
+/** `ld.models`: how long a read of `GET /v1/engines` is reused, and while a download runs. */
+const MODELS_TTL_MS = 10_000;
+const MODELS_DOWNLOAD_TTL_MS = 2_000;
+const MODELS_TIMEOUT_MS = 3_000;
 /** The first gateway whose `/v1/stats` takes `hours` for a rolling window. */
 const HOURS_SINCE = '3.6.0';
 
@@ -203,6 +211,7 @@ class Runtime {
   recentCache: RecentStats | undefined;
   recentCalledAt = Number.NEGATIVE_INFINITY;
   recentFlight: Promise<RecentStats | null> | undefined;
+  modelsCache: { readonly view: ModelsView; readonly at: number } | undefined;
   postTimer: (() => void) | undefined;
   disposed = false;
   client: GatewayClient;
@@ -449,6 +458,24 @@ class Runtime {
       : { ok: false, message: result.message };
   }
 
+  /** `ld.models`: the gateway's models, cached for 10 s (2 s while a download runs). */
+  async models(force = false): Promise<ModelsView | Unavailable> {
+    const control = this.client.control();
+    const reason = controlReason(control);
+    if (reason !== undefined) return { unavailable: reason };
+    const now = (this.options.now ?? Date.now)();
+    const cached = this.modelsCache;
+    if (!force && cached !== undefined) {
+      const running = cached.view.downloads.some((d) => d.state === 'running');
+      if (now - cached.at < (running ? MODELS_DOWNLOAD_TTL_MS : MODELS_TTL_MS)) return cached.view;
+    }
+    const reply = await this.client.controlGet('/v1/engines', MODELS_TIMEOUT_MS);
+    if (!reply.ok) return { unavailable: reply.message };
+    const view = parseEngineSummary(reply.body);
+    this.modelsCache = { view, at: now };
+    return view;
+  }
+
   async stats(): Promise<CommandRiskStats | null> {
     return statsRow(await this.client.stats(STATS_DAYS, CONTROL_TIMEOUT_MS));
   }
@@ -665,6 +692,7 @@ export function activateWith(orca: OrcaWorker, options: WorkerOptions = {}): Run
       applyMode: (input) => rt.applyMode(input),
       applyVariant: (input) => rt.applyVariant(input),
       loadEngine: (input) => rt.loadEngine(input),
+      models: (force) => rt.models(force),
       token: () => rt.reloadToken(),
       stats: () => rt.stats(),
       recent: (force) => rt.recent(force),
