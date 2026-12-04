@@ -125,7 +125,8 @@ performance`), measured directly against FLM's `/v1/systemone`.
   d3:nano and about 600 ms on d3:mini.
 - An opt-in integration run (`LOCAL_DECIDER_IT_ENGINE_URL`) of six cases (turn outcome done and
   needs_input, command risk dangerous and safe, permission allow and deny) was seen to pass on
-  d3:mini, with `cat README.md` at p(allow) = 0.97 against 0.93 on the 2B. No fixture backs
+  d3:mini, every case correct at p ≥ 0.91, with `cat README.md` at p(allow) = 0.97 against 0.93
+  on the 2B. No fixture backs
   those numbers. For measured rates see the fixture eval
   ([policies.md](policies.md#fixtures-and-the-ci-gate)).
 - d3:mini is the recommended FastFlowLM model and d3:nano the fast one.

@@ -36,6 +36,14 @@ npm install --global @ziptie-soft/local-decider
 local-decider --help
 ```
 
+**`local-decider: command not found`?** Node version managers (mise, nvm, fnm, asdf, Volta) keep
+global packages per Node version, and the command lands in `$(npm prefix -g)/bin`, which may not
+be on your `PATH`. With mise, run `mise reshim`. Otherwise add that directory to `PATH` (in fish:
+`fish_add_path (npm prefix -g)/bin`), or install under the Node version your shell uses by
+default. The gateway service pins the node that ran `gateway start`, so after removing that Node
+version run `gateway start` again. The Paseo plugin also finds the CLI through
+`LOCAL_DECIDER_BIN`.
+
 To run the latest code instead, build from a checkout (`mise install` provides Node, pnpm and uv):
 
 ```sh
