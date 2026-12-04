@@ -1230,6 +1230,24 @@ function enginesGateway(reads: string[], posts: string[] = []): typeof fetch {
       posts.push(`${path.split('/v1')[1]} ${typeof init.body === 'string' ? init.body : ''}`);
       return new Response('{}');
     }
+    if (path.endsWith('/v1/config')) {
+      reads.push(new Headers(init?.headers).get('x-local-decider-control') ?? '');
+      return new Response(
+        JSON.stringify({
+          config: {
+            routing: {
+              presets: {
+                orca: {
+                  fast: { model: 'claude/haiku', models: ['codex/gpt-6.1'], thinking: 'low' },
+                  many: { model: 'claude/a', models: ['claude/b'] },
+                },
+                paseo: { other: { model: 'x/y' } },
+              },
+            },
+          },
+        }),
+      );
+    }
     if (path.endsWith('/v1/engines')) {
       reads.push(new Headers(init?.headers).get('x-local-decider-control') ?? '');
       return new Response(
@@ -1245,6 +1263,45 @@ function enginesGateway(reads: string[], posts: string[] = []): typeof fetch {
     return answering()(url);
   };
 }
+
+describe('worker presets', () => {
+  it('keeps only presets.orca', async () => {
+    const reads: string[] = [];
+    const rt = activateWith(fakeOrca().orca, {
+      fetch: enginesGateway(reads),
+      root: root(),
+      launch: failLaunch,
+      env: { LOCAL_DECIDER_CONFIG_DIR: withToken() },
+    });
+    await settle();
+    const view = await rt.presets();
+    assert.deepEqual(view, {
+      presets: [
+        {
+          preset: 'fast',
+          claude: 'claude/haiku',
+          codex: 'codex/gpt-6.1',
+          thinking: 'low',
+          editable: true,
+        },
+        { preset: 'many', claude: 'claude/a', editable: false },
+      ],
+    });
+  });
+
+  it('presets answers unavailable without control', async () => {
+    const reads: string[] = [];
+    const rt = activateWith(fakeOrca().orca, {
+      fetch: enginesGateway(reads),
+      root: root(),
+      launch: failLaunch,
+      env: { LOCAL_DECIDER_CONFIG_DIR: mkdtempSync(join(tmpdir(), 'orca-plugin-none-')) },
+    });
+    await settle();
+    assert.ok('unavailable' in (await rt.presets()));
+    assert.equal(reads.length, 0);
+  });
+});
 
 describe('worker models', () => {
   it('models cached for 10 s, force refetches', async () => {

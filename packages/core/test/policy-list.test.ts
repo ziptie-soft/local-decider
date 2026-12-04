@@ -101,3 +101,10 @@ describe('modeOf', () => {
     assert.equal(modeOf(rows, 'turn-outcome'), 'unknown');
   });
 });
+
+describe('parsePolicyList routes', () => {
+  it('keeps the string routes of a row', () => {
+    const [row] = parsePolicyList([{ id: 'routing', mode: 'act', routes: ['fast', 3, 'deep'] }]);
+    assert.deepEqual(row?.routes, ['fast', 'deep']);
+  });
+});

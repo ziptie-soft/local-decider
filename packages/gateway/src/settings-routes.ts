@@ -2,7 +2,12 @@
  * Settings routes over config.yaml: read it, reload it after an outside edit, map routing
  * presets per harness, and fetch the prompt that has an agent write a policy variant.
  */
-import { HARNESSES } from '@ziptie-soft/local-decider-core';
+import {
+  HARNESSES,
+  MAX_PRESET_MODELS,
+  PRESET_ID,
+  PRESET_TEXT_LIMITS,
+} from '@ziptie-soft/local-decider-core';
 
 import type { PresetTarget } from './config.ts';
 import type { Decider } from './decider.ts';
@@ -16,7 +21,6 @@ type SettingsHandler = (
   decider: Decider,
 ) => Promise<[number, unknown]>;
 
-const PRESET = /^[a-z0-9][a-z0-9_.-]{0,63}$/;
 const promptRoute = /^\/v1\/policies\/([a-z][a-z0-9_-]{0,63})\/prompt$/;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -29,27 +33,23 @@ interface PresetUpdate {
   readonly target: PresetTarget | null;
 }
 
-const LIMITS = { model: 300, mode: 200, thinking: 100, profile: 200 } as const;
-
 /** An optional non-empty string field of at most `max` characters; '' and null count as unset. */
 function optionalText(
   record: Record<string, unknown>,
-  key: keyof typeof LIMITS,
+  key: keyof typeof PRESET_TEXT_LIMITS,
 ): string | undefined {
   const value = record[key];
   if (value === undefined || value === null || value === '') {
     return undefined;
   }
-  if (typeof value !== 'string' || value.length > LIMITS[key]) {
+  if (typeof value !== 'string' || value.length > PRESET_TEXT_LIMITS[key]) {
     throw new EngineSwitchError(
       400,
-      `${key} must be a string of at most ${String(LIMITS[key])} characters`,
+      `${key} must be a string of at most ${String(PRESET_TEXT_LIMITS[key])} characters`,
     );
   }
   return value;
 }
-
-const MAX_MODELS = 8;
 
 /** Orca only: up to 8 further `<agent>/<model>` strings; null, undefined and [] count as unset. */
 function optionalModels(record: Record<string, unknown>, harness: string): string[] | undefined {
@@ -62,12 +62,14 @@ function optionalModels(record: Record<string, unknown>, harness: string): strin
   }
   if (
     !Array.isArray(value) ||
-    value.length > MAX_MODELS ||
-    !value.every((m) => typeof m === 'string' && m.length >= 1 && m.length <= LIMITS.model)
+    value.length > MAX_PRESET_MODELS ||
+    !value.every(
+      (m) => typeof m === 'string' && m.length >= 1 && m.length <= PRESET_TEXT_LIMITS.model,
+    )
   ) {
     throw new EngineSwitchError(
       400,
-      `models must be at most ${String(MAX_MODELS)} strings of 1 to ${String(LIMITS.model)} characters`,
+      `models must be at most ${String(MAX_PRESET_MODELS)} strings of 1 to ${String(PRESET_TEXT_LIMITS.model)} characters`,
     );
   }
   return value.length === 0 ? undefined : (value as string[]);
@@ -98,7 +100,7 @@ function parsePresetUpdate(body: unknown): PresetUpdate {
   if (typeof harness !== 'string' || !(HARNESSES as readonly string[]).includes(harness)) {
     throw new EngineSwitchError(400, `harness must be one of ${HARNESSES.join(', ')}`);
   }
-  if (typeof preset !== 'string' || !PRESET.test(preset)) {
+  if (typeof preset !== 'string' || !PRESET_ID.test(preset)) {
     throw new EngineSwitchError(400, 'preset must match [a-z0-9][a-z0-9_.-]*');
   }
   return { harness, preset, target: parseTarget(record, harness) };

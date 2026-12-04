@@ -124,3 +124,15 @@ export {
   type KeepSide,
   type StateSection,
 } from './truncate.ts';
+export {
+  isAgentModel,
+  MAX_PRESET_MODELS,
+  orcaPresetBody,
+  PRESET_ID,
+  PRESET_TEXT_LIMITS,
+  splitAgentModels,
+  type AgentModels,
+  type OrcaPresetBody,
+  type OrcaPresetInput,
+  type OrcaPresetResult,
+} from './routing-presets.ts';
