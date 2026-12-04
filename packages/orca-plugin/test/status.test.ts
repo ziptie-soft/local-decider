@@ -6,6 +6,7 @@ import {
   isProblem,
   polledHealth,
   replyHealth,
+  statusNotification,
   statusParams,
   statusReport,
   statusView,
@@ -255,6 +256,21 @@ describe('statusReport', () => {
         SETTINGS,
       ].join('\n'),
     );
+  });
+
+  it('notification has no URL and fits', () => {
+    const state = {
+      ...rejected,
+      url: 'http://u:p@gateway.example:8765',
+      launch: 'failed: see http://x.example/y',
+      gateway,
+    } as never;
+    const { title, body } = statusNotification(state, recent());
+    assert.ok(title.length <= 80);
+    assert.ok(body.length <= 300);
+    assert.ok(body.split('\n').length <= 4);
+    assert.doesNotMatch(body, /https?:|u:p|gateway\.example|Last start|Settings:/);
+    assert.match(title, /^local-decider: /);
   });
 
   it('never shows the gateway URL or its userinfo', () => {

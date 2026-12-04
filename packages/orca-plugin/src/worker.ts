@@ -50,6 +50,7 @@ import {
   polledHealth,
   replyHealth,
   statusParams,
+  statusNotification,
   statusReport,
   type Health,
   type StatusState,
@@ -608,7 +609,10 @@ export function activateWith(orca: OrcaWorker, options: WorkerOptions = {}): Run
     ...trackAgentTerminals(orca, rt),
     orca.commands.register(STATUS_COMMAND, async () => {
       await rt.checkHealth();
-      return statusReport(rt.state(), await recentWithin(rt, options.after ?? defaultAfter));
+      const recent = await recentWithin(rt, options.after ?? defaultAfter);
+      // a notification failure never fails the command
+      rt.call('notifications.show', { ...statusNotification(rt.state(), recent) }).catch(() => {});
+      return statusReport(rt.state(), recent);
     }),
     orca.commands.register(ACT_COMMAND, () => rt.setGatewayMode('act')),
     orca.commands.register(SHADOW_COMMAND, () => rt.setGatewayMode('shadow')),

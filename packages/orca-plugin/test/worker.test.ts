@@ -309,6 +309,21 @@ describe('worker', () => {
     assert.match(report, /Command risk: shadow\./);
   });
 
+  it('status command notifies and returns the report', async () => {
+    const f = fakeOrca({ statusBar: 'always' });
+    activateWith(f.orca, { fetch: answering(), root: root(), env: {} });
+    await settle();
+    const report = String(await f.commands.get(STATUS_COMMAND)?.(undefined));
+    assert.match(report, /^Gateway ok/);
+    assert.match(report, /Settings:/);
+    const shown = f.calls.filter((c) => c.method === 'notifications.show');
+    assert.equal(shown.length, 1);
+    const params = shown[0]?.params as { title: string; body: string };
+    assert.match(params.title, /^local-decider: Gateway ok/);
+    assert.match(params.body, /Command risk/);
+    assert.doesNotMatch(params.body, /Settings:/);
+  });
+
   it('sends one statusBar.update for two ticks with equal params', async () => {
     const f = fakeOrca({ statusBar: 'always' });
     const rt = activateWith(f.orca, { fetch: answering(), root: root(), env: {} });
