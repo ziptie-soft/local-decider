@@ -13,6 +13,7 @@ import {
   Code,
   Collapsible,
   EmptyState,
+  Grid,
   Heading,
   IconButton,
   Input,
@@ -39,6 +40,7 @@ import {
   type ActionResult,
   type CommandRiskStats,
   type PanelState,
+  type RecentStats,
 } from '../panel-protocol.ts';
 import {
   actionReason,
@@ -52,20 +54,23 @@ import {
   statsRows,
   tokenView,
 } from './model.ts';
+import { modeSummary, recentEmpty, recentTitle, statCells } from './popup-model.ts';
 import { removeToken, saveToken, type TokenDeps, type TokenOutcome } from './token-actions.ts';
 
 const GUIDE_URL =
   'https://github.com/ziptie-soft/local-decider/blob/master/packages/orca-plugin/README.md';
 const START_TIMEOUT_MS = 60_000;
+const RECENT_REFRESH_MS = 60_000;
 
 const stateAtom = atom<PanelState | null>(null);
 const busyAtom = atom<string | null>(null);
 const noticeAtom = atom<ActionResult | null>(null);
 const statsAtom = atom<CommandRiskStats | null>(null);
+const recentAtom = atom<RecentStats | null>(null);
 const pickedAtom = atom<PolicyMode | null>(null);
 const tokenDraftAtom = atom('');
 
-async function ask(name: string, input?: Record<string, string>): Promise<unknown> {
+async function ask(name: string, input?: Record<string, string | boolean>): Promise<unknown> {
   return plugin.request(name, input, { timeoutMs: START_TIMEOUT_MS });
 }
 
@@ -107,9 +112,26 @@ function loadStats(): Promise<void> {
   });
 }
 
+/** The 24-hour counts; a failure leaves the last value, and the worker caches the window. */
+async function loadRecent(force: boolean): Promise<void> {
+  try {
+    set(
+      recentAtom,
+      (await ask(PANEL_REQUESTS.recent, force ? { force: true } : undefined)) as RecentStats | null,
+    );
+  } catch {
+    // keep the last counts; the next refresh retries
+  }
+}
+
 export function setup(ctx: PanelContext): void {
   ctx.subscriptions.push(plugin.on(PANEL_CHANGED, (payload) => set(stateAtom, payload as never)));
   void run('refresh', () => refreshState(PANEL_REQUESTS.state));
+  void loadRecent(false);
+  const timer = setInterval(() => {
+    if (read(ctx.visible)) void loadRecent(false);
+  }, RECENT_REFRESH_MS);
+  ctx.subscriptions.push({ dispose: () => clearInterval(timer) });
 }
 
 function Header(props: { state: PanelState; busy: boolean }): OrcaNode {
@@ -123,7 +145,12 @@ function Header(props: { state: PanelState; busy: boolean }): OrcaNode {
           icon="refresh"
           label="Refresh"
           disabled={props.busy}
-          onPress={() => run('refresh', () => refreshState(PANEL_REQUESTS.refresh))}
+          onPress={() =>
+            run('refresh', async () => {
+              await refreshState(PANEL_REQUESTS.refresh);
+              await loadRecent(true);
+            })
+          }
         />
       </Row>
     </Row>
@@ -217,6 +244,34 @@ function TokenCard(props: { state: PanelState; busy: boolean }): OrcaNode {
   );
 }
 
+function RecentCounts(props: { mode: PolicyMode | 'unknown' }): OrcaNode {
+  const recent = read(recentAtom);
+  const empty = recentEmpty(recent);
+  return (
+    <Stack gap="sm">
+      {recent === null ? null : (
+        <Text size="sm" weight="medium">
+          {recentTitle(recent.window)}
+        </Text>
+      )}
+      {empty === undefined ? (
+        <Grid columns={3} gap="sm">
+          {statCells(recent, props.mode).map((cell) => (
+            <Stack gap="none">
+              <Text weight="semibold">{cell.value}</Text>
+              <Text size="sm" muted>
+                {cell.label}
+              </Text>
+            </Stack>
+          ))}
+        </Grid>
+      ) : (
+        <Text muted>{empty}</Text>
+      )}
+    </Stack>
+  );
+}
+
 function CommandRiskCard(props: { state: PanelState; busy: boolean }): OrcaNode {
   const { state } = props;
   const reason = actionReason(state);
@@ -228,6 +283,10 @@ function CommandRiskCard(props: { state: PanelState; busy: boolean }): OrcaNode 
           <Text>Gateway mode</Text>
           <Badge>{modeLine(state.gatewayMode)}</Badge>
         </Row>
+        <Text size="sm" muted>
+          {modeSummary(state.gatewayMode)}
+        </Text>
+        <RecentCounts mode={state.gatewayMode} />
         <RadioGroup
           label="Mode"
           {...(picked === undefined ? {} : { value: picked })}
