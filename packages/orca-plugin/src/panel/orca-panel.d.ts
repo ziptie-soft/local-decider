@@ -44,7 +44,13 @@ declare module 'orca' {
   export function Stack(props: Children & { gap?: Gap }): OrcaNode;
   export function Row(props: Children & { gap?: Gap; justify?: string; align?: string }): OrcaNode;
   export function Text(
-    props: Children & { tone?: Tone; muted?: boolean; size?: string; weight?: string },
+    props: Children & {
+      key?: string;
+      tone?: Tone;
+      muted?: boolean;
+      size?: string;
+      weight?: string;
+    },
   ): OrcaNode;
   export function Grid(props: Children & { columns?: 1 | 2 | 3 | 4 | 5 | 6; gap?: Gap }): OrcaNode;
   export function Heading(props: Children & { level?: 1 | 2 | 3 }): OrcaNode;

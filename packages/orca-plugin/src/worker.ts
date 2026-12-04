@@ -503,7 +503,14 @@ class Runtime {
     if (!row.installed || !row.fits) {
       return { ok: false, message: `${row.label} is not downloaded or does not fit this computer` };
     }
-    const result = await this.client.engineUse(row.engine, row.id, CONTROL_TIMEOUT_MS);
+    const { device } = input;
+    if (device !== undefined) {
+      const known = view.engines.find((e) => e.id === row.engine)?.devices ?? [];
+      if (!known.includes(device)) {
+        return { ok: false, message: `${row.label} can't run on ${device}` };
+      }
+    }
+    const result = await this.client.engineUse(row.engine, row.id, CONTROL_TIMEOUT_MS, device);
     this.modelsCache = undefined;
     await this.checkHealth();
     return result.ok

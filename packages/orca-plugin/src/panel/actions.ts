@@ -18,6 +18,7 @@ import {
   type RecentStats,
   type VariantPolicy,
 } from '../panel-protocol.ts';
+import { isBenchmarkAnswer, type BenchmarkAnswer } from './benchmark-model.ts';
 import { isModelsAnswer } from './models-model.ts';
 import { isPresetsAnswer, type PresetsAnswer } from './presets-model.ts';
 
@@ -46,6 +47,10 @@ export const presetPickedAtom = atom<string | null>(null);
 export const presetClaudeAtom = atom<string | null>(null);
 export const presetCodexAtom = atom<string | null>(null);
 export const presetEffortAtom = atom<string | null>(null);
+/** What `ld.benchmark` last answered; null until the Models tab loads it. */
+export const benchmarkAtom = atom<BenchmarkAnswer | null>(null);
+/** The benchmark results table's selected row keys. */
+export const benchmarkSelectedAtom = atom<string[]>([]);
 /** The Models table's selected row keys. */
 export const modelSelectedAtom = atom<string[]>([]);
 export const tokenDraftAtom = atom('');
@@ -99,6 +104,16 @@ export async function loadModels(force: boolean): Promise<void> {
   }
 }
 
+/** The gateway's benchmark job; a failure leaves the last answer. */
+export async function loadBenchmark(): Promise<void> {
+  try {
+    const answer = await ask(PANEL_REQUESTS.benchmark);
+    if (isBenchmarkAnswer(answer)) set(benchmarkAtom, answer);
+  } catch {
+    // keep the last answer; the next poll retries
+  }
+}
+
 /** The gateway's Orca presets; a failure leaves the last answer. */
 async function loadPresets(): Promise<void> {
   try {
@@ -122,6 +137,7 @@ export async function savePreset(input: Record<string, string>): Promise<void> {
 
 /** What a tab needs from the worker when it is shown: models for Decisions and Models, presets too. */
 export async function loadTabData(tab: string, force: boolean): Promise<void> {
+  if (tab === 'models') await loadBenchmark();
   if (tab === 'models' || tab === 'decisions') await loadModels(force);
   if (tab === 'decisions') await loadPresets();
 }

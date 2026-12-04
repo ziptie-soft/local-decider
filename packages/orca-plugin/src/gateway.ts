@@ -86,7 +86,12 @@ export interface GatewayClient {
   /** `POST /v1/engine/load` or `/unload`; 200 and 202 are ok. */
   engineLoad(action: 'load' | 'unload', timeoutMs: number): Promise<ControlResult>;
   /** `POST /v1/engine`: run this catalog model as the default. Gateway-wide; needs control. */
-  engineUse(engine: string, model: string, timeoutMs: number): Promise<ControlResult>;
+  engineUse(
+    engine: string,
+    model: string,
+    timeoutMs: number,
+    device?: string,
+  ): Promise<ControlResult>;
   /** `POST /v1/policies/:id/selection`: its own model, or `{clear: true}`. Gateway-wide. */
   setPolicySelection(
     policy: string,
@@ -338,8 +343,12 @@ export function createGatewayClient(options: ClientOptions): GatewayClient {
     engineLoad(action, timeoutMs) {
       return controlPost(`/v1/engine/${action}`, {}, timeoutMs);
     },
-    engineUse(engine, model, timeoutMs) {
-      return controlPost('/v1/engine', { engine, model }, timeoutMs);
+    engineUse(engine, model, timeoutMs, device) {
+      return controlPost(
+        '/v1/engine',
+        device === undefined ? { engine, model } : { engine, model, device },
+        timeoutMs,
+      );
     },
     setPolicySelection(policy, body, timeoutMs) {
       return controlPost(`/v1/policies/${encodeURIComponent(policy)}/selection`, body, timeoutMs);

@@ -181,6 +181,7 @@ function answering(
   recentStats: object | null,
   models: object | null = null,
   presets: object | null = null,
+  benchmark: object | null = null,
 ): { requests: Record<string, object | null> } {
   return {
     requests: {
@@ -189,9 +190,49 @@ function answering(
       'ld.recent': recentStats,
       'ld.models': models,
       'ld.presets': presets,
+      'ld.benchmark': benchmark,
     },
   };
 }
+
+const benchmarkIdle = {
+  state: 'idle',
+  total: 0,
+  completed: 0,
+  etaSeconds: null,
+  current: null,
+  targets: [],
+  restoredOk: null,
+  restoreError: null,
+  preview: { total: 6, etaSeconds: 240 },
+};
+
+const benchmarkTargets = [
+  {
+    engine: 'strands',
+    model: 'kev-0.8b',
+    device: 'cpu',
+    label: 'kev-0.8b',
+    p50Ms: 180,
+    error: null,
+  },
+  {
+    engine: 'strands',
+    model: 'kev-0.8b',
+    device: 'gpu',
+    label: 'kev-0.8b',
+    p50Ms: 95,
+    error: null,
+  },
+  {
+    engine: 'llama-cpp',
+    model: 'qwen-4b',
+    device: null,
+    label: 'qwen-4b',
+    p50Ms: 410,
+    error: null,
+  },
+];
 
 const presetsView = {
   presets: [
@@ -292,7 +333,7 @@ export default defineCheck({
     persisted: { plugin: { tab: 'decisions' } },
   },
   'models': {
-    ...answering(healthy, recent(412, 9, 3), modelsView),
+    ...answering(healthy, recent(412, 9, 3), modelsView, null, benchmarkIdle),
     persisted: { plugin: { tab: 'models' } },
   },
   'models custom idle': {
@@ -315,6 +356,30 @@ export default defineCheck({
       downloads: [
         { engine: 'llama-cpp', model: 'qwen-4b', state: 'running', progress: 0.42, error: null },
       ],
+    }),
+    persisted: { plugin: { tab: 'models' } },
+  },
+  'benchmark running': {
+    ...answering(healthy, recent(412, 9, 3), modelsView, null, {
+      ...benchmarkIdle,
+      state: 'running',
+      total: 6,
+      completed: 3,
+      etaSeconds: 120,
+      current: 'qwen-4b',
+      targets: benchmarkTargets.slice(0, 2),
+    }),
+    persisted: { plugin: { tab: 'models' } },
+  },
+  'benchmark done': {
+    ...answering(healthy, recent(412, 9, 3), modelsView, null, {
+      ...benchmarkIdle,
+      state: 'done',
+      total: 3,
+      completed: 3,
+      targets: benchmarkTargets,
+      restoredOk: false,
+      restoreError: 'the model failed to load',
     }),
     persisted: { plugin: { tab: 'models' } },
   },

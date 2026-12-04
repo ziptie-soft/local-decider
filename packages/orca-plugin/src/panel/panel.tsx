@@ -27,8 +27,10 @@ import {
 
 import { PANEL_CHANGED, PANEL_REQUESTS, type PanelState } from '../panel-protocol.ts';
 import {
+  benchmarkAtom,
   busyAtom,
   GUIDE_URL,
+  loadBenchmark,
   loadModels,
   loadRecent,
   modelsAtom,
@@ -39,6 +41,7 @@ import {
   stateAtom,
   tabAtom,
 } from './actions.ts';
+import { isBenchmarkRunning } from './benchmark-model.ts';
 import DecisionsTab from './decisions-tab.tsx';
 import { healthBadge, offlineStart } from './model.ts';
 import { hasRunningDownload } from './models-model.ts';
@@ -62,10 +65,20 @@ export function setup(ctx: PanelContext): void {
       void loadModels(true);
     }
   }, DOWNLOAD_POLL_MS);
+  const benchmark = setInterval(() => {
+    if (
+      read(ctx.visible) &&
+      read(tabAtom) === 'models' &&
+      isBenchmarkRunning(read(benchmarkAtom))
+    ) {
+      void loadBenchmark();
+    }
+  }, DOWNLOAD_POLL_MS);
   ctx.subscriptions.push({
     dispose: () => {
       clearInterval(timer);
       clearInterval(downloads);
+      clearInterval(benchmark);
     },
   });
 }
