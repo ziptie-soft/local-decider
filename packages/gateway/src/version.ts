@@ -1,1 +1,1 @@
-export const GATEWAY_VERSION = '3.5.0'; // x-release-please-version
+export const GATEWAY_VERSION = '3.6.0'; // x-release-please-version

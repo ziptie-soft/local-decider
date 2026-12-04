@@ -1,5 +1,20 @@
 # Changelog
 
+## [1.2.0](https://github.com/ziptie-soft/local-decider/compare/pi-plugin-v1.1.1...pi-plugin-v1.2.0) (2026-12-04)
+
+
+### Features
+
+* **launcher:** export the gateway CLI finder ([ccea661](https://github.com/ziptie-soft/local-decider/commit/ccea661dafdbf1907d848cb011800c3d9a68de06))
+* **orca-plugin:** install a gateway release younger than 72 hours on request ([babf780](https://github.com/ziptie-soft/local-decider/commit/babf7807f5ea796e35607a44d7a7d57ec32c530a))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * devDependencies
+    * @ziptie-soft/local-decider-core bumped to 3.4.0
+
 ## [1.1.1](https://github.com/ziptie-soft/local-decider/compare/pi-plugin-v1.1.0...pi-plugin-v1.1.1) (2026-12-02)
 
 
