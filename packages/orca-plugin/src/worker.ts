@@ -42,6 +42,7 @@ import {
   type CommandRiskStats,
   type DefaultModelInput,
   type EngineInput,
+  type LifecycleInput,
   type ModelsView,
   type Unavailable,
   type PanelState,
@@ -96,6 +97,8 @@ const MODELS_DOWNLOAD_TTL_MS = 2_000;
 const MODELS_TIMEOUT_MS = 3_000;
 const AUTO_NOTICE =
   'Automatic selection is on: the gateway picks the best model for this computer.';
+/** The idle minutes sent with `eager` when the gateway reports none. */
+const DEFAULT_IDLE_MINUTES = 15;
 /** The first gateway whose `/v1/stats` takes `hours` for a rolling window. */
 const HOURS_SINCE = '3.6.0';
 
@@ -490,6 +493,27 @@ class Runtime {
       : { ok: false, message: result.message };
   }
 
+  /** `ld.lifecycle`: unload the model after some idle minutes, or keep it loaded (eager). */
+  async applyLifecycle(input: LifecycleInput): Promise<ActionResult> {
+    const view = await this.models();
+    if ('unavailable' in view) return { ok: false, message: view.unavailable };
+    const minutes = input.minutes ?? view.active?.idleUnloadMinutes ?? DEFAULT_IDLE_MINUTES;
+    const result = await this.client.engineLifecycle(
+      input.minutes === null ? 'eager' : 'lazy',
+      minutes,
+      CONTROL_TIMEOUT_MS,
+    );
+    this.modelsCache = undefined;
+    if (!result.ok) return { ok: false, message: result.message };
+    return {
+      ok: true,
+      message:
+        input.minutes === null
+          ? 'The model now stays loaded for every client of this gateway.'
+          : `The model now unloads after ${input.minutes} min idle for every client of this gateway.`,
+    };
+  }
+
   /** `ld.models`: the gateway's models, cached for 10 s (2 s while a download runs). */
   async models(force = false): Promise<ModelsView | Unavailable> {
     const control = this.client.control();
@@ -726,6 +750,7 @@ export function activateWith(orca: OrcaWorker, options: WorkerOptions = {}): Run
       loadEngine: (input) => rt.loadEngine(input),
       models: (force) => rt.models(force),
       applyDefaultModel: (input) => rt.applyDefaultModel(input),
+      applyLifecycle: (input) => rt.applyLifecycle(input),
       token: () => rt.reloadToken(),
       stats: () => rt.stats(),
       recent: (force) => rt.recent(force),

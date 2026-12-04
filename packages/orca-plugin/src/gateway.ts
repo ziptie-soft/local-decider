@@ -88,6 +88,12 @@ export interface GatewayClient {
   engineUse(engine: string, model: string, timeoutMs: number): Promise<ControlResult>;
   /** `POST /v1/engine/mode`: automatic model selection. Gateway-wide; needs control. */
   engineAuto(timeoutMs: number): Promise<ControlResult>;
+  /** `POST /v1/engine/lifecycle`: eager (never unload) or lazy with the idle minutes. Gateway-wide. */
+  engineLifecycle(
+    lifecycle: 'lazy' | 'eager',
+    idleUnloadMinutes: number,
+    timeoutMs: number,
+  ): Promise<ControlResult>;
   /** `GET /v1/stats?days= (plus `&hours=` for a rolling window): the rows, or null. */
   stats(days: number, timeoutMs: number, hours?: number): Promise<unknown[] | null>;
   /** Whether control calls can be sent: `remote` URLs never get the control token. */
@@ -320,6 +326,9 @@ export function createGatewayClient(options: ClientOptions): GatewayClient {
     },
     engineAuto(timeoutMs) {
       return controlPost('/v1/engine/mode', { mode: 'auto' }, timeoutMs);
+    },
+    engineLifecycle(lifecycle, idleUnloadMinutes, timeoutMs) {
+      return controlPost('/v1/engine/lifecycle', { lifecycle, idleUnloadMinutes }, timeoutMs);
     },
     async stats(days, timeoutMs, hours) {
       const window = hours === undefined ? '' : `&hours=${Math.trunc(hours)}`;

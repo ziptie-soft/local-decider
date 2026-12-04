@@ -115,3 +115,45 @@ export function canUseAutomatic(view: ModelsView): boolean {
 
 export const NOT_SWITCHABLE_NOTE =
   "This gateway's engine can't switch models (remote or engine.url).";
+
+export const IDLE_HINT =
+  'Frees memory when no decision has come for that long; it loads again on the next decision.';
+
+const NEVER = 'never';
+const IDLE_CHOICES: readonly { readonly minutes: number; readonly label: string }[] = [
+  { minutes: 5, label: 'After 5 min' },
+  { minutes: 15, label: 'After 15 min' },
+  { minutes: 30, label: 'After 30 min' },
+  { minutes: 60, label: 'After 1 hour' },
+  { minutes: 240, label: 'After 4 hours' },
+];
+
+/** The current choice's Select value: "never", the idle minutes, or undefined when unknown. */
+export function idleValue(view: ModelsView): string | undefined {
+  const { active } = view;
+  if (active?.lifecycle === 'eager') return NEVER;
+  if (active?.lifecycle === 'lazy' && active.idleUnloadMinutes !== null) {
+    return String(active.idleUnloadMinutes);
+  }
+  return undefined;
+}
+
+/** "Unload when idle" options, plus "After N min" for a custom current value. */
+export function idleOptions(
+  view: ModelsView,
+): readonly { readonly value: string; readonly label: string }[] {
+  const options = [
+    { value: NEVER, label: 'Never (keep loaded)' },
+    ...IDLE_CHOICES.map((c) => ({ value: String(c.minutes), label: c.label })),
+  ];
+  const current = idleValue(view);
+  if (current !== undefined && !options.some((o) => o.value === current)) {
+    options.push({ value: current, label: `After ${current} min` });
+  }
+  return options;
+}
+
+/** The `ld.lifecycle` minutes for a Select value: null for "never". */
+export function idleMinutes(value: string): number | null {
+  return value === NEVER ? null : Number(value);
+}

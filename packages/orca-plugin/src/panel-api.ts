@@ -7,6 +7,7 @@ import type { Disposable, OrcaWorker } from './orca-types.ts';
 import {
   isDefaultModelInput,
   isEngineInput,
+  isLifecycleInput,
   isModelsInput,
   isRecentInput,
   isPolicyModeInput,
@@ -16,6 +17,7 @@ import {
   type CommandRiskStats,
   type DefaultModelInput,
   type EngineInput,
+  type LifecycleInput,
   type ModelsView,
   type Unavailable,
   type PanelState,
@@ -36,6 +38,7 @@ export interface PanelRuntime {
   loadEngine(input: EngineInput): Promise<ActionResult>;
   models(force: boolean): Promise<ModelsView | Unavailable>;
   applyDefaultModel(input: DefaultModelInput): Promise<ActionResult>;
+  applyLifecycle(input: LifecycleInput): Promise<ActionResult>;
   stats(): Promise<CommandRiskStats | null>;
   recent(force: boolean): Promise<RecentStats | null>;
 }
@@ -101,6 +104,9 @@ export function registerPanelApi(orca: OrcaWorker, rt: PanelRuntime): Disposable
     ),
     panels.handle(PANEL_REQUESTS.defaultModel, (input) =>
       isDefaultModelInput(input) ? rt.applyDefaultModel(input) : REJECTED,
+    ),
+    panels.handle(PANEL_REQUESTS.lifecycle, (input) =>
+      isLifecycleInput(input) ? rt.applyLifecycle(input) : REJECTED,
     ),
     panels.handle(PANEL_REQUESTS.stats, () => rt.stats()),
     panels.handle(PANEL_REQUESTS.recent, (input) =>

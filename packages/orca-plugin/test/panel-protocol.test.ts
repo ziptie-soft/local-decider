@@ -3,6 +3,7 @@ import { describe, it } from 'node:test';
 
 import {
   isDefaultModelInput,
+  isLifecycleInput,
   isPolicyModeInput,
   isModelsInput,
   isRecentInput,
@@ -115,6 +116,26 @@ describe('isDefaultModelInput', () => {
       { engine: 1, model: 'k' },
     ]) {
       assert.equal(isDefaultModelInput(x), false);
+    }
+  });
+});
+
+describe('isLifecycleInput', () => {
+  it('accepts null or an integer from 1 to 1440', () => {
+    for (const minutes of [null, 1, 15, 1440]) assert.equal(isLifecycleInput({ minutes }), true);
+  });
+
+  it('rejects anything else', () => {
+    for (const x of [
+      null,
+      {},
+      { minutes: 0 },
+      { minutes: 1441 },
+      { minutes: 1.5 },
+      { minutes: '5' },
+      { minutes: 5, x: 1 },
+    ]) {
+      assert.equal(isLifecycleInput(x), false);
     }
   });
 });
