@@ -87,7 +87,17 @@ function gateway(posts: string[], stats: unknown = [STATS_ROW]): typeof fetch {
     }
     if (pathname === '/health') return new Response(JSON.stringify({ status: 'ok' }));
     if (pathname === '/v1/policies') {
-      return new Response(JSON.stringify([{ id: 'command-risk', mode: 'shadow' }]));
+      return new Response(
+        JSON.stringify([
+          {
+            id: 'command-risk',
+            mode: 'shadow',
+            variant: 'command-risk',
+            variants: ['command-risk', 'command-risk-binary'],
+          },
+          { id: 'command-risk-binary', mode: 'shadow', description: 'Two outcomes.' },
+        ]),
+      );
     }
     if (pathname === '/v1/stats') return new Response(JSON.stringify(stats));
     return new Response(JSON.stringify(decision()));
@@ -202,6 +212,40 @@ describe('panel api', () => {
     });
     await ask(PANEL_REQUESTS.policyMode, { policy: 'turn-outcome', mode: 'shadow' });
     assert.deepEqual(posts, ['/v1/policies/routing/mode', '/v1/policies/turn-outcome/mode']);
+  });
+
+  it('variant not in list is refused before any request', async () => {
+    const posts: string[] = [];
+    const { ask } = await start(posts);
+    const refused = await ask(PANEL_REQUESTS.variant, { policy: 'routing', variant: 'x-other' });
+    assert.equal((refused as { ok: boolean }).ok, false);
+    const unlisted = { policy: 'command-risk', variant: 'command-risk-other' };
+    assert.equal(((await ask(PANEL_REQUESTS.variant, unlisted)) as { ok: boolean }).ok, false);
+    assert.deepEqual(await ask(PANEL_REQUESTS.variant, { policy: 'engine', variant: 'a' }), {
+      ok: false,
+      message: 'invalid request',
+    });
+    assert.deepEqual(posts, []);
+    const good = await ask(PANEL_REQUESTS.variant, {
+      policy: 'command-risk',
+      variant: 'command-risk-binary',
+    });
+    assert.deepEqual(good, {
+      ok: true,
+      message: 'command-risk now answers with command-risk-binary for every client',
+    });
+    assert.deepEqual(posts, ['/v1/policies/command-risk/variant']);
+  });
+
+  it('ld.state lists variants with their descriptions', async () => {
+    const { ask } = await start();
+    const state = (await ask(PANEL_REQUESTS.state)) as PanelState;
+    const risk = state.decisions.find((d) => d.id === 'command-risk');
+    assert.deepEqual(risk?.variants, [
+      { id: 'command-risk', description: '' },
+      { id: 'command-risk-binary', description: 'Two outcomes.' },
+    ]);
+    assert.equal(risk?.variant, 'command-risk');
   });
 
   it('ld.state lists the three decisions', async () => {

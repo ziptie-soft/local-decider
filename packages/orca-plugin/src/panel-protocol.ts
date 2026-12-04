@@ -11,6 +11,7 @@ export const PANEL_REQUESTS = {
   refresh: 'ld.refresh',
   start: 'ld.start',
   policyMode: 'ld.policy-mode',
+  variant: 'ld.variant',
   engine: 'ld.engine',
   stats: 'ld.stats',
   recent: 'ld.recent',
@@ -59,10 +60,23 @@ function isDecisionPolicy(x: unknown): x is DecisionPolicy {
   return DECISION_POLICIES.some((policy) => policy === x);
 }
 
+/** The policies that have variants the panel can choose between. */
+export type VariantPolicy = 'command-risk' | 'routing';
+
+/** One variant of a decision: a policy id and what it decides. */
+export interface VariantInfo {
+  readonly id: string;
+  readonly description: string;
+}
+
 /** One decision the Decisions tab shows. */
 export interface DecisionInfo {
   readonly id: DecisionPolicy;
   readonly mode: PolicyMode | 'unknown';
+  /** The variant answering now; absent when the gateway lists none. */
+  readonly variant?: string;
+  /** Empty when the gateway lists no variants, or this policy has none. */
+  readonly variants: readonly VariantInfo[];
 }
 
 export type ControlState = 'ok' | 'no-token' | 'remote';
@@ -132,6 +146,11 @@ export interface PolicyModeInput {
   readonly mode: PolicyMode;
 }
 
+export interface VariantInput {
+  readonly policy: VariantPolicy;
+  readonly variant: string;
+}
+
 export interface EngineInput {
   readonly action: 'load' | 'unload';
 }
@@ -145,6 +164,17 @@ export function isPolicyModeInput(x: unknown): x is PolicyModeInput {
     isRecord(x) &&
     isDecisionPolicy(x['policy']) &&
     (x['mode'] === 'off' || x['mode'] === 'shadow' || x['mode'] === 'act')
+  );
+}
+
+const VARIANT_ID = /^[a-z][a-z0-9_-]{0,63}$/;
+
+export function isVariantInput(x: unknown): x is VariantInput {
+  return (
+    isRecord(x) &&
+    (x['policy'] === 'command-risk' || x['policy'] === 'routing') &&
+    typeof x['variant'] === 'string' &&
+    VARIANT_ID.test(x['variant'])
   );
 }
 

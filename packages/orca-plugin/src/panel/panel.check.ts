@@ -16,9 +16,32 @@ const settings = {
 
 function decisionRows(command: string, routing: string, turn: string): object[] {
   return [
-    { id: 'command-risk', mode: command },
-    { id: 'routing', mode: routing },
-    { id: 'turn-outcome', mode: turn },
+    { id: 'command-risk', mode: command, variants: [] },
+    { id: 'routing', mode: routing, variants: [] },
+    { id: 'turn-outcome', mode: turn, variants: [] },
+  ];
+}
+
+function variantRows(): object[] {
+  const [command, routing, turn] = decisionRows('act', 'act', 'act') as [object, object, object];
+  return [
+    {
+      ...command,
+      variant: 'command-risk',
+      variants: [
+        { id: 'command-risk', description: 'Three outcomes: allow, ask, deny.' },
+        { id: 'command-risk-binary', description: 'Two outcomes: allow or ask.' },
+      ],
+    },
+    {
+      ...routing,
+      variant: 'routing',
+      variants: [
+        { id: 'routing', description: 'Picks a preset by task kind.' },
+        { id: 'routing-budget', description: 'Prefers cheaper presets.' },
+      ],
+    },
+    turn,
   ];
 }
 
@@ -111,6 +134,10 @@ export default defineCheck({
   },
   'decisions': {
     ...answering(healthy, recent(412, 9, 3)),
+    persisted: { plugin: { tab: 'decisions' } },
+  },
+  'decisions variants': {
+    ...answering({ ...healthy, decisions: variantRows() }, recent(412, 9, 3)),
     persisted: { plugin: { tab: 'decisions' } },
   },
   'decisions remote': {

@@ -13,6 +13,7 @@ import {
   type CommandRiskStats,
   type PanelState,
   type RecentStats,
+  type VariantPolicy,
 } from '../panel-protocol.ts';
 
 export const GUIDE_URL =
@@ -27,6 +28,8 @@ export const statsAtom = atom<CommandRiskStats | null>(null);
 export const recentAtom = atom<RecentStats | null>(null);
 /** The mode picked in each policy's radio, not yet applied. */
 export const pickedAtom = atom<Partial<Record<DecisionPolicy, PolicyMode>>>({});
+/** The variant picked in each policy's Select, not yet applied. */
+export const variantPickedAtom = atom<Partial<Record<VariantPolicy, string>>>({});
 export const tokenDraftAtom = atom('');
 
 export async function ask(

@@ -6,6 +6,12 @@ export interface PolicyRow {
   readonly id: string;
   /** `unknown` when the gateway sent a mode this client does not know. */
   readonly mode: ListedMode | 'unknown';
+  /** One line on what the policy decides. */
+  readonly description?: string;
+  /** The policy that answers for this one now; only on a base policy. */
+  readonly variant?: string;
+  /** Policy ids that can answer for this one, itself first; only on a base policy. */
+  readonly variants?: readonly string[];
 }
 
 const LISTED_MODES: readonly string[] = ['off', 'shadow', 'act'];
@@ -22,7 +28,18 @@ export function parsePolicyList(body: unknown): PolicyRow[] {
     const { id, mode } = row;
     if (typeof id !== 'string') return [];
     const known = typeof mode === 'string' && LISTED_MODES.includes(mode);
-    return [{ id, mode: known ? (mode as ListedMode) : 'unknown' }];
+    const { description, variant, variants } = row;
+    return [
+      {
+        id,
+        mode: known ? (mode as ListedMode) : 'unknown',
+        ...(typeof description === 'string' ? { description } : {}),
+        ...(typeof variant === 'string' ? { variant } : {}),
+        ...(Array.isArray(variants)
+          ? { variants: (variants as unknown[]).filter((v) => typeof v === 'string') }
+          : {}),
+      },
+    ];
   });
 }
 

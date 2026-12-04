@@ -4,6 +4,27 @@ import { describe, it } from 'node:test';
 import { modeOf, parsePolicyList } from '../src/policy-list.ts';
 
 describe('parsePolicyList', () => {
+  it('reads description, variant and variants when present', () => {
+    const rows = parsePolicyList([
+      {
+        id: 'routing',
+        mode: 'act',
+        description: 'd',
+        variant: 'b',
+        variants: ['routing', 'b', 3],
+      },
+    ]);
+    assert.deepEqual(rows, [
+      {
+        id: 'routing',
+        mode: 'act',
+        description: 'd',
+        variant: 'b',
+        variants: ['routing', 'b'],
+      },
+    ]);
+  });
+
   it('reads ids and modes and ignores other fields', () => {
     const rows = parsePolicyList([
       { id: 'command-risk', mode: 'act', model: 'x' },
