@@ -45,9 +45,6 @@ const COLUMNS = [
   { key: 'effort', label: 'Effort' },
 ] as const;
 
-/** The CLI that runs `routing map`; the Plugin tab's resolved CLI replaces it when T19 lands. */
-const CLI = 'local-decider';
-
 function selectPreset(value: string): void {
   set(presetPickedAtom, value);
   set(presetClaudeAtom, null);
@@ -55,7 +52,12 @@ function selectPreset(value: string): void {
   set(presetEffortAtom, null);
 }
 
-function Editor(props: { view: PresetsView; row: PresetRow; blocked: boolean }): OrcaNode {
+function Editor(props: {
+  view: PresetsView;
+  row: PresetRow;
+  blocked: boolean;
+  cli: string | undefined;
+}): OrcaNode {
   const { row } = props;
   const fields = presetFields(row, {
     claude: read(presetClaudeAtom),
@@ -78,7 +80,7 @@ function Editor(props: { view: PresetsView; row: PresetRow; blocked: boolean }):
         options={presetOptions(props.view)}
         onChange={selectPreset}
       />
-      {row.editable ? null : <Text muted>{presetReadOnlyNote(CLI)}</Text>}
+      {row.editable ? null : <Text muted>{presetReadOnlyNote(props.cli)}</Text>}
       <Input
         label="Claude Code model"
         value={fields.claude}
@@ -141,7 +143,12 @@ function Body(props: { state: PanelState; busy: boolean }): OrcaNode {
         maxHeight="md"
       />
       {row === undefined ? null : (
-        <Editor view={answer} row={row} blocked={props.busy || reason !== undefined} />
+        <Editor
+          view={answer}
+          row={row}
+          blocked={props.busy || reason !== undefined}
+          cli={'command' in props.state.cli ? props.state.cli.command : undefined}
+        />
       )}
       {reason === undefined ? null : <Text muted>{reason}</Text>}
       <Text muted>{PRESETS_HELP}</Text>

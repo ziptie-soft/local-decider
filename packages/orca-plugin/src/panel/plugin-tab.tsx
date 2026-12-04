@@ -1,6 +1,7 @@
 /** The Plugin tab: this plugin's settings, the gateway token and the CLI commands. */
 import {
   Button,
+  Callout,
   Card,
   Code,
   Collapsible,
@@ -36,6 +37,7 @@ import {
 import { pluginRows, tokenView } from './model.ts';
 import {
   checkGatewayUrl,
+  cliRows,
   checkTimeout,
   INSTALL_NOTE,
   SELECT_SETTINGS,
@@ -216,23 +218,30 @@ function PluginCard(props: { state: PanelState; busy: boolean }): OrcaNode {
   );
 }
 
-const CLI_COMMANDS = [
-  'local-decider engine list',
-  'local-decider engine use <id>',
-  'local-decider bench',
-  'local-decider policies use command-risk command-risk-binary',
-  'local-decider stats',
-  'local-decider config path',
-];
-
-function MoreSettings(): OrcaNode {
+function MoreSettings(props: { state: PanelState }): OrcaNode {
+  const rows = cliRows(props.state.cli);
   return (
     <Collapsible title="More settings">
       <Stack gap="sm">
-        <Text muted>The rest is set from a terminal with the local-decider CLI:</Text>
-        {CLI_COMMANDS.map((command) => (
-          <Code block>{command}</Code>
-        ))}
+        {'missing' in rows ? (
+          <Callout tone="warning">
+            <Stack gap="xs">
+              <Text>The local-decider CLI was not found</Text>
+              <Code block>{rows.missing.install}</Code>
+              <Text muted>{rows.missing.npx}</Text>
+            </Stack>
+          </Callout>
+        ) : (
+          <Stack gap="sm">
+            <Text muted>The rest is set from a terminal with the local-decider CLI:</Text>
+            {rows.commands.map((item) => (
+              <Stack gap="xs">
+                <Text>{item.label}</Text>
+                <Code block>{item.command}</Code>
+              </Stack>
+            ))}
+          </Stack>
+        )}
         <Link onPress={() => shell.openExternal(GUIDE_URL)}>Plugin guide</Link>
       </Stack>
     </Collapsible>
@@ -244,7 +253,7 @@ export default function PluginTab(props: { state: PanelState; busy: boolean }): 
     <Stack gap="md">
       <PluginCard state={props.state} busy={props.busy} />
       <TokenCard state={props.state} busy={props.busy} />
-      <MoreSettings />
+      <MoreSettings state={props.state} />
     </Stack>
   );
 }

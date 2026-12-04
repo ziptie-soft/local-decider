@@ -8,6 +8,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { createAgentTerminals, type AgentTerminals } from './agent-terminals.ts';
+import { cliView, gatewayCliPaths, type CliView, type GatewayCliPaths } from './cli-command.ts';
 import { parseBenchmarkSummary } from './core/benchmark-summary.ts';
 import { parseEngineSummary } from './core/engine-summary.ts';
 import { modeOf, type PolicyRow } from './core/policy-list.ts';
@@ -26,7 +27,7 @@ import {
 import { createHookWatch, type HookWatch } from './hook-watch.ts';
 import { hostCalls } from './host-calls.ts';
 import { routableAgent } from './launch-command.ts';
-import { launchGateway, type LaunchResult } from './launcher/launch.ts';
+import { findGatewayCli, launchGateway, type LaunchResult } from './launcher/launch.ts';
 import { gatewaySocketPathForEnv } from './launcher/socket-path.ts';
 import type {
   Disposable,
@@ -146,6 +147,8 @@ export interface WorkerOptions {
   /** Runs `fn` after `ms`; returns a cancel function. Defaults to an unref'd `setTimeout`. */
   readonly after?: (fn: () => void, ms: number) => () => void;
   readonly launch?: typeof launchGateway;
+  /** Finds the gateway CLI; defaults to the launcher's finder. */
+  readonly findCli?: typeof findGatewayCli;
   /** The plugin folder; defaults to the folder above `src/`. */
   readonly root?: string;
 }
@@ -236,6 +239,8 @@ class Runtime {
   recentCache: RecentStats | undefined;
   recentCalledAt = Number.NEGATIVE_INFINITY;
   recentFlight: Promise<RecentStats | null> | undefined;
+  /** The CLI the local gateway reported, once asked; `undefined` until a `GET /v1/config` answered. */
+  gatewayCli: GatewayCliPaths | null | undefined;
   modelsCache: { readonly view: ModelsView; readonly at: number } | undefined;
   postTimer: (() => void) | undefined;
   disposed = false;
@@ -416,6 +421,7 @@ class Runtime {
       transport: socket ? 'socket' : 'tcp',
       control: this.client.control(),
       token: this.tokenState(),
+      cli: this.cliView(),
       ...(gateway === undefined ? {} : { gateway }),
       ...(lastDecision === undefined ? {} : { lastDecision }),
       ...(lastRoute === undefined ? {} : { lastRoute }),
@@ -432,6 +438,23 @@ class Runtime {
         gatewayUrl: this.settings.defaultEndpoint ? '' : this.settings.url,
       },
     };
+  }
+
+  /** The CLI command to print: the local gateway's own, else the one the launcher finds. */
+  cliView(): CliView {
+    const find = this.options.findCli ?? findGatewayCli;
+    return cliView({
+      gateway: this.gatewayCli ?? null,
+      found: find(this.env, this.version.gateway),
+      version: this.version.gateway,
+    });
+  }
+
+  /** Ask a reachable local gateway for its CLI, once per settings load. */
+  async probeCli(): Promise<void> {
+    if (this.gatewayCli !== undefined || this.client.control() !== 'ok') return;
+    const reply = await this.client.controlGet('/v1/config', MODELS_TIMEOUT_MS);
+    if (reply.ok) this.gatewayCli = gatewayCliPaths(reply.body);
   }
 
   async refresh(): Promise<PanelState> {
@@ -775,6 +798,7 @@ class Runtime {
     }
     this.token = await readGatewayToken(this.call, this.env);
     this.client = this.makeClient();
+    this.gatewayCli = undefined;
     this.health = 'unknown';
     this.gate.reset();
   }
@@ -788,6 +812,7 @@ class Runtime {
       this.gatewayMode = modeOf(this.policies, POLICY);
       this.routingMode = modeOf(this.policies, ROUTING_POLICY);
       this.turnOutcomeMode = modeOf(this.policies, TURN_POLICY);
+      await this.probeCli();
     }
     if (this.health !== 'offline') this.gate.reset();
     this.showStatus();

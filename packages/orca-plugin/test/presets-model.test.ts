@@ -73,5 +73,6 @@ describe('presets model', () => {
       presetReadOnlyNote('ld'),
       'Has more models than the panel edits; change it with ld routing map.',
     );
+    assert.match(presetReadOnlyNote(undefined), /More settings on the Plugin tab/);
   });
 });

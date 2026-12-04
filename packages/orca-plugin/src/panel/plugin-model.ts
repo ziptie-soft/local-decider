@@ -3,6 +3,7 @@
  * for the two typed ones. No `orca` import, so node --test covers it. Labels and options are the
  * manifest's titles and enumLabels.
  */
+import type { CliView } from '../cli-command.ts';
 import type { PanelState } from '../panel-protocol.ts';
 
 export const URL_ERROR =
@@ -98,4 +99,44 @@ export function checkTimeout(text: string): Checked<number> {
   if (!/^\d{1,4}$/.test(value)) return { ok: false };
   const ms = Number(value);
   return ms >= TIMEOUT_MIN_MS && ms <= TIMEOUT_MAX_MS ? { ok: true, value: ms } : { ok: false };
+}
+
+/** One CLI command More settings shows: what it does, and the arguments after the CLI. */
+const CLI_COMMANDS: readonly { readonly label: string; readonly args: string }[] = [
+  { label: 'Connect LM Studio or another OpenAI-compatible server', args: 'engine configure' },
+  {
+    label: 'Print the prompt that writes your own routing policy',
+    args: 'policies prompt routing',
+  },
+  { label: 'Load policy files you edited', args: 'policies reload' },
+  { label: 'Decisions you and the model disagreed on', args: 'review --days 1' },
+  {
+    label: "Approvals for Claude Code, Codex, pi and Paseo (Orca can't approve)",
+    args: 'policies mode permission act',
+  },
+  { label: 'Restart the gateway', args: 'gateway restart' },
+  { label: 'Thresholds, tool paths and pricing live in', args: 'config path' },
+];
+
+/** The commands to print, or what to do when no CLI was found. */
+export function cliRows(
+  cli: CliView,
+):
+  | { readonly commands: readonly { readonly label: string; readonly command: string }[] }
+  | { readonly missing: { readonly install: string; readonly npx: string } } {
+  if ('missing' in cli) {
+    const spec = `@ziptie-soft/local-decider@${cli.missing.version}`;
+    return {
+      missing: {
+        install: `npm install --global ${spec}`,
+        npx: `Or use npx --yes ${spec} in place of local-decider.`,
+      },
+    };
+  }
+  return {
+    commands: CLI_COMMANDS.map((item) => ({
+      label: item.label,
+      command: `${cli.command} ${item.args}`,
+    })),
+  };
 }

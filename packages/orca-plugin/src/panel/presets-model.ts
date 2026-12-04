@@ -92,7 +92,9 @@ export function presetError(fields: PresetInput): string | undefined {
   return body.ok ? undefined : body.error;
 }
 
-/** The line shown for a preset the panel can't edit; `cli` is the command that runs the CLI. */
-export function presetReadOnlyNote(cli: string): string {
-  return `Has more models than the panel edits; change it with ${cli} routing map.`;
+/** The line shown for a preset the panel can't edit; `cli` is the command that runs the CLI, if found. */
+export function presetReadOnlyNote(cli: string | undefined): string {
+  return cli === undefined
+    ? "Has more models than the panel edits; change it with the local-decider CLI's routing map command (see More settings on the Plugin tab)."
+    : `Has more models than the panel edits; change it with ${cli} routing map.`;
 }

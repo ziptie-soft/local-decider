@@ -2,6 +2,7 @@
  * What the local-decider panel and the worker say to each other (`plugin.request`, `orca.panels`).
  * Plain types and guards only, so the panel can import it. A token value never appears here; at most where one comes from.
  */
+import type { CliView } from './cli-command.ts';
 import type { BenchmarkSummary } from './core/benchmark-summary.ts';
 import type { EngineSummary } from './core/engine-summary.ts';
 import type { OrcaPresetInput } from './core/routing-presets.ts';
@@ -124,6 +125,8 @@ export interface PanelState {
   readonly control: ControlState;
   readonly token: TokenState;
   readonly gateway?: GatewayHealth;
+  /** The command that runs the local-decider CLI, or the install hint when none is found. */
+  readonly cli: CliView;
   readonly lastDecision?: string;
   /** What routing did with the last agent launch. */
   readonly lastRoute?: string;

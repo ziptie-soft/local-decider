@@ -71,7 +71,7 @@ export function modeOptions(): readonly ModeOption[] {
 const CONTROL_REASONS: Readonly<Record<ControlState, string | undefined>> = {
   'ok': undefined,
   'no-token':
-    'Needs the local control token, read from ~/.config/local-decider/control-token (Orca does not pass XDG_CONFIG_HOME or LOCAL_DECIDER_CONFIG_DIR to the plugin). Run `local-decider gateway ensure` on this machine.',
+    'Needs the local control token, read from ~/.config/local-decider/control-token (Orca does not pass XDG_CONFIG_HOME or LOCAL_DECIDER_CONFIG_DIR to the plugin). Start the gateway on this machine from this panel.',
   'remote': 'Needs a local gateway: run the local-decider CLI on the gateway host.',
 };
 
