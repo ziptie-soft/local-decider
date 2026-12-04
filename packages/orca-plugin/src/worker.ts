@@ -46,6 +46,7 @@ import {
   type ModelsView,
   type Unavailable,
   type PanelState,
+  type PolicyModelInput,
   type RecentStats,
   type PolicyModeInput,
   type VariantInput,
@@ -78,6 +79,8 @@ export const SHADOW_COMMAND = 'local-decider.command-risk-shadow';
 const HEALTH_TIMEOUT_MS = 1500;
 const POLICY = 'command-risk';
 const CONTROL_TIMEOUT_MS = 5000;
+/** A decision's own model may have to load before the gateway answers. */
+const SELECTION_TIMEOUT_MS = 30_000;
 const STATS_DAYS = 7;
 /** How long the press message waits for the 24-hour counts. */
 const STATUS_RECENT_MS = 1500;
@@ -146,8 +149,11 @@ function readJson(path: string): Record<string, unknown> {
 
 function versions(root: string): { plugin: string; gateway: string } {
   const plugin = readJson(join(root, 'orca-plugin.json'))['version'];
-  const pinned = (readJson(join(root, 'package.json'))['localDecider'] as { gateway?: unknown })
-    ?.gateway;
+  const pinned = (
+    readJson(join(root, 'package.json'))['localDecider'] as {
+      gateway?: unknown;
+    }
+  )?.gateway;
   return {
     plugin: typeof plugin === 'string' ? plugin : '0.0.0',
     gateway: typeof pinned === 'string' ? pinned : FALLBACK_GATEWAY,
@@ -374,6 +380,9 @@ class Runtime {
         mode: this.health === 'offline' ? 'unknown' : modeOf(this.policies, id),
         ...(row?.variant === undefined ? {} : { variant: row.variant }),
         variants: this.health === 'offline' ? [] : variants,
+        selection: this.health === 'offline' ? null : (row?.selection ?? null),
+        ...(row?.selectionStatus === undefined ? {} : { selectionStatus: row.selectionStatus }),
+        ...(row?.selectionReason === undefined ? {} : { selectionReason: row.selectionReason }),
       };
     });
   }
@@ -489,6 +498,44 @@ class Runtime {
       ? {
           ok: true,
           message: `The default model is now ${row.label} for every client of this gateway.`,
+        }
+      : { ok: false, message: result.message };
+  }
+
+  /** `ld.policy-model`: give a decision a model of its own, or return it to the default model. */
+  async applyPolicyModel(input: PolicyModelInput): Promise<ActionResult> {
+    const { policy, model } = input;
+    if (model === null) {
+      const result = await this.client.setPolicySelection(
+        policy,
+        { clear: true },
+        SELECTION_TIMEOUT_MS,
+      );
+      await this.checkHealth();
+      return result.ok
+        ? { ok: true, message: `${policy} now uses the default model` }
+        : { ok: false, message: result.message };
+    }
+    const view = await this.models(true);
+    if ('unavailable' in view) return { ok: false, message: view.unavailable };
+    const row = view.models.find((m) => m.engine === model.engine && m.id === model.model);
+    if (row === undefined) return { ok: false, message: `${model.model} is not in the catalog` };
+    if (!row.installed || !row.fits) {
+      return {
+        ok: false,
+        message: `${row.label} is not downloaded or does not fit this computer`,
+      };
+    }
+    const result = await this.client.setPolicySelection(
+      policy,
+      { engine: row.engine, model: row.id },
+      SELECTION_TIMEOUT_MS,
+    );
+    await this.checkHealth();
+    return result.ok
+      ? {
+          ok: true,
+          message: `${policy} now uses ${row.label}, for every client of this gateway`,
         }
       : { ok: false, message: result.message };
   }
@@ -751,6 +798,7 @@ export function activateWith(orca: OrcaWorker, options: WorkerOptions = {}): Run
       models: (force) => rt.models(force),
       applyDefaultModel: (input) => rt.applyDefaultModel(input),
       applyLifecycle: (input) => rt.applyLifecycle(input),
+      applyPolicyModel: (input) => rt.applyPolicyModel(input),
       token: () => rt.reloadToken(),
       stats: () => rt.stats(),
       recent: (force) => rt.recent(force),

@@ -86,6 +86,12 @@ export interface GatewayClient {
   engineLoad(action: 'load' | 'unload', timeoutMs: number): Promise<ControlResult>;
   /** `POST /v1/engine`: run this catalog model as the default. Gateway-wide; needs control. */
   engineUse(engine: string, model: string, timeoutMs: number): Promise<ControlResult>;
+  /** `POST /v1/policies/:id/selection`: its own model, or `{clear: true}`. Gateway-wide. */
+  setPolicySelection(
+    policy: string,
+    body: { readonly clear: true } | { readonly engine: string; readonly model: string },
+    timeoutMs: number,
+  ): Promise<ControlResult>;
   /** `POST /v1/engine/mode`: automatic model selection. Gateway-wide; needs control. */
   engineAuto(timeoutMs: number): Promise<ControlResult>;
   /** `POST /v1/engine/lifecycle`: eager (never unload) or lazy with the idle minutes. Gateway-wide. */
@@ -323,6 +329,9 @@ export function createGatewayClient(options: ClientOptions): GatewayClient {
     },
     engineUse(engine, model, timeoutMs) {
       return controlPost('/v1/engine', { engine, model }, timeoutMs);
+    },
+    setPolicySelection(policy, body, timeoutMs) {
+      return controlPost(`/v1/policies/${encodeURIComponent(policy)}/selection`, body, timeoutMs);
     },
     engineAuto(timeoutMs) {
       return controlPost('/v1/engine/mode', { mode: 'auto' }, timeoutMs);

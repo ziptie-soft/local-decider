@@ -45,11 +45,16 @@ import PluginTab from './plugin-tab.tsx';
 
 const RECENT_REFRESH_MS = 60_000;
 
+/** The Decisions tab lists models in each card's Select; the Models tab lists them all. */
+function needsModels(tab: string): boolean {
+  return tab === 'models' || tab === 'decisions';
+}
+
 export function setup(ctx: PanelContext): void {
   ctx.subscriptions.push(plugin.on(PANEL_CHANGED, (payload) => set(stateAtom, payload as never)));
   void run('refresh', () => refreshState(PANEL_REQUESTS.state));
   void loadRecent(false);
-  if (read(tabAtom) === 'models') void loadModels(false);
+  if (needsModels(read(tabAtom))) void loadModels(false);
   const timer = setInterval(() => {
     if (read(ctx.visible)) void loadRecent(false);
   }, RECENT_REFRESH_MS);
@@ -71,7 +76,7 @@ function Header(props: { state: PanelState; busy: boolean }): OrcaNode {
             run('refresh', async () => {
               await refreshState(PANEL_REQUESTS.refresh);
               await loadRecent(true);
-              if (read(tabAtom) === 'models') await loadModels(true);
+              if (needsModels(read(tabAtom))) await loadModels(true);
             })
           }
         />
@@ -122,7 +127,7 @@ export default function Panel(): OrcaNode {
         value={read(tabAtom)}
         onChange={(value) => {
           set(tabAtom, value);
-          if (value === 'models') void loadModels(false);
+          if (needsModels(value)) void loadModels(false);
         }}
       >
         <Tab value="overview" label="Overview">

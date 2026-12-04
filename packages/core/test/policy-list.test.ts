@@ -25,6 +25,41 @@ describe('parsePolicyList', () => {
     ]);
   });
 
+  it('reads the model of its own, its status and reason', () => {
+    const rows = parsePolicyList([
+      {
+        id: 'routing',
+        mode: 'act',
+        selection: { engine: 'e', model: 'm', fallback: 'default' },
+        selectionStatus: 'unavailable',
+        selectionReason: 'r',
+      },
+      {
+        id: 'turn-outcome',
+        mode: 'act',
+        selection: null,
+        selectionStatus: 'default',
+      },
+      { id: 'command-risk', mode: 'act', selection: { engine: 3 } },
+    ]);
+    assert.deepEqual(rows, [
+      {
+        id: 'routing',
+        mode: 'act',
+        selection: { engine: 'e', model: 'm' },
+        selectionStatus: 'unavailable',
+        selectionReason: 'r',
+      },
+      {
+        id: 'turn-outcome',
+        mode: 'act',
+        selection: null,
+        selectionStatus: 'default',
+      },
+      { id: 'command-risk', mode: 'act' },
+    ]);
+  });
+
   it('reads ids and modes and ignores other fields', () => {
     const rows = parsePolicyList([
       { id: 'command-risk', mode: 'act', model: 'x' },

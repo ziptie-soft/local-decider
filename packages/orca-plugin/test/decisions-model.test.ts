@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
 import type { PanelState } from '../src/panel-protocol.ts';
+import type { ModelsView } from '../src/panel-protocol.ts';
 import {
   decisionMode,
   decisionModeOptions,
@@ -10,6 +11,8 @@ import {
   variantHint,
   variantOptions,
   variantPicked,
+  policyModelOptions,
+  policyModelStatus,
 } from '../src/panel/decisions-model.ts';
 
 function state(over: Partial<PanelState> = {}): PanelState {
@@ -29,9 +32,15 @@ function state(over: Partial<PanelState> = {}): PanelState {
           { id: 'command-risk', description: 'Three outcomes.' },
           { id: 'command-risk-binary', description: '' },
         ],
+        selection: null,
       },
-      { id: 'routing', mode: 'shadow', variants: [{ id: 'routing', description: 'One.' }] },
-      { id: 'turn-outcome', mode: 'off', variants: [] },
+      {
+        id: 'routing',
+        mode: 'shadow',
+        variants: [{ id: 'routing', description: 'One.' }],
+        selection: null,
+      },
+      { id: 'turn-outcome', mode: 'off', variants: [], selection: null },
     ],
     url: 'http://127.0.0.1:8765',
     transport: 'tcp',
@@ -126,5 +135,72 @@ describe('variant helpers', () => {
     assert.equal(variantHint(state(), 'command-risk', 'command-risk'), 'Three outcomes.');
     assert.equal(variantHint(state(), 'command-risk', 'command-risk-binary'), undefined);
     assert.equal(variantHint(state(), 'command-risk', undefined), undefined);
+  });
+});
+
+describe('policy model rows', () => {
+  const view = {
+    active: { label: 'Kev' },
+    models: [
+      {
+        engine: 'e',
+        id: 'a',
+        label: 'A',
+        memoryGb: 1.5,
+        installed: true,
+        fits: true,
+      },
+      {
+        engine: 'e',
+        id: 'b',
+        label: 'B',
+        memoryGb: 9,
+        installed: true,
+        fits: false,
+      },
+      {
+        engine: 'e',
+        id: 'c',
+        label: 'C',
+        memoryGb: null,
+        installed: false,
+        fits: true,
+      },
+    ],
+  } as unknown as ModelsView;
+
+  it('lists the default and the installed models that fit', () => {
+    assert.deepEqual(policyModelOptions(view, null), [
+      { value: 'default', label: 'Default model (Kev)' },
+      { value: 'e/a', label: 'A · 1.5 GB' },
+    ]);
+  });
+
+  it('keeps the model the decision already uses', () => {
+    const values = policyModelOptions(view, { engine: 'e', model: 'b' }).map((o) => o.value);
+    assert.deepEqual(values, ['default', 'e/a', 'e/b']);
+  });
+
+  it('words the status line', () => {
+    const own = { engine: 'e', model: 'a' };
+    const row = {
+      id: 'routing',
+      mode: 'act',
+      variants: [],
+      selection: own,
+    } as const;
+    assert.equal(
+      policyModelStatus({ ...row, selectionStatus: 'active' }),
+      'Its own model; loads on its first decision.',
+    );
+    assert.equal(
+      policyModelStatus({
+        ...row,
+        selectionStatus: 'unavailable',
+        selectionReason: 'why',
+      }),
+      'Its own model is unavailable: why. The default model answers.',
+    );
+    assert.equal(policyModelStatus({ ...row, selection: null }), undefined);
   });
 });

@@ -3,8 +3,15 @@
  * import, so node --test covers it.
  */
 import type { PolicyMode } from '../gateway.ts';
-import type { DecisionPolicy, PanelState, VariantPolicy } from '../panel-protocol.ts';
+import type {
+  DecisionInfo,
+  DecisionPolicy,
+  ModelsView,
+  PanelState,
+  VariantPolicy,
+} from '../panel-protocol.ts';
 import type { ModeOption } from './model.ts';
+import { formatSize, isUnavailable, modelKey, type ModelsAnswer } from './models-model.ts';
 
 /** The policies whose mode the Decisions tab sets (command risk keeps its Overview card). */
 export type ModeCardPolicy = 'routing' | 'turn-outcome';
@@ -104,3 +111,62 @@ export function variantHint(
 /** The text above the cards. */
 export const DECISIONS_NOTE =
   'These change the gateway for every client: Claude Code and Codex hooks, pi, Paseo and Orca.';
+
+const DEFAULT_KEY = 'default';
+
+/**
+ * The Model Select's options: the default model, then each installed model that fits. A model the
+ * decision already uses stays listed even when it no longer qualifies, so the Select can show it.
+ */
+export function policyModelOptions(
+  view: ModelsView,
+  current: DecisionInfo['selection'],
+): readonly { value: string; label: string }[] {
+  const defaultLabel = view.active?.label ?? view.active?.model ?? 'none';
+  const ownKey = current === null ? undefined : `${current.engine}/${current.model}`;
+  const rows = view.models.filter((row) => (row.installed && row.fits) || modelKey(row) === ownKey);
+  const options = rows.map((row) => ({
+    value: modelKey(row),
+    label: row.memoryGb === null ? row.label : `${row.label} · ${formatSize(row.memoryGb)}`,
+  }));
+  const missing =
+    current === null || ownKey === undefined || options.some((o) => o.value === ownKey)
+      ? []
+      : [{ value: ownKey, label: current.model }];
+  return [{ value: DEFAULT_KEY, label: `Default model (${defaultLabel})` }, ...missing, ...options];
+}
+
+/** The Select's value: the person's pick, else the decision's own model, else the default. */
+export function policyModelPicked(
+  decision: DecisionInfo | undefined,
+  picked: string | undefined,
+): string {
+  if (picked !== undefined) return picked;
+  const selection = decision?.selection ?? null;
+  return selection === null ? DEFAULT_KEY : `${selection.engine}/${selection.model}`;
+}
+
+/** The model for `ld.policy-model` behind a Select value; null is the default model. */
+export function policyModelChoice(
+  view: ModelsView,
+  value: string,
+): { engine: string; model: string } | null | undefined {
+  if (value === DEFAULT_KEY) return null;
+  const row = view.models.find((m) => modelKey(m) === value);
+  return row === undefined ? undefined : { engine: row.engine, model: row.id };
+}
+
+/** The status line under the Model Select; undefined when the decision uses the default model. */
+export function policyModelStatus(decision: DecisionInfo | undefined): string | undefined {
+  if (decision === undefined || decision.selection === null) return undefined;
+  if (decision.selectionStatus === 'active') return 'Its own model; loads on its first decision.';
+  if (decision.selectionStatus !== 'unavailable') return undefined;
+  const why = decision.selectionReason === undefined ? '' : `: ${decision.selectionReason}`;
+  return `Its own model is unavailable${why}. The default model answers.`;
+}
+
+/** What replaces the Model Select while it cannot work: the models answer's reason, or a wait. */
+export function policyModelNote(answer: ModelsAnswer | null): string | undefined {
+  if (answer === null) return "Loading the gateway's models.";
+  return isUnavailable(answer) ? answer.unavailable : undefined;
+}

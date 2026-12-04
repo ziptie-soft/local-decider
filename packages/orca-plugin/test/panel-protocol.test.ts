@@ -5,6 +5,7 @@ import {
   isDefaultModelInput,
   isLifecycleInput,
   isPolicyModeInput,
+  isPolicyModelInput,
   isModelsInput,
   isRecentInput,
   isRecentStats,
@@ -136,6 +137,33 @@ describe('isLifecycleInput', () => {
       { minutes: 5, x: 1 },
     ]) {
       assert.equal(isLifecycleInput(x), false);
+    }
+  });
+});
+
+describe('isPolicyModelInput', () => {
+  it('accepts a decision with a model or null', () => {
+    assert.equal(isPolicyModelInput({ policy: 'routing', model: null }), true);
+    assert.equal(
+      isPolicyModelInput({
+        policy: 'turn-outcome',
+        model: { engine: 'e', model: 'm' },
+      }),
+      true,
+    );
+  });
+
+  it('rejects anything else', () => {
+    for (const x of [
+      null,
+      { policy: 'routing' },
+      { policy: 'x', model: null },
+      { policy: 'routing', model: {} },
+      { policy: 'routing', model: { engine: 'e', model: '' } },
+      { policy: 'routing', model: { engine: 'e', model: 'm', x: 1 } },
+      { policy: 'routing', model: null, x: 1 },
+    ]) {
+      assert.equal(isPolicyModelInput(x), false);
     }
   });
 });
