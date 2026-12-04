@@ -17,17 +17,41 @@ import {
   type OrcaNode,
 } from 'orca';
 
+import type { BenchmarkTarget } from '../core/benchmark-summary.ts';
 import type { ModelRow } from '../core/engine-summary.ts';
-import { PANEL_REQUESTS, type ActionResult, type ModelsView } from '../panel-protocol.ts';
+import {
+  PANEL_REQUESTS,
+  type ActionResult,
+  type BenchmarkView,
+  type ModelsView,
+} from '../panel-protocol.ts';
 import {
   ask,
+  benchmarkAtom,
+  benchmarkSelectedAtom,
   busyAtom,
+  loadBenchmark,
   loadModels,
   modelSelectedAtom,
   modelsAtom,
   noticeAtom,
   run,
 } from './actions.ts';
+import {
+  BENCHMARK_COLUMNS,
+  BENCHMARK_DESCRIPTION,
+  BENCHMARK_WARNING,
+  benchmarkLines,
+  benchmarkRows,
+  canRun,
+  canUseTarget,
+  etaLine,
+  isBenchmarkRunning,
+  progressLabel,
+  progressValue,
+  selectedTarget,
+  useInput,
+} from './benchmark-model.ts';
 import {
   canDownload,
   canRemove,
@@ -168,6 +192,83 @@ function IdleSelect(props: { view: ModelsView }): OrcaNode {
   );
 }
 
+function runBenchmark(action: 'start' | 'cancel'): Promise<void> {
+  return run('benchmark', async () => {
+    set(noticeAtom, (await ask(PANEL_REQUESTS.benchmarkRun, { action })) as ActionResult);
+    await loadBenchmark();
+  });
+}
+
+function useTarget(target: BenchmarkTarget): Promise<void> {
+  return run('default-model', async () => {
+    set(noticeAtom, (await ask(PANEL_REQUESTS.defaultModel, useInput(target))) as ActionResult);
+    await loadModels(true);
+  });
+}
+
+function BenchmarkResults(props: { view: BenchmarkView; models: ModelsView }): OrcaNode {
+  const { view, models } = props;
+  const target = selectedTarget(view, read(benchmarkSelectedAtom));
+  return (
+    <Stack gap="sm">
+      <Table
+        label="Benchmark results"
+        columns={BENCHMARK_COLUMNS}
+        rows={benchmarkRows(view, models)}
+        selectionMode="single"
+        selected={read(benchmarkSelectedAtom)}
+        onSelectionChange={(selection) => set(benchmarkSelectedAtom, selection.keys)}
+        maxHeight="md"
+      />
+      <Button
+        disabled={read(busyAtom) !== null || !canUseTarget(models, view, target)}
+        onPress={() => (canUseTarget(models, view, target) ? useTarget(target) : undefined)}
+      >
+        Use selected as default
+      </Button>
+      {benchmarkLines(view, models).map((line) => (
+        <Text key={line}>{line}</Text>
+      ))}
+    </Stack>
+  );
+}
+
+function BenchmarkCard(props: { models: ModelsView }): OrcaNode {
+  const answer = read(benchmarkAtom);
+  if (answer === null) return null;
+  if ('unavailable' in answer) {
+    return (
+      <Card title="Benchmark this machine">
+        <Callout>{answer.unavailable}</Callout>
+      </Card>
+    );
+  }
+  const running = isBenchmarkRunning(answer);
+  const busy = read(busyAtom) !== null;
+  const eta = etaLine(answer);
+  const value = progressValue(answer);
+  return (
+    <Card title="Benchmark this machine" description={BENCHMARK_DESCRIPTION}>
+      <Stack gap="sm">
+        {running ? <Callout tone="warning">{BENCHMARK_WARNING}</Callout> : null}
+        {eta === undefined ? null : <Text muted>{eta}</Text>}
+        {running ? (
+          <Progress label={progressLabel(answer)} {...(value === undefined ? {} : { value })} />
+        ) : null}
+        <Row gap="sm">
+          <Button disabled={busy || !canRun(answer)} onPress={() => runBenchmark('start')}>
+            Run benchmark
+          </Button>
+          <Button disabled={busy || !running} onPress={() => runBenchmark('cancel')}>
+            Cancel benchmark
+          </Button>
+        </Row>
+        <BenchmarkResults view={answer} models={props.models} />
+      </Stack>
+    </Card>
+  );
+}
+
 export default function ModelsTab(): OrcaNode {
   const answer = read(modelsAtom);
   if (answer === null) return <Text muted>Loading the gateway's models.</Text>;
@@ -187,6 +288,7 @@ export default function ModelsTab(): OrcaNode {
           <FileButtons view={answer} />
         </Stack>
       </Card>
+      <BenchmarkCard models={answer} />
       <Link onPress={() => shell.openExternal(MODELS_URL)}>What are these models?</Link>
     </Stack>
   );

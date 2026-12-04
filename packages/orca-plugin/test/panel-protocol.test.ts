@@ -102,7 +102,11 @@ describe('isModelsInput', () => {
 
 describe('isDefaultModelInput', () => {
   it('accepts automatic, or an engine and a model', () => {
-    for (const x of [{ auto: true }, { engine: 'strands', model: 'kev' }]) {
+    for (const x of [
+      { auto: true },
+      { engine: 'strands', model: 'kev' },
+      { engine: 'strands', model: 'kev', device: 'gpu' },
+    ]) {
       assert.equal(isDefaultModelInput(x), true);
     }
   });
@@ -117,6 +121,7 @@ describe('isDefaultModelInput', () => {
       { engine: 'e', model: '' },
       { engine: 'e', model: 'k', x: 1 },
       { engine: 1, model: 'k' },
+      { engine: 'e', model: 'k', device: '' },
     ]) {
       assert.equal(isDefaultModelInput(x), false);
     }

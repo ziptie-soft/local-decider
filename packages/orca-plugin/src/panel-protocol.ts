@@ -234,7 +234,7 @@ export interface Unavailable {
 /** `ld.default-model` input: one catalog model, or `{auto: true}` for automatic selection. */
 export type DefaultModelInput =
   | { readonly auto: true }
-  | { readonly engine: string; readonly model: string };
+  | { readonly engine: string; readonly model: string; readonly device?: string };
 
 /** `ld.lifecycle` input: minutes of idleness before the model unloads, or null to keep it loaded. */
 export interface LifecycleInput {
@@ -312,12 +312,14 @@ function isModelText(x: unknown): x is string {
   return typeof x === 'string' && x.length > 0 && x.length <= MODEL_TEXT_MAX;
 }
 
-/** `{auto: true}`, or exactly an engine and a model id; the worker checks them against the catalog. */
+/** `{auto: true}`, or an engine and a model id, with a device at most; the worker checks them against the catalog. */
 export function isDefaultModelInput(x: unknown): x is DefaultModelInput {
   if (!isRecord(x)) return false;
   const keys = Object.keys(x);
   if (keys.length === 1 && x['auto'] === true) return true;
-  return keys.length === 2 && isModelText(x['engine']) && isModelText(x['model']);
+  const device = x['device'];
+  const hasDevice = keys.length === 3 && isModelText(device);
+  return (keys.length === 2 || hasDevice) && isModelText(x['engine']) && isModelText(x['model']);
 }
 
 /** `{minutes}` with null or an integer from 1 to 1440, the range the gateway accepts. */

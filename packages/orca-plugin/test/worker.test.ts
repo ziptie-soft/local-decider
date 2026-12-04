@@ -1372,6 +1372,14 @@ describe('worker default model', () => {
     assert.equal(posts.length, 0);
   });
 
+  it('refuses a device the engine lacks', async () => {
+    const posts: string[] = [];
+    const rt = await startedRuntime(posts);
+    const result = await rt.applyDefaultModel({ engine: 'e', model: 'm', device: 'tpu' });
+    assert.equal(result.ok, false);
+    assert.equal(posts.length, 0);
+  });
+
   it('sets the default model and automatic selection', async () => {
     const posts: string[] = [];
     const rt = await startedRuntime(posts);
