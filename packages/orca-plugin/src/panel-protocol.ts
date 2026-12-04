@@ -2,6 +2,7 @@
  * What the local-decider panel and the worker say to each other (`plugin.request`, `orca.panels`).
  * Plain types and guards only, so the panel can import it. A token value never appears here; at most where one comes from.
  */
+import type { BenchmarkSummary } from './core/benchmark-summary.ts';
 import type { EngineSummary } from './core/engine-summary.ts';
 import type { OrcaPresetInput } from './core/routing-presets.ts';
 import type { GatewayHealth, PolicyMode } from './gateway.ts';
@@ -27,6 +28,8 @@ export const PANEL_REQUESTS = {
   defaultModel: 'ld.default-model',
   lifecycle: 'ld.lifecycle',
   modelFile: 'ld.model-file',
+  benchmark: 'ld.benchmark',
+  benchmarkRun: 'ld.benchmark-run',
   policyModel: 'ld.policy-model',
   stats: 'ld.stats',
   recent: 'ld.recent',
@@ -187,6 +190,14 @@ export interface VariantInput {
 /** The gateway's models, engines and downloads, as `GET /v1/engines` reports them. */
 export type ModelsView = EngineSummary;
 
+/** The gateway's benchmark job and results, as `GET /v1/benchmark` reports them. */
+export type BenchmarkView = BenchmarkSummary;
+
+/** `ld.benchmark-run` input: start a benchmark of the installed models, or cancel the running one. */
+export interface BenchmarkRunInput {
+  readonly action: 'start' | 'cancel';
+}
+
 /** One Orca routing preset: its Claude Code and Codex models and effort. */
 export interface PresetRow {
   readonly preset: string;
@@ -327,6 +338,15 @@ export function isModelFileInput(x: unknown): x is ModelFileInput {
     (x['action'] === 'download' || x['action'] === 'remove') &&
     isModelText(x['engine']) &&
     isModelText(x['model'])
+  );
+}
+
+/** Exactly an action. */
+export function isBenchmarkRunInput(x: unknown): x is BenchmarkRunInput {
+  return (
+    isRecord(x) &&
+    Object.keys(x).length === 1 &&
+    (x['action'] === 'start' || x['action'] === 'cancel')
   );
 }
 

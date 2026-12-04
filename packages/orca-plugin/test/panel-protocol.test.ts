@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
 import {
+  isBenchmarkRunInput,
   isDefaultModelInput,
   isLifecycleInput,
   isModelFileInput,
@@ -134,6 +135,16 @@ describe('isModelFileInput', () => {
       { action: 'remove', engine: 'e', model: 'm', extra: 1 },
     ]) {
       assert.equal(isModelFileInput(x), false);
+    }
+  });
+});
+
+describe('isBenchmarkRunInput', () => {
+  it('takes exactly start or cancel', () => {
+    assert.equal(isBenchmarkRunInput({ action: 'start' }), true);
+    assert.equal(isBenchmarkRunInput({ action: 'cancel' }), true);
+    for (const x of [null, {}, { action: 'stop' }, { action: 'start', scope: 'all' }]) {
+      assert.equal(isBenchmarkRunInput(x), false);
     }
   });
 });

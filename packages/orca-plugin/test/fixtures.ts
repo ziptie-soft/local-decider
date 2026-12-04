@@ -76,6 +76,12 @@ export function fakeGateway(reply: DecideReply): GatewayClient & {
     async modelRemove() {
       return { ok: false, message: 'not available' };
     },
+    async benchmarkStart() {
+      return { ok: false, message: 'not available' };
+    },
+    async benchmarkCancel() {
+      return { ok: false, message: 'not available' };
+    },
     async stats() {
       return null;
     },

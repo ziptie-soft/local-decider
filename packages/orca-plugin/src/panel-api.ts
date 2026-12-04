@@ -8,6 +8,7 @@ import {
   isDefaultModelInput,
   isEngineInput,
   isLifecycleInput,
+  isBenchmarkRunInput,
   isModelFileInput,
   isModelsInput,
   isPolicyModelInput,
@@ -18,6 +19,8 @@ import {
   PANEL_REQUESTS,
   type ActionResult,
   type CommandRiskStats,
+  type BenchmarkRunInput,
+  type BenchmarkView,
   type DefaultModelInput,
   type EngineInput,
   type LifecycleInput,
@@ -51,6 +54,8 @@ export interface PanelRuntime {
   applyPolicyModel(input: PolicyModelInput): Promise<ActionResult>;
   applyLifecycle(input: LifecycleInput): Promise<ActionResult>;
   applyModelFile(input: ModelFileInput): Promise<ActionResult>;
+  benchmark(): Promise<BenchmarkView | Unavailable>;
+  applyBenchmarkRun(input: BenchmarkRunInput): Promise<ActionResult>;
   stats(): Promise<CommandRiskStats | null>;
   recent(force: boolean): Promise<RecentStats | null>;
 }
@@ -126,6 +131,10 @@ export function registerPanelApi(orca: OrcaWorker, rt: PanelRuntime): Disposable
     ),
     panels.handle(PANEL_REQUESTS.modelFile, (input) =>
       isModelFileInput(input) ? rt.applyModelFile(input) : REJECTED,
+    ),
+    panels.handle(PANEL_REQUESTS.benchmark, () => rt.benchmark()),
+    panels.handle(PANEL_REQUESTS.benchmarkRun, (input) =>
+      isBenchmarkRunInput(input) ? rt.applyBenchmarkRun(input) : REJECTED,
     ),
     panels.handle(PANEL_REQUESTS.policyModel, (input) =>
       isPolicyModelInput(input) ? rt.applyPolicyModel(input) : REJECTED,
