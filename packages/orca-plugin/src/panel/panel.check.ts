@@ -1,0 +1,77 @@
+/**
+ * Named states for `orca plugin check` and `orca plugin shot --scenario`, with stand-in data only:
+ * no real gateway, workspace or command reaches the panel. The listing screenshots in `images/`
+ * are shot from these. Orca never loads this file.
+ */
+import { defineCheck } from 'orca/testing';
+
+const settings = {
+  timeoutMs: 1500,
+  autoStart: true,
+  autoInstall: false,
+  preloadModel: true,
+  routing: 'on',
+  turnOutcome: 'on',
+};
+
+const base = {
+  mode: 'guard',
+  askAction: 'pass',
+  url: 'unix:~/.local/share/local-decider/gateway.sock',
+  transport: 'socket',
+  control: 'ok',
+  token: { source: 'none', storage: 'os-keyring', sent: false },
+  settings,
+};
+
+const healthy = {
+  ...base,
+  health: 'ok',
+  gatewayMode: 'act',
+  routingMode: 'act',
+  turnOutcomeMode: 'act',
+  gateway: {
+    status: 'ok',
+    version: '3.5.0',
+    engine: 'strands-decider',
+    model: 'strands-decider-2B-qwen3.5',
+    engineState: 'ready',
+    p50Ms: 412,
+    p95Ms: 688,
+  },
+  lastDecision: 'ask (cr-7f3a91)',
+  lastRoute: 'route:code → claude/sonnet (effort medium)',
+};
+
+const offline = {
+  ...base,
+  health: 'offline',
+  gatewayMode: 'unknown',
+  routingMode: 'unknown',
+  turnOutcomeMode: 'unknown',
+  launch: 'not-installed: no local-decider gateway found on PATH',
+};
+
+const shadow = {
+  ...healthy,
+  gatewayMode: 'shadow',
+  routingMode: 'shadow',
+  turnOutcomeMode: 'shadow',
+  lastDecision: 'allow (cr-2c81d0)',
+  lastRoute: 'route:docs (shadow, not applied)',
+};
+
+function answering(state: object): { requests: Record<string, object> } {
+  return {
+    requests: {
+      'ld.state': state,
+      'ld.refresh': state,
+    },
+  };
+}
+
+export default defineCheck({
+  healthy: answering(healthy),
+  shadow: answering(shadow),
+  offline: answering(offline),
+});

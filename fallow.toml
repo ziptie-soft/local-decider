@@ -3,7 +3,8 @@
 
 # The stats worker is loaded by file URL (worker_threads), which static analysis cannot follow.
 # pi loads packages/pi-plugin/extension/index.ts from its package.json `pi.extensions`; Orca loads
-# packages/orca-plugin/src/worker.ts from its orca-plugin.json `main`.
+# packages/orca-plugin/src/worker.ts from its orca-plugin.json `main`; `orca plugin check` loads
+# packages/orca-plugin/src/panel/panel.check.ts.
 entry = [
   "packages/gateway/src/stats-worker.ts",
   "scripts/harness-e2e.mjs",
@@ -12,6 +13,7 @@ entry = [
   "packages/pi-plugin/extension/index.ts",
   "packages/orca-plugin/src/worker.ts",
   "packages/orca-plugin/src/panel/panel.tsx",
+  "packages/orca-plugin/src/panel/panel.check.ts",
   "packages/gateway/test/eval-live.ts",
   "packages/gateway/test/eval-compare.ts",
 ]

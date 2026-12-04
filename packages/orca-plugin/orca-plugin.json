@@ -17,6 +17,23 @@
     "path": "images/cover.png",
     "alt": "local-decider: a local model that decides which agent tool calls are risky"
   },
+  "screenshots": [
+    {
+      "path": "images/screenshot-gateway.png",
+      "alt": "The local-decider panel in Orca showing the gateway as ok, its engine and model, and p50 and p95 latency",
+      "caption": "Gateway health, engine and latency in Orca's right sidebar"
+    },
+    {
+      "path": "images/screenshot-command-risk.png",
+      "alt": "The Command risk card with the off, shadow and act modes, act selected, and an Apply button",
+      "caption": "Switch command-risk between off, shadow and act from the panel"
+    },
+    {
+      "path": "images/screenshot-routing.png",
+      "alt": "The This plugin card listing guard mode, decision timeout, routing on in act and end-of-turn notifications on",
+      "caption": "Routing and end-of-turn settings for the agents Orca launches"
+    }
+  ],
   "engines": {
     "orca": ">=1.4.276"
   },
