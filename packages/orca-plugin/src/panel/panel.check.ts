@@ -116,6 +116,7 @@ const base = {
   url: 'unix:~/.local/share/local-decider/gateway.sock',
   transport: 'socket',
   control: 'ok',
+  cli: { command: "'/usr/bin/node' '/opt/local-decider/dist/cli.js'" },
   token: { source: 'none', storage: 'os-keyring', sent: false },
   settings,
 };
@@ -255,6 +256,10 @@ export default defineCheck({
   'offline': answering(offline, null),
   'plugin tab': {
     ...answering(healthy, recent(412, 9, 3)),
+    persisted: { plugin: { tab: 'plugin' } },
+  },
+  'cli missing': {
+    ...answering({ ...healthy, cli: { missing: { version: '3.4.0' } } }, recent(412, 9, 3)),
     persisted: { plugin: { tab: 'plugin' } },
   },
   'plugin settings': {

@@ -515,6 +515,49 @@ describe('worker launcher env', () => {
   });
 });
 
+describe('worker CLI command', () => {
+  const configBody = { cli: { node: '/opt/n/node', script: '/opt/ld/cli.js' }, config: {} };
+  const configFetch: typeof fetch = async (url) => {
+    const path = url instanceof Request ? url.url : url.toString();
+    return path.endsWith('/v1/config')
+      ? new Response(JSON.stringify(configBody))
+      : new Response(JSON.stringify({ status: 'ok' }));
+  };
+
+  it('prefers the local gateway CLI, quoted', async () => {
+    const f = fakeOrca();
+    const rt = activateWith(f.orca, {
+      fetch: configFetch,
+      root: root(),
+      env: { LOCAL_DECIDER_CONFIG_DIR: withToken() },
+      launch: failLaunch,
+      findCli: () => ({ path: '/x/local-decider', source: 'path' }),
+    });
+    await settle();
+    assert.deepEqual(rt.panelState().cli, { command: "'/opt/n/node' '/opt/ld/cli.js'" });
+  });
+
+  it('falls back to the CLI the launcher finds, then to missing', async () => {
+    const f = fakeOrca();
+    let found: { path: string; source: 'path' } | null = {
+      path: '/x/local-decider',
+      source: 'path',
+    };
+    const rt = activateWith(f.orca, {
+      fetch: answering(),
+      root: root(),
+      env: {},
+      launch: failLaunch,
+      findCli: () => found,
+    });
+    await settle();
+    assert.deepEqual(rt.panelState().cli, { command: 'local-decider' });
+    found = null;
+    const cli = rt.panelState().cli;
+    assert.ok('missing' in cli && cli.missing.version.length > 0);
+  });
+});
+
 describe('worker gateway token', () => {
   it('tells the panel where the token comes from, never the value', async () => {
     const f = fakeOrca();
@@ -1324,6 +1367,7 @@ describe('worker models', () => {
       env: { LOCAL_DECIDER_CONFIG_DIR: withToken() },
     });
     await settle();
+    reads.length = 0; // the start-up check also asked for the CLI
     const first = await rt.models();
     assert.deepEqual('models' in first ? first.models.map((m) => m.id) : [], ['m', 'big', 'new']);
     clock.t += 9_000;

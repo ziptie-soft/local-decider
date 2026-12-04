@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { checkGatewayUrl, checkTimeout, SELECT_SETTINGS } from '../src/panel/plugin-model.ts';
+import {
+  checkGatewayUrl,
+  checkTimeout,
+  cliRows,
+  SELECT_SETTINGS,
+} from '../src/panel/plugin-model.ts';
 
 describe('plugin settings model', () => {
   it('accepts an empty URL and http(s) URLs', () => {
@@ -43,5 +48,27 @@ describe('plugin settings model', () => {
       SELECT_SETTINGS.map((s) => s.label),
       ['Mode', 'When unsure', 'Routing', 'End of turn', 'Status bar item'],
     );
+  });
+});
+
+describe('cliRows', () => {
+  it('puts the resolved CLI before every command', () => {
+    const rows = cliRows({ command: "node '/m/cli.js'" });
+    assert.ok('commands' in rows);
+    assert.equal(rows.commands.length, 7);
+    assert.ok(rows.commands.every((row) => row.command.startsWith("node '/m/cli.js' ")));
+    assert.deepEqual(rows.commands[0], {
+      label: 'Connect LM Studio or another OpenAI-compatible server',
+      command: "node '/m/cli.js' engine configure",
+    });
+  });
+
+  it('says how to install the pinned CLI when none is found', () => {
+    assert.deepEqual(cliRows({ missing: { version: '3.4.0' } }), {
+      missing: {
+        install: 'npm install --global @ziptie-soft/local-decider@3.4.0',
+        npx: 'Or use npx --yes @ziptie-soft/local-decider@3.4.0 in place of local-decider.',
+      },
+    });
   });
 });
