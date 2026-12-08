@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { cliView, gatewayCliPaths, shellQuote } from '../src/cli-command.ts';
+import { cliView, gatewayCliPaths, restartCommands, shellQuote } from '../src/cli-command.ts';
 
 describe('shellQuote', () => {
   it('wraps in single quotes and escapes a quote', () => {
@@ -63,5 +63,20 @@ describe('cliView', () => {
 
   it('reports missing with the pinned version', () => {
     assert.deepEqual(cliView({ gateway: null, found: null, version }), { missing: { version } });
+  });
+});
+
+describe('restartCommands', () => {
+  it('restarts with the found CLI', () => {
+    assert.deepEqual(restartCommands({ command: "node '/m/cli.js'" }), [
+      "node '/m/cli.js' gateway restart",
+    ]);
+  });
+
+  it('installs the pinned version first without a CLI', () => {
+    assert.deepEqual(restartCommands({ missing: { version: '3.6.1' } }), [
+      'npm install --global @ziptie-soft/local-decider@3.6.1',
+      'local-decider gateway restart',
+    ]);
   });
 });

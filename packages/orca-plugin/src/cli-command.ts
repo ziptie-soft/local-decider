@@ -59,3 +59,15 @@ export function cliView(input: {
   if (found !== null) return { command: foundCommand(found) };
   return { missing: { version } };
 }
+
+/**
+ * The commands that restart the gateway with `cli`; with no CLI, first install the pinned one.
+ * Restarting affects every client of the gateway, so the plugin only prints these.
+ */
+export function restartCommands(cli: CliView): readonly string[] {
+  if ('command' in cli) return [`${cli.command} gateway restart`];
+  return [
+    `npm install --global @ziptie-soft/local-decider@${cli.missing.version}`,
+    'local-decider gateway restart',
+  ];
+}

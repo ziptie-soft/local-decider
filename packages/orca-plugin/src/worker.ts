@@ -69,8 +69,9 @@ import { createRouter, ROUTING_POLICY, type Router } from './routing.ts';
 import { createSendGuard, type SendGuard } from './send-guard.ts';
 import { DEFAULT_SETTINGS, parseSettings, type Settings } from './settings.ts';
 import {
-  healthOf,
-  polledHealth,
+  atLeast,
+  ORCA_GATEWAY_MIN,
+  pollHealth,
   replyHealth,
   statusParams,
   statusNotification,
@@ -119,17 +120,6 @@ const DEFAULT_IDLE_MINUTES = 15;
 /** The first gateway whose `/v1/stats` takes `hours` for a rolling window. */
 const HOURS_SINCE = '3.6.0';
 
-/** Whether dotted version `a` is at least `b`; a missing or odd version is older. */
-function atLeast(a: string | undefined, b: string): boolean {
-  const left = /^v?(\d+)\.(\d+)\.(\d+)/
-    .exec(a ?? '')
-    ?.slice(1)
-    .map(Number);
-  if (left === undefined) return false;
-  const right = b.split('.').map(Number);
-  const at = left.findIndex((n, i) => n !== right[i]);
-  return at === -1 || (left[at] ?? 0) > (right[at] ?? 0);
-}
 /** At most one `ld.changed` post per interval; Orca allows 200 per 10 s. */
 const PANEL_POST_MS = 250;
 const POLL_MS = 60_000;
@@ -137,7 +127,7 @@ const RECENT_EVERY_TICKS = 5;
 const GUIDE_URL =
   'https://github.com/ziptie-soft/local-decider/blob/master/packages/orca-plugin/README.md';
 /** Used when `package.json` cannot be read; release-please keeps the file current. */
-const FALLBACK_GATEWAY = '3.4.0';
+const FALLBACK_GATEWAY = ORCA_GATEWAY_MIN;
 
 export interface WorkerOptions {
   readonly env?: NodeJS.ProcessEnv;
@@ -243,6 +233,8 @@ class Runtime {
   recentFlight: Promise<RecentStats | null> | undefined;
   /** The CLI the local gateway reported, once asked; `undefined` until a `GET /v1/config` answered. */
   gatewayCli: GatewayCliPaths | null | undefined;
+  /** The gateway version that returned a decision, so a dev build that reports an old one isn't `outdated`. */
+  orcaAccepted: string | undefined;
   modelsCache: { readonly view: ModelsView; readonly at: number } | undefined;
   postTimer: (() => void) | undefined;
   disposed = false;
@@ -374,12 +366,16 @@ class Runtime {
       url: this.settings.url,
       lastDecision: this.lastDecision,
       launch: this.launch,
+      ...(this.health === 'outdated' && this.client.control() !== 'remote'
+        ? { cli: this.cliView() }
+        : {}),
     };
   }
 
   /** Never awaited by the hook: the decision is already made. */
   onReply(reply: DecideReply): void {
     if (reply !== null) this.lastDecision = replyLabel(reply);
+    if (reply !== null && !('rejected' in reply)) this.orcaAccepted = this.gateway?.version;
     const health = replyHealth(reply, this.health);
     if (health !== this.health) {
       this.health = health;
@@ -442,11 +438,14 @@ class Runtime {
     };
   }
 
-  /** The CLI command to print: the local gateway's own, else the one the launcher finds. */
+  /**
+   * The CLI command to print: the local gateway's own, else the one the launcher finds. While
+   * `outdated`, never the stale gateway's own CLI: it would restart the same old release.
+   */
   cliView(): CliView {
     const find = this.options.findCli ?? findGatewayCli;
     return cliView({
-      gateway: this.gatewayCli ?? null,
+      gateway: this.health === 'outdated' ? null : (this.gatewayCli ?? null),
       found: find(this.env, this.version.gateway),
       version: this.version.gateway,
     });
@@ -832,6 +831,7 @@ class Runtime {
     this.token = await readGatewayToken(this.call, this.env);
     this.client = this.makeClient();
     this.gatewayCli = undefined;
+    this.orcaAccepted = undefined;
     this.health = 'unknown';
     this.gate.reset();
   }
@@ -839,7 +839,9 @@ class Runtime {
   async checkHealth(): Promise<Health> {
     const gateway = await this.client.health(HEALTH_TIMEOUT_MS);
     this.gateway = gateway ?? undefined;
-    this.health = polledHealth(healthOf(gateway?.status ?? null), this.health);
+    const before = this.health;
+    this.health = pollHealth(gateway, this.health, this.orcaAccepted);
+    this.logOutdated(before);
     if (gateway !== null) {
       this.policies = (await this.client.policies(HEALTH_TIMEOUT_MS)) ?? [];
       this.gatewayMode = modeOf(this.policies, POLICY);
@@ -850,6 +852,15 @@ class Runtime {
     if (this.health !== 'offline') this.gate.reset();
     this.showStatus();
     return this.health;
+  }
+
+  /** Log once when the health turns `outdated`; never starts or restarts the gateway. */
+  logOutdated(before: Health): void {
+    if (this.health !== 'outdated' || before === 'outdated') return;
+    const version = this.gateway?.version ?? '';
+    this.orca.log(
+      `local-decider: gateway ${version.startsWith('v') ? version : `v${version}`} is older than ${ORCA_GATEWAY_MIN} and refuses Orca's calls; run "local-decider: Show status" for the restart command`,
+    );
   }
 
   async start(allowYoungRelease = false): Promise<LaunchResult> {
