@@ -43,9 +43,9 @@ npm install --global @ziptie-soft/local-decider
 local-decider --version
 ```
 
-The plugin identifies itself to the gateway as the `orca` harness, which needs a gateway released
-after 3.4.0. With 3.4.0 or older only the built-in guard works, and the status bar shows
-`ld: rejected`. Upgrade with the same `npm install` command.
+The plugin identifies itself to the gateway as the `orca` harness, which needs gateway 3.5.0 or
+newer. With an older gateway only the built-in guard works, and the status bar shows
+`ld: outdated`. Upgrade with the same `npm install` command, then `local-decider gateway restart`.
 
 ## 3. Install an engine
 
@@ -234,7 +234,8 @@ orca plugin logs ziptie-soft.local-decider
 |---|---|---|
 | `ld: offline` / `ld: down` | Gateway not running | `local-decider gateway start`, or the panel's Start button |
 | `ld: degraded` | Engine not loaded or failing | [setup-engines.ai.md](setup-engines.ai.md), then `local-decider gateway status` |
-| `ld: rejected` | Gateway 3.4.0 or older, or a wrong token | Upgrade the gateway (step 2); check the token in the panel's Gateway token card |
+| `ld: outdated` | The running gateway is older than 3.5.0 | Run the restart command that **local-decider: Show status** or the panel prints (it restarts the gateway for every client); if it still reports an older version, upgrade the CLI first (step 2). The plugin never restarts it by itself |
+| `ld: rejected` | The gateway refuses the plugin's calls, such as a wrong token | Check the token in the panel's Gateway token card; upgrade the gateway to 3.5.0 or newer (step 2) |
 | item hidden | Normal while all is well, or Mode is `off`, or Status bar item is `off` | Set Status bar item to `always` to see it |
 | Tool calls never checked, agent status empty; the panel says `Agent hooks: not seen` or the log says `no agent status from terminal` | A PTY wrapper in the shell start-up (such as `lig`) sits between the pane and the agent, so Orca drops its hooks. The plugin sets `LIG_DISABLE=1` for agents Orca launches; agents typed into an Orca terminal and other wrappers are not covered | For `lig`, put `set -q ORCA_PANE_KEY; and set -gx LIG_DISABLE 1` before the line that starts it; for others, skip the wrapper when `ORCA_PANE_KEY` is set (see the plugin README, Troubleshooting). **Ask the user before editing their shell files** |
 | Last route says `preset is for …` or `names no agent` | The `orca` preset names no model for this agent, or lacks the `claude/` / `codex/` prefix | Add one with `--also <agent>/<model>`, or map it as `<agent>/<model>` |

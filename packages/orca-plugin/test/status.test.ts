@@ -4,6 +4,8 @@ import { describe, it } from 'node:test';
 import type { RecentStats } from '../src/panel-protocol.ts';
 import {
   isProblem,
+  outdatedHint,
+  pollHealth,
   polledHealth,
   replyHealth,
   statusNotification,
@@ -30,6 +32,43 @@ describe('replyHealth', () => {
     assert.equal(replyHealth(decision(), 'offline'), 'ok');
     assert.equal(replyHealth(decision(), 'degraded'), 'degraded');
   });
+
+  it('keeps outdated on a refusal and clears it on a decision', () => {
+    assert.equal(replyHealth({ rejected: 400 }, 'outdated'), 'outdated');
+    assert.equal(replyHealth(decision(), 'outdated'), 'ok');
+    assert.equal(replyHealth(null, 'outdated'), 'offline');
+  });
+});
+
+function at(version?: string): { status: string; version?: string } {
+  return { status: 'ok', ...(version === undefined ? {} : { version }) };
+}
+
+describe('pollHealth', () => {
+  it('shows a gateway older than 3.5.0 as outdated', () => {
+    assert.equal(pollHealth(at('3.4.0'), 'unknown', undefined), 'outdated');
+    assert.equal(pollHealth(at('v3.4.9'), 'ok', undefined), 'outdated');
+  });
+
+  it('accepts 3.5.0 and newer, and a missing or odd version', () => {
+    assert.equal(pollHealth(at('3.5.0'), 'unknown', undefined), 'ok');
+    assert.equal(pollHealth(at('3.6.0'), 'unknown', undefined), 'ok');
+    assert.equal(pollHealth(at(), 'unknown', undefined), 'ok');
+    assert.equal(pollHealth(at('dev'), 'unknown', undefined), 'ok');
+  });
+
+  it('is offline without an answer', () => {
+    assert.equal(pollHealth(null, 'outdated', undefined), 'offline');
+  });
+
+  it('trusts an old version that already returned a decision', () => {
+    assert.equal(pollHealth(at('3.4.0'), 'ok', '3.4.0'), 'ok');
+  });
+
+  it('keeps rejected sticky but not outdated', () => {
+    assert.equal(pollHealth(at('3.6.0'), 'rejected', undefined), 'rejected');
+    assert.equal(pollHealth(at('3.6.0'), 'outdated', undefined), 'ok');
+  });
 });
 
 describe('polledHealth', () => {
@@ -54,6 +93,66 @@ describe('status text', () => {
     assert.doesNotMatch(statusReport(rejected), /LOCAL_DECIDER_TOKEN/);
     assert.match(statusReport(rejected), /hint: the gateway refused the call/);
     assert.doesNotMatch(statusReport({ ...rejected, health: 'ok' }), /hint:/);
+  });
+});
+
+describe('outdated gateway', () => {
+  const outdated = {
+    mode: 'guard',
+    health: 'outdated',
+    url: GATEWAY_URL,
+    gatewayMode: 'shadow',
+    gateway: { status: 'ok', version: '3.4.0' },
+  } as const;
+
+  it('shows a warning that names the version and the command', () => {
+    const view = statusView(outdated);
+    assert.equal(view.text, 'ld: outdated');
+    assert.equal(view.tone, 'warning');
+    assert.ok(view.tooltip.length <= 256);
+    assert.match(view.tooltip, /v3\.4\.0/);
+    assert.match(view.tooltip, /3\.5\.0/);
+    assert.match(view.tooltip, /only the guard is active/);
+    assert.match(view.tooltip, /Run "local-decider: Show status"/);
+    assert.equal(isProblem('outdated'), true);
+  });
+
+  it('reports the restart command with a found CLI', () => {
+    const report = statusReport({ ...outdated, cli: { command: 'local-decider' } });
+    assert.match(report, /^Gateway too old for this plugin · v3\.4\.0/);
+    assert.match(
+      report,
+      /hint: Orca needs gateway 3\.5\.0 or newer; this one is v3\.4\.0\. Restarting it briefly affects every client of this gateway; if it still reports an older version, update that CLI first\. Run: local-decider gateway restart/,
+    );
+    assert.doesNotMatch(report, /the gateway refused the call/);
+  });
+
+  it('reports an install and a restart without a CLI', () => {
+    const report = statusReport({ ...outdated, cli: { missing: { version: '3.6.1' } } });
+    assert.match(
+      report,
+      /Run: npm install --global @ziptie-soft\/local-decider@3\.6\.1 && local-decider gateway restart/,
+    );
+    assert.doesNotMatch(report, /the gateway refused the call/);
+  });
+
+  it('reports no command for a remote gateway', () => {
+    const report = statusReport(outdated);
+    assert.match(report, /hint: .*Update and restart the gateway on its host\.$/m);
+    assert.doesNotMatch(report, /Run:|the gateway refused the call/);
+  });
+
+  it('titles the notification', () => {
+    const { title, body } = statusNotification(outdated);
+    assert.equal(title, 'local-decider: Gateway too old for this plugin');
+    assert.match(body, /^Gateway too old for this plugin · v3\.4\.0/);
+  });
+
+  it('gives the hint for a remote gateway without commands', () => {
+    assert.deepEqual(outdatedHint(undefined, undefined), {
+      text: 'Orca needs gateway 3.5.0 or newer; this one is an unknown version. Update and restart the gateway on its host.',
+      commands: [],
+    });
   });
 });
 
@@ -286,6 +385,6 @@ describe('statusReport', () => {
 });
 
 const REJECTED_HINT_TEXT =
-  'hint: the gateway refused the call. The orca harness needs a gateway released after ' +
-  '3.4.0 (update it, then local-decider gateway ensure); HTTP 401 or 403 means check ' +
+  'hint: the gateway refused the call. The orca harness needs gateway 3.5.0 or ' +
+  'newer (update it, then local-decider gateway ensure); HTTP 401 or 403 means check ' +
   "the token in the panel's Gateway token card and the gateway URL.";

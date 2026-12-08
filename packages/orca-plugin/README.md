@@ -78,8 +78,8 @@ The plugin's own settings, with routing and end-of-turn.
    the model's verdicts are recorded. When you trust them, pick **Act** under **Command risk** and
    press **Apply**.
 
-Requirements: Orca 1.4.276 or newer, and a local-decider gateway released after 3.4.0. With an
-older gateway only the guard works, and the status bar shows `ld: rejected`. For a step-by-step
+Requirements: Orca 1.4.276 or newer, and local-decider gateway 3.5.0 or newer. With an older
+gateway only the guard works, and the status bar shows `ld: outdated`. For a step-by-step
 setup, see
 [docs/install-orca.ai.md](https://github.com/ziptie-soft/local-decider/blob/master/docs/install-orca.ai.md).
 
@@ -269,7 +269,8 @@ downloading a model and running a benchmark need a local gateway and its
 control token; without them the controls are disabled and say why.
 
 The **status bar item** is hidden while all is well and appears on a problem: `ld: offline`,
-`ld: down`, `ld: degraded`, or `ld: rejected` (an old gateway, or a wrong token). Its tooltip
+`ld: down`, `ld: degraded`, `ld: outdated` (a gateway older than 3.5.0) or `ld: rejected` (a
+gateway that refuses the plugin's calls, such as a wrong token). Its tooltip
 shows the 24-hour decision counts. Clicking it runs **local-decider: Show status**. Clicking it
 shows a desktop notification with the health, model, command-risk mode and 24-hour counts. The
 plugin cannot open its panel from the status bar yet (Orca has no API for it) and does not use
@@ -314,7 +315,7 @@ The settings are on the plugin's page in Orca's Settings → Plugins:
 |---|---|---|
 | Mode | `guard` | `guard` refuses what the built-in guard flags and asks the gateway's `command-risk` decision; whether that decision can refuse is the gateway's mode. `off` turns the plugin off. |
 | When unsure | `pass` | What to do when a call can't be checked (a shell command too large or nested too deeply) or when the gateway's `command-risk`, in `act` mode, would ask. `pass` leaves it to Claude Code's prompt; `deny` refuses it. |
-| Status bar item | `problems` | `problems` shows the item only when the gateway is offline, down, degraded or refusing the plugin; `always` shows an icon while all is well; `off` never shows it. The panel and the commands work in every mode. |
+| Status bar item | `problems` | `problems` shows the item only when the gateway is offline, down, degraded, too old or refusing the plugin; `always` shows an icon while all is well; `off` never shows it. The panel and the commands work in every mode. |
 | Gateway URL | empty | Empty uses the local gateway: its socket under `~/.local/share/local-decider/run/`, else `http://127.0.0.1:8765`. A bearer token for it comes from the panel's Gateway token card. |
 | Decision timeout (ms) | `1500` | How long one decision may take, from 200 to 1700 ms. |
 | Start the gateway | on | Start an installed gateway when the plugin loads and the gateway is not running. Turn it off if the gateway runs as a service you manage. |
@@ -424,6 +425,13 @@ hook alone.
 </details>
 
 ## Troubleshooting
+
+**The status bar shows `ld: outdated`**: the running gateway is older than 3.5.0 and refuses
+Orca's calls, so only the guard works. **local-decider: Show status** and the panel print the
+command that restarts it with the CLI the plugin finds (or the `npm install` of the pinned
+version first, when none is found). The plugin never restarts it for you: a restart briefly
+affects every client of the gateway. If it still reports an older version after the restart,
+update that CLI first. For a remote gateway, update and restart it on its host.
 
 **The plugin never sees an agent's tool calls**, and Orca's agent status for that pane stays
 empty. Orca accepts hooks only from the pane's own agent process. A PTY wrapper started from your

@@ -8,6 +8,7 @@ import {
   Badge,
   Button,
   Callout,
+  Code,
   EmptyState,
   Heading,
   IconButton,
@@ -48,6 +49,7 @@ import { skipWhileInFlight } from './in-flight.ts';
 import {
   healthBadge,
   offlineStart,
+  outdatedNotice,
   YOUNG_RELEASE_TEXT,
   YOUNG_RELEASE_TITLE,
   youngRelease,
@@ -142,6 +144,21 @@ function OfflineNotice(props: { state: PanelState; busy: boolean }): OrcaNode {
   );
 }
 
+function OutdatedNotice(props: { state: PanelState }): OrcaNode {
+  const notice = outdatedNotice(props.state);
+  if (notice === undefined) return null;
+  return (
+    <Callout tone="warning" title="The gateway is too old for Orca">
+      <Stack gap="sm">
+        <Text>{notice.text}</Text>
+        {notice.commands.map((command) => (
+          <Code block>{command}</Code>
+        ))}
+      </Stack>
+    </Callout>
+  );
+}
+
 function YoungReleaseNotice(props: { state: PanelState; busy: boolean }): OrcaNode {
   if (!youngRelease(props.state)) return null;
   return (
@@ -170,6 +187,7 @@ export default function Panel(): OrcaNode {
     <Stack gap="md">
       <Header state={state} busy={busy} />
       <OfflineNotice state={state} busy={busy} />
+      <OutdatedNotice state={state} />
       <YoungReleaseNotice state={state} busy={busy} />
       {notice === null ? null : (
         <Callout tone={notice.ok ? 'success' : 'danger'}>{notice.message}</Callout>

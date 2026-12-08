@@ -10,6 +10,7 @@ import {
   INSTALL_HINT,
   modeOptions,
   offlineStart,
+  outdatedNotice,
   pickedMode,
   pluginRows,
   statsRows,
@@ -83,6 +84,7 @@ describe('panel model', () => {
       down: 'danger',
       offline: 'warning',
       rejected: 'warning',
+      outdated: 'warning',
       unknown: 'neutral',
     };
     for (const [health, tone] of Object.entries(tones)) {
@@ -248,6 +250,45 @@ describe('panel model', () => {
     assert.match(endOfTurn('on', { turnOutcomeMode: 'shadow' }) ?? '', /^on \(.*shadow.*recorded/);
     assert.equal(endOfTurn('on', { turnOutcomeMode: 'off' }), 'on (gateway turn-outcome off)');
     assert.equal(endOfTurn('on', { turnOutcomeMode: 'unknown' }), 'on');
+  });
+});
+
+describe('outdated notice', () => {
+  const gateway = { status: 'ok', version: '3.4.0' };
+
+  it('shows nothing unless the gateway is outdated', () => {
+    assert.equal(outdatedNotice(state({ gateway })), undefined);
+    assert.equal(outdatedNotice(state({ health: 'rejected', gateway })), undefined);
+  });
+
+  it('names the badge', () => {
+    assert.equal(
+      healthBadge(state({ health: 'outdated', gateway })).text,
+      'Gateway too old for this plugin',
+    );
+  });
+
+  it('gives the restart command with a found CLI', () => {
+    const notice = outdatedNotice(state({ health: 'outdated', gateway }));
+    assert.match(notice?.text ?? '', /needs gateway 3\.5\.0 or newer; this one is v3\.4\.0/);
+    assert.match(notice?.text ?? '', /update that CLI first/);
+    assert.deepEqual(notice?.commands, ['local-decider gateway restart']);
+  });
+
+  it('installs the pinned CLI first when none is found', () => {
+    const notice = outdatedNotice(
+      state({ health: 'outdated', gateway, cli: { missing: { version: '3.6.1' } } }),
+    );
+    assert.deepEqual(notice?.commands, [
+      'npm install --global @ziptie-soft/local-decider@3.6.1',
+      'local-decider gateway restart',
+    ]);
+  });
+
+  it('gives no command for a remote gateway', () => {
+    const notice = outdatedNotice(state({ health: 'outdated', gateway, control: 'remote' }));
+    assert.match(notice?.text ?? '', /Update and restart the gateway on its host\./);
+    assert.deepEqual(notice?.commands, []);
   });
 });
 

@@ -515,6 +515,123 @@ describe('worker launcher env', () => {
   });
 });
 
+const outdatedLogs = (f: FakeOrca): string[] =>
+  f.logs.filter((l) => l.includes('is older than 3.5.0'));
+
+describe('worker outdated gateway', () => {
+  const configBody = { cli: { node: '/opt/n/node', script: '/opt/ld/cli.js' }, config: {} };
+  /** A gateway reporting `gateway.version`; decide calls answer a decision only when `accepts`. */
+  function versioned(gateway: { version: string; accepts: boolean }): typeof fetch {
+    return async (url) => {
+      const path = url instanceof Request ? url.url : url.toString();
+      if (path.endsWith('/health')) {
+        return new Response(JSON.stringify({ status: 'ok', version: gateway.version }));
+      }
+      if (path.endsWith('/v1/policies')) {
+        return new Response(JSON.stringify([{ id: 'command-risk', mode: 'shadow' }]));
+      }
+      if (path.endsWith('/v1/config')) return new Response(JSON.stringify(configBody));
+      return gateway.accepts
+        ? new Response(JSON.stringify(decision()))
+        : new Response(JSON.stringify({ error: 'bad request' }), { status: 400 });
+    };
+  }
+
+  it('shows ld: outdated, never launches and logs once across polls', async () => {
+    const f = fakeOrca();
+    const rt = activateWith(f.orca, {
+      fetch: versioned({ version: '3.4.0', accepts: false }),
+      root: root(),
+      env: {},
+      launch: failLaunch,
+      findCli: () => null,
+    });
+    await settle();
+    await rt.checkHealth();
+    await rt.checkHealth();
+    assert.equal(await f.hooks[0]?.(event()), undefined);
+    assert.equal(rt.health, 'outdated');
+    const last = f.calls.filter((c) => c.method === 'statusBar.update').at(-1)?.params as {
+      text: string;
+      tone: string;
+    };
+    assert.equal(last.text, 'ld: outdated');
+    assert.equal(last.tone, 'warning');
+    assert.deepEqual(outdatedLogs(f), [
+      'local-decider: gateway v3.4.0 is older than 3.5.0 and refuses Orca\'s calls; run "local-decider: Show status" for the restart command',
+    ]);
+  });
+
+  it('prints the restart command with the CLI it finds, not the stale gateway CLI', async () => {
+    const f = fakeOrca();
+    const rt = activateWith(f.orca, {
+      fetch: versioned({ version: '3.4.0', accepts: false }),
+      root: root(),
+      env: { LOCAL_DECIDER_CONFIG_DIR: withToken() },
+      launch: failLaunch,
+      findCli: () => ({ path: '/m/cli.js', source: 'managed' }),
+    });
+    await settle();
+    const report = String(await f.commands.get(STATUS_COMMAND)?.(undefined));
+    assert.match(report, /^Gateway too old for this plugin · v3\.4\.0/);
+    assert.match(report, /Run: node '\/m\/cli\.js' gateway restart/);
+    assert.doesNotMatch(report, /\/opt\/n\/node|\/opt\/ld\/cli\.js/);
+    assert.doesNotMatch(report, /hint: the gateway refused/);
+    assert.deepEqual(rt.panelState().cli, { command: "node '/m/cli.js'" });
+  });
+
+  it('prints the npm install of the pinned version when no CLI is found', async () => {
+    const f = fakeOrca();
+    activateWith(f.orca, {
+      fetch: versioned({ version: '3.4.0', accepts: false }),
+      root: root(),
+      env: {},
+      launch: failLaunch,
+      findCli: () => null,
+    });
+    await settle();
+    const report = String(await f.commands.get(STATUS_COMMAND)?.(undefined));
+    assert.match(
+      report,
+      /Run: npm install --global @ziptie-soft\/local-decider@7\.7\.7 && local-decider gateway restart/,
+    );
+  });
+
+  it('returns to ok once the gateway reports 3.5.0', async () => {
+    const gateway = { version: '3.4.0', accepts: false };
+    const f = fakeOrca();
+    const rt = activateWith(f.orca, {
+      fetch: versioned(gateway),
+      root: root(),
+      env: {},
+      launch: failLaunch,
+      findCli: () => null,
+    });
+    await settle();
+    assert.equal(rt.health, 'outdated');
+    gateway.version = '3.5.0';
+    gateway.accepts = true;
+    assert.equal(await rt.checkHealth(), 'ok');
+  });
+
+  it('is not outdated when a gateway reporting an old version returns a decision', async () => {
+    const f = fakeOrca();
+    const rt = activateWith(f.orca, {
+      fetch: versioned({ version: '3.4.0', accepts: true }),
+      root: root(),
+      env: {},
+      launch: failLaunch,
+      findCli: () => null,
+    });
+    await settle();
+    assert.equal(rt.health, 'outdated');
+    const result = await f.hooks[0]?.(event());
+    assert.match(result?.deny ?? '', /^local-decider command-risk: deny/);
+    assert.equal(rt.health, 'ok');
+    assert.equal(await rt.checkHealth(), 'ok');
+  });
+});
+
 describe('worker CLI command', () => {
   const configBody = { cli: { node: '/opt/n/node', script: '/opt/ld/cli.js' }, config: {} };
   const configFetch: typeof fetch = async (url) => {
