@@ -1,4 +1,5 @@
 /** The status bar item's text, tone and tooltip, and the `local-decider.status` command's text. */
+import { restartCommands, type CliView } from './cli-command.ts';
 import type { DecideReply, GatewayHealth, PolicyMode } from './gateway.ts';
 import type { RecentStats } from './panel-protocol.ts';
 import { modeSummary, shortModel, statCells } from './panel/popup-model.ts';
@@ -6,9 +7,10 @@ import type { GateMode, StatusBarDisplay } from './settings.ts';
 
 /**
  * `/health` status, `offline` when the gateway did not answer, `rejected` when it answers but
- * refuses decide calls, `unknown` before the first check.
+ * refuses decide calls, `outdated` when its version predates the orca harness, `unknown` before
+ * the first check.
  */
-export type Health = 'ok' | 'degraded' | 'down' | 'offline' | 'rejected' | 'unknown';
+export type Health = 'ok' | 'degraded' | 'down' | 'offline' | 'rejected' | 'outdated' | 'unknown';
 export type Tone = 'neutral' | 'accent' | 'success' | 'warning' | 'danger';
 
 export interface StatusView {
@@ -25,9 +27,31 @@ export interface StatusState {
   readonly gateway?: GatewayHealth | undefined;
   readonly lastDecision?: string | undefined;
   readonly launch?: string | undefined;
+  /** The CLI for the restart command; set only while `outdated` and the gateway is local. */
+  readonly cli?: CliView | undefined;
 }
 
-export function healthOf(status: string | null): Health {
+/** The first gateway whose core accepts the `orca` harness. */
+export const ORCA_GATEWAY_MIN = '3.5.0';
+
+/** Whether dotted version `a` is at least `b`; a missing or odd version is older. */
+export function atLeast(a: string | undefined, b: string): boolean {
+  const left = /^v?(\d+)\.(\d+)\.(\d+)/
+    .exec(a ?? '')
+    ?.slice(1)
+    .map(Number);
+  if (left === undefined) return false;
+  const right = b.split('.').map(Number);
+  const at = left.findIndex((n, i) => n !== right[i]);
+  return at === -1 || (left[at] ?? 0) > (right[at] ?? 0);
+}
+
+/** A gateway that reports a release older than 3.5.0; a missing or odd version is not one. */
+function outdatedGateway(version: string | undefined): boolean {
+  return /^v?\d+\.\d+\.\d+/.test(version ?? '') && !atLeast(version, ORCA_GATEWAY_MIN);
+}
+
+function healthOf(status: string | null): Health {
   if (status === null) return 'offline';
   return status === 'ok' || status === 'degraded' || status === 'down' ? status : 'degraded';
 }
@@ -38,19 +62,35 @@ const TONES: Readonly<Record<Health, Tone>> = {
   down: 'danger',
   offline: 'warning',
   rejected: 'warning',
+  outdated: 'warning',
   unknown: 'neutral',
 };
 
-/** The health a decide reply shows. A decision clears offline and rejected. */
+/** The health a decide reply shows. A refusal keeps outdated; a decision clears offline,
+ * rejected and outdated. */
 export function replyHealth(reply: DecideReply, current: Health): Health {
   if (reply === null) return 'offline';
-  if ('rejected' in reply) return 'rejected';
-  return current === 'offline' || current === 'rejected' ? 'ok' : current;
+  if ('rejected' in reply) return current === 'outdated' ? 'outdated' : 'rejected';
+  return current === 'offline' || current === 'rejected' || current === 'outdated' ? 'ok' : current;
 }
 
 /** `/health` cannot see a refusal, so a poll that reaches the gateway keeps `rejected`. */
 export function polledHealth(polled: Health, current: Health): Health {
   return current === 'rejected' && polled !== 'offline' ? 'rejected' : polled;
+}
+
+/**
+ * The health a `/health` poll shows: `outdated` while the gateway reports a release older than
+ * 3.5.0, unless that same version already returned a decision (a dev build). Not sticky.
+ */
+export function pollHealth(
+  gateway: GatewayHealth | null,
+  current: Health,
+  accepted: string | undefined,
+): Health {
+  if (gateway === null) return 'offline';
+  if (outdatedGateway(gateway.version) && gateway.version !== accepted) return 'outdated';
+  return polledHealth(healthOf(gateway.status), current);
 }
 
 /** What the gateway's command-risk mode means for a call. */
@@ -87,6 +127,9 @@ function baseTooltip(state: StatusState): string {
   if (state.health === 'rejected') {
     return `local-decider: the gateway refuses this plugin's calls; only the guard is active. Run "local-decider: Show status".`;
   }
+  if (state.health === 'outdated') {
+    return `local-decider: gateway ${versionText(state.gateway?.version)} is older than ${ORCA_GATEWAY_MIN} and refuses this plugin's calls; only the guard is active. Run "local-decider: Show status".`;
+  }
   if (state.health === 'ok') {
     return `local-decider: guard on; command-risk in ${state.gatewayMode} (${modeMeaning(state.gatewayMode)})`;
   }
@@ -102,7 +145,11 @@ function labelOf(state: StatusState): string {
 /** A health the person should look at; `unknown` (before the first check) is not one. */
 export function isProblem(health: Health): boolean {
   return (
-    health === 'degraded' || health === 'offline' || health === 'rejected' || health === 'down'
+    health === 'degraded' ||
+    health === 'offline' ||
+    health === 'rejected' ||
+    health === 'outdated' ||
+    health === 'down'
   );
 }
 
@@ -133,9 +180,42 @@ export function statusParams(
 }
 
 const REJECTED_HINT =
-  'hint: the gateway refused the call. The orca harness needs a gateway released after ' +
-  '3.4.0 (update it, then local-decider gateway ensure); HTTP 401 or 403 means check ' +
+  `hint: the gateway refused the call. The orca harness needs gateway ${ORCA_GATEWAY_MIN} or ` +
+  'newer (update it, then local-decider gateway ensure); HTTP 401 or 403 means check ' +
   "the token in the panel's Gateway token card and the gateway URL.";
+
+/** `v3.4.0` for `3.4.0` or `v3.4.0`; `an unknown version` when missing. */
+function versionText(version: string | undefined): string {
+  if (version === undefined) return 'an unknown version';
+  return version.startsWith('v') ? version : `v${version}`;
+}
+
+/**
+ * What to do about a gateway older than 3.5.0: the text, and the commands that restart it with
+ * `cli` (none for a remote gateway, `cli` undefined). Never starts or restarts anything itself.
+ */
+export function outdatedHint(
+  version: string | undefined,
+  cli: CliView | undefined,
+): { readonly text: string; readonly commands: readonly string[] } {
+  const needs = `Orca needs gateway ${ORCA_GATEWAY_MIN} or newer; this one is ${versionText(version)}.`;
+  if (cli === undefined) {
+    return { text: `${needs} Update and restart the gateway on its host.`, commands: [] };
+  }
+  const affects = 'Restarting it briefly affects every client of this gateway';
+  const text =
+    'command' in cli
+      ? `${needs} ${affects}; if it still reports an older version, update that CLI first.`
+      : `${needs} Install the CLI and restart the gateway. ${affects}.`;
+  return { text, commands: restartCommands(cli) };
+}
+
+function hintLine(state: StatusState): string | undefined {
+  if (state.health === 'rejected') return REJECTED_HINT;
+  if (state.health !== 'outdated') return undefined;
+  const { text, commands } = outdatedHint(state.gateway?.version, state.cli);
+  return commands.length === 0 ? `hint: ${text}` : `hint: ${text} Run: ${commands.join(' && ')}`;
+}
 
 const GATEWAY_TEXT: Readonly<Record<Health, string>> = {
   ok: 'Gateway ok',
@@ -143,6 +223,7 @@ const GATEWAY_TEXT: Readonly<Record<Health, string>> = {
   down: 'Gateway down',
   offline: 'Gateway offline',
   rejected: 'Gateway refuses this plugin',
+  outdated: 'Gateway too old for this plugin',
   unknown: 'Checking the gateway',
 };
 
@@ -157,7 +238,7 @@ function gatewayLine(state: StatusState): string {
   const version = state.gateway?.version;
   const text = GATEWAY_TEXT[state.health];
   if (version === undefined) return text;
-  return `${text} · ${version.startsWith('v') ? version : `v${version}`}`;
+  return `${text} · ${versionText(version)}`;
 }
 
 function modelLine(gateway: GatewayHealth | undefined): string | undefined {
@@ -187,7 +268,7 @@ export function statusReport(state: StatusState, recent?: RecentStats | null): s
     latencyLine(state.gateway),
     `Command risk: ${state.gatewayMode}. ${modeSummary(state.gatewayMode)}`,
     counts === '' ? undefined : counts,
-    state.health === 'rejected' ? REJECTED_HINT : undefined,
+    hintLine(state),
     state.launch !== undefined && (state.health === 'down' || state.health === 'offline')
       ? `Last start: ${state.launch}`
       : undefined,

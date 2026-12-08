@@ -13,7 +13,7 @@ import {
   type TokenSource,
   type TokenStorage,
 } from '../panel-protocol.ts';
-import { modeMeaning, statusView, type Tone } from '../status.ts';
+import { modeMeaning, outdatedHint, statusView, type Tone } from '../status.ts';
 
 export interface Row {
   readonly label: string;
@@ -65,6 +65,7 @@ const BADGE_TEXT: Readonly<Record<PanelState['health'], string>> = {
   down: 'Gateway down',
   offline: 'Gateway offline',
   rejected: 'Gateway refuses this plugin',
+  outdated: 'Gateway too old for this plugin',
   unknown: 'Checking the gateway',
 };
 
@@ -121,6 +122,17 @@ export function offlineStart(state: PanelState): { canStart: boolean; note?: str
   const missing =
     state.launch?.startsWith('not-installed:') === true && !state.settings.autoInstall;
   return missing ? { canStart: true, note: INSTALL_HINT } : { canStart: true };
+}
+
+/**
+ * What the Outdated callout says: the text and the commands to paste, none for a remote gateway;
+ * undefined unless the gateway is too old for Orca. The panel never restarts the gateway itself.
+ */
+export function outdatedNotice(
+  state: PanelState,
+): { readonly text: string; readonly commands: readonly string[] } | undefined {
+  if (state.health !== 'outdated') return undefined;
+  return outdatedHint(state.gateway?.version, state.control === 'remote' ? undefined : state.cli);
 }
 
 export const YOUNG_RELEASE_TITLE = 'This gateway release is less than 72 hours old';
