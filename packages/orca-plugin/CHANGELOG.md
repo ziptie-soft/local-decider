@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.2.1](https://github.com/ziptie-soft/local-decider/compare/orca-plugin-v1.2.0...orca-plugin-v1.2.1) (2026-12-08)
+
+
+### Bug Fixes
+
+* **orca-plugin:** detect a gateway too old for Orca from its version ([3ec3691](https://github.com/ziptie-soft/local-decider/commit/3ec3691d9793e9ab2896a8b1e7de5c952fd13170))
+
 ## [1.2.0](https://github.com/ziptie-soft/local-decider/compare/orca-plugin-v1.1.1...orca-plugin-v1.2.0) (2026-12-04)
 
 
