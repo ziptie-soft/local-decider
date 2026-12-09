@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.2.2](https://github.com/ziptie-soft/local-decider/compare/orca-plugin-v1.2.1...orca-plugin-v1.2.2) (2026-12-09)
+
+
+### Bug Fixes
+
+* **orca-plugin:** offer the gateway's HTTP MCP endpoint instead of the local-decider command ([1a965f3](https://github.com/ziptie-soft/local-decider/commit/1a965f3d44ae2cf576faf6881b251b6614ddd632))
+
 ## [1.2.1](https://github.com/ziptie-soft/local-decider/compare/orca-plugin-v1.2.0...orca-plugin-v1.2.1) (2026-12-08)
 
 

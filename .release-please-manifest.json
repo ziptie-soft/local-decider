@@ -1,7 +1,7 @@
 {
   "packages/core": "3.4.0",
   "packages/gateway": "3.6.0",
-  "packages/orca-plugin": "1.2.1",
+  "packages/orca-plugin": "1.2.2",
   "packages/paseo-plugin": "3.4.0",
   "packages/pi-plugin": "1.2.0",
   "plugins/local-decider": "3.2.0"
