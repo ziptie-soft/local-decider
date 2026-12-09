@@ -8,7 +8,7 @@ plugin authors who want to offer it to the agents their host launches.
 
 | Transport | How to reach it | Notes |
 | --- | --- | --- |
-| stdio | `local-decider mcp` | Proxies to the running gateway. Use this in plugin manifests and agent configs. |
+| stdio | `local-decider mcp` | Proxies to the running gateway. Use this in agent configs when the CLI is on `PATH`. |
 | Streamable HTTP | `POST http://127.0.0.1:8765/mcp` | Stateless; a fresh server per request. Served by the gateway itself. |
 
 Both transports expose the same two tools. The stdio server reaches the gateway the way the CLI
@@ -109,14 +109,17 @@ A client that speaks streamable HTTP can use `http://127.0.0.1:8765/mcp` instead
 A host plugin can hand the server to the agents its host launches, so each agent gets it without
 its own configuration:
 
-- **Orca** declares it in the manifest (`contributes.mcpServers`, Orca 1.4.276 or later); see
+- **Orca** declares the gateway's HTTP endpoint in the manifest (`contributes.mcpServers` with a
+  `url`, Orca 1.4.276 or later): a manifest entry can't point at the plugin's managed gateway
+  install, and `local-decider` is often not on the agent's `PATH`; see
   [packages/orca-plugin/README.md](../packages/orca-plugin/README.md#mcp-server).
 - **Paseo** serves its own `local_decider_*` tools through Paseo's MCP server instead; see
   [packages/paseo-plugin/README.md](../packages/paseo-plugin/README.md).
 
 For a new plugin:
 
-1. Prefer the stdio form, `local-decider mcp`, with no arguments beyond `mcp`.
+1. Prefer the stdio form, `local-decider mcp`, with no arguments beyond `mcp`, when the host can
+   find the CLI; otherwise offer the gateway's loopback URL, `http://127.0.0.1:8765/mcp`.
 2. Put no token in the server's `env` or arguments. Agent processes must never receive a bearer
    token, so do not offer the server when the gateway is remote or needs one
    ([security.md](security.md)).

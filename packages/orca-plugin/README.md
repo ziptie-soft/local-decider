@@ -224,8 +224,11 @@ and `policies` lists the policies an agent can call.
 <summary>Details</summary>
 
 Orca lists the server as `local-decider` under **From plugins** in Settings → MCP servers and
-starts it with `local-decider mcp`, a stdio server that proxies to the running gateway. It needs
-`local-decider` on the agent's `PATH` and a running gateway. To turn it off, switch the
+connects agents to the gateway's own HTTP MCP endpoint, `http://127.0.0.1:8765/mcp`. It needs a
+running gateway on that default address, and nothing on `PATH`. A gateway on another port, on
+another host or with a bearer token doesn't match the entry: switch it off and add your own in
+Settings → MCP servers, such as `http://127.0.0.1:<port>/mcp`, or `local-decider mcp` when the
+CLI is on `PATH`. Never put a token in an agent's MCP config. To turn the server off, switch the
 `local-decider` entry off in Orca's Settings → MCP servers; the plugin's own checks are
 unaffected. [docs/mcp.md](https://github.com/ziptie-soft/local-decider/blob/master/docs/mcp.md)
 describes the tools, their inputs and their results.

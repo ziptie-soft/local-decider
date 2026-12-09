@@ -3,6 +3,8 @@ import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, sep } from 'node:path';
 import { describe, it } from 'node:test';
 
+import { DEFAULT_URL } from '../src/settings.ts';
+
 // Orca runs src/worker.ts straight from the plugin folder: there is no install step and no
 // node_modules, so the plugin imports only node: modules. Code shared with core and the launcher
 // is vendored under src/core/ and src/launcher/, and the Orca API is described by local structural
@@ -53,6 +55,18 @@ describe('plugin sources', () => {
     const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as { version: string };
     assert.equal(plugin.version, pkg.version);
     assert.ok(statSync(join(root, plugin.main)).isFile());
+  });
+
+  // A manifest entry can't name the plugin folder or the managed gateway install, and
+  // `local-decider` is often not on the agent's PATH, so agents reach the default gateway's own
+  // HTTP endpoint. No env or headers: a token must never reach an agent.
+  it("offer the default gateway's HTTP MCP endpoint", () => {
+    const plugin = JSON.parse(readFileSync(join(root, 'orca-plugin.json'), 'utf8')) as {
+      contributes: { mcpServers: unknown[] };
+    };
+    assert.deepEqual(plugin.contributes.mcpServers, [
+      { name: 'local-decider', url: `${DEFAULT_URL}/mcp` },
+    ]);
   });
 
   // Orca's Git install reads orca-plugin.json at the repository root and cannot take a subfolder,
