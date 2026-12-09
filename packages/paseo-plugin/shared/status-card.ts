@@ -28,6 +28,32 @@ export interface GatewayRow {
   readonly hint: string;
   /** The install guide to offer while the gateway cannot be reached; https only. */
   readonly guideUrl?: string;
+  /** The command that installs and starts the pinned gateway, while none is installed. */
+  readonly installCommand?: string;
+}
+
+const PINNED_INSTALL =
+  /npm install -g @ziptie-soft\/local-decider@(\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?)(?![\w.-])/;
+
+/**
+ * The install command for a launch that found no gateway, rebuilt from the pinned version in the
+ * launcher's message, so the copied text is never other message content. The plugin never runs it.
+ */
+export function gatewayInstallCommand(launch: Status['launch'] | undefined): string | null {
+  if (launch?.status !== 'not-installed') return null;
+  const version = PINNED_INSTALL.exec(launch.message)?.[1];
+  return version === undefined
+    ? null
+    : `npm install -g @ziptie-soft/local-decider@${version} && local-decider gateway start`;
+}
+
+function notInstalledRow(status: StatusLike, installCommand: string): GatewayRow {
+  return {
+    label: 'The gateway is not installed',
+    hint: `No local-decider gateway on the computer that runs the Paseo daemon. The plugin does not install it: run ${installCommand} there, then press Refresh.`,
+    installCommand,
+    ...guideOf(status.launch),
+  };
 }
 
 /** What auto-start said, as a sentence for the down row; empty when it has nothing to add. */
@@ -51,6 +77,8 @@ export function gatewayRow(status: StatusLike | undefined): GatewayRow {
     return { label: 'Gateway', hint: 'Checking…' };
   }
   if (!status.up) {
+    const installCommand = gatewayInstallCommand(status.launch);
+    if (installCommand !== null) return notInstalledRow(status, installCommand);
     return {
       label: 'Cannot reach the gateway',
       hint: `No answer from ${status.socket ?? status.gatewayUrl}.${launchSentence(status.launch)} Start it with: local-decider gateway start (on the computer that runs the Paseo daemon). Or press Start under Details › Gateway service.`,

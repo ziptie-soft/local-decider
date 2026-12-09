@@ -55,8 +55,10 @@ same time. The plugin finds the CLI through `LOCAL_DECIDER_BIN`, its own managed
 - Set `LOCAL_DECIDER_AUTOSTART=0` (or `off`, `false`) in the daemon's environment to turn it off.
 
 **No auto-install.** The Paseo plugin never installs the gateway, and ignores
-`LOCAL_DECIDER_AUTOINSTALL`. When no gateway is found, it shows the command to run:
-`npm install -g @ziptie-soft/local-decider@<version>`, with the version this plugin pins.
+`LOCAL_DECIDER_AUTOINSTALL`. When no gateway is found, Status shows **Install the gateway** with
+the command to run on the daemon machine and a **Copy command** button:
+`npm install -g @ziptie-soft/local-decider@<version> && local-decider gateway start`, with the
+version this plugin pins.
 
 A remote gateway must use https and needs `LOCAL_DECIDER_TOKEN` and
 `LOCAL_DECIDER_TOKEN_ORIGIN` in the daemon's environment. The bearer goes only to that origin or
