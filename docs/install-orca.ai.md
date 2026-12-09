@@ -88,7 +88,8 @@ type a fingerprint yourself. The access is:
 - A **local-decider** panel in the right sidebar.
 - Hooks on tool calls, agent launches and `terminal.send`: it also refuses a risky shell command
   that Orca's CLI or another plugin types into a plain terminal.
-- An MCP server, `local-decider` (`local-decider mcp`), offered to the agents Orca launches.
+- An MCP server, `local-decider` (the gateway's `http://127.0.0.1:8765/mcp`), offered to the agents
+  Orca launches.
 
 In the Orca app the same approval is a dialog. An update that adds access asks again
 (`approval_stale`, exit code 3). Updating from a release without the Gateway token card asks once
@@ -204,8 +205,10 @@ act (`local-decider policies mode routing act`) is gateway-wide, so **ask the us
 ### MCP server
 
 The plugin offers the gateway's MCP server (`decide` and `policies`, advisory only) to the agents
-Orca launches. It needs `local-decider` on the agents' `PATH` and a running gateway. To turn it off,
-the user switches the `local-decider` entry off under **Settings → MCP servers → From plugins**.
+Orca launches, at the gateway's own `http://127.0.0.1:8765/mcp`. It needs a running gateway on
+that default address and nothing on `PATH`; with another port, a remote gateway or a bearer token,
+the user switches the entry off and adds their own. To turn it off, the user switches the
+`local-decider` entry off under **Settings → MCP servers → From plugins**.
 [mcp.md](mcp.md) describes the tools.
 
 ## 7. Verify
