@@ -378,8 +378,15 @@ describe('row explanation', () => {
   });
 
   it('parses old row data with defaults', () => {
-    const { probabilities, rule, precedent, variant, truncated, pluginMode, ...old } = rowOf();
-    void [probabilities, rule, precedent, variant, truncated, pluginMode];
+    const {
+      probabilities: _probabilities,
+      rule: _rule,
+      precedent: _precedent,
+      variant: _variant,
+      truncated: _truncated,
+      pluginMode: _pluginMode,
+      ...old
+    } = rowOf();
     const row = decisionRowSchema.parse(old);
     assert.deepEqual(row.probabilities, {});
     assert.deepEqual(
@@ -467,8 +474,7 @@ describe('model source on a row', () => {
     const unknown = response({ modelSource: 'elsewhere' as unknown as 'policy' });
     const row = toRowData(unknown, { source: 'turn', key: 't1', enforced: false });
     assert.equal(row.modelSource, null);
-    const { modelSource, ...old } = rowWith('policy');
-    void modelSource;
+    const { modelSource: _modelSource, ...old } = rowWith('policy');
     assert.equal(decisionRowSchema.parse(old).modelSource, null);
   });
 

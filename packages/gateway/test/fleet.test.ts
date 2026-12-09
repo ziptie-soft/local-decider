@@ -132,7 +132,13 @@ async function loaded(
     decider.decide('permission', request(n + 1), signal()),
   );
   await flush();
-  return { decider, engine, done: async (): Promise<void> => void (await Promise.all(pending)) };
+  return {
+    decider,
+    engine,
+    done: async (): Promise<void> => {
+      await Promise.all(pending);
+    },
+  };
 }
 
 describe('budgetMs admission', () => {
