@@ -1,5 +1,18 @@
 # Changelog
 
+## [3.5.0](https://github.com/ziptie-soft/local-decider/compare/paseo-plugin-v3.4.0...paseo-plugin-v3.5.0) (2026-12-09)
+
+
+### Features
+
+* **paseo-plugin:** compare the gateway version with the pinned one and offer update commands ([788cd19](https://github.com/ziptie-soft/local-decider/commit/788cd1945d2048fd04fb653375cd757dfc7526d9))
+* **paseo-plugin:** show a copyable install command when the gateway is missing ([94dcf69](https://github.com/ziptie-soft/local-decider/commit/94dcf696d59925637be06f40619bacd6637db5b7))
+
+
+### Bug Fixes
+
+* **paseo-plugin:** never auto-install the gateway ([346aafc](https://github.com/ziptie-soft/local-decider/commit/346aafc57984f6b60206ca5fc252fb1b57d0af8e))
+
 ## [3.4.0](https://github.com/ziptie-soft/local-decider/compare/paseo-plugin-v3.3.1...paseo-plugin-v3.4.0) (2026-12-04)
 
 
