@@ -32,6 +32,10 @@ export const statusSchema = z.object({
       guideUrl: z.string().optional(),
     })
     .nullable(),
+  /** The version the gateway reports; null when down, unreported or from an older plugin. */
+  version: z.string().nullable().default(null),
+  /** The gateway version this plugin pins; null from an older plugin. */
+  pinnedVersion: z.string().nullable().default(null),
 });
 
 export type Status = z.output<typeof statusSchema>;

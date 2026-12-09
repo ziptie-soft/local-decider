@@ -300,7 +300,13 @@ export default function contribute(server: PluginServerContext): () => void {
   server.addHook('agent.create.before', async (payload, ctx) => onCreate(payload, ctx));
   server.addHook('agent.open.before', async (payload) => onOpen(payload));
 
-  const status = createStatusHandler(deps, undefined, markHealth, maybeLaunch);
+  const status = createStatusHandler(
+    deps,
+    undefined,
+    markHealth,
+    maybeLaunch,
+    pinnedGatewayVersion(),
+  );
   server.handle(statusRpc, async () => status());
   server.handle(statsRpc, async () => statsText(deps));
   server.handle(reviewRpc, async () => review.view());

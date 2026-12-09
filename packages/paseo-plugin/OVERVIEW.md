@@ -60,6 +60,12 @@ the command to run on the daemon machine and a **Copy command** button:
 `npm install -g @ziptie-soft/local-decider@<version> && local-decider gateway start`, with the
 version this plugin pins.
 
+**Version check.** While the gateway answers, Status shows its version against the one this
+plugin is built for. An older gateway gets **Copy update command**:
+`npm install -g @ziptie-soft/local-decider@<version> && local-decider gateway restart`, run on the
+daemon machine. Restarting briefly affects every client of the gateway. A matching or newer
+gateway gets **Copy check command** (`local-decider --version`). The plugin never runs either.
+
 A remote gateway must use https and needs `LOCAL_DECIDER_TOKEN` and
 `LOCAL_DECIDER_TOKEN_ORIGIN` in the daemon's environment. The bearer goes only to that origin or
 to loopback, and is never stored in plugin settings, which every connected client can read. For
