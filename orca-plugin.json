@@ -3,7 +3,7 @@
   "manifestVersion": 2,
   "id": "local-decider",
   "name": "local-decider",
-  "version": "1.2.1",
+  "version": "1.2.2",
   "description": "Refuses risky Claude Code tool calls and terminal sends in Orca, routes new agents to a model tier and flags turns that need you, using a deterministic guard and a local decision model.",
   "author": {
     "name": "ziptie-soft",
@@ -83,10 +83,7 @@
     "mcpServers": [
       {
         "name": "local-decider",
-        "command": "local-decider",
-        "args": [
-          "mcp"
-        ]
+        "url": "http://127.0.0.1:8765/mcp"
       }
     ],
     "panels": [
