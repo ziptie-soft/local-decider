@@ -3,6 +3,7 @@
  * Permission labels: labels.ts.
  */
 import type { GatewayHealth } from '../shared/decision.ts';
+import { cleanVersion } from '../shared/gateway-version.ts';
 import { parseProgress } from '../shared/machine.ts';
 import { manualInput } from '../shared/manual.ts';
 import { fields } from '../shared/parse.ts';
@@ -41,6 +42,10 @@ export interface StatusResult {
   downStreak: number;
   checkedAt: string;
   launch: LaunchSummary | null;
+  /** The version the gateway reports in `/health`; null when down or not reported. */
+  version: string | null;
+  /** The gateway version this plugin pins. */
+  pinnedVersion: string | null;
 }
 
 type HealthFields = Pick<
@@ -76,6 +81,7 @@ export function createStatusHandler(
   now: () => Date = () => new Date(),
   onResult: (up: boolean) => void = () => {},
   onDown?: (url: string, attempt: boolean) => Promise<LaunchSummary | null>,
+  pinnedVersion: string | null = null,
 ): () => Promise<StatusResult> {
   let downStreak = 0;
   return async () => {
@@ -98,6 +104,8 @@ export function createStatusHandler(
       downStreak,
       checkedAt: now().toISOString(),
       launch,
+      version: cleanVersion(health?.version),
+      pinnedVersion,
     };
   };
 }

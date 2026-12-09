@@ -17,6 +17,7 @@ import { useState, type ReactNode } from 'react';
 import { View } from 'react-native';
 
 import type { ActiveEngine } from '../shared/engines.ts';
+import { VERSION_COMMAND, versionRow } from '../shared/gateway-version.ts';
 import {
   CUSTOM_IDLE,
   idleHint,
@@ -30,7 +31,14 @@ import {
 } from '../shared/lifecycle.ts';
 import { engineLoadRpc, lifecycleRpc } from '../shared/rpc.ts';
 import { defaultModelRow, gatewayRow } from '../shared/status-card.ts';
-import { outcomeOf, useAction, useEngines, useGatewayStatus, useServiceInfo } from './hooks.ts';
+import {
+  outcomeOf,
+  type Status,
+  useAction,
+  useEngines,
+  useGatewayStatus,
+  useServiceInfo,
+} from './hooks.ts';
 import { useServiceRun } from './service.tsx';
 import { Button, InlineMessage, type Theme } from './ui.tsx';
 
@@ -179,21 +187,44 @@ function GuideRow({ url }: { url: string | undefined }): ReactNode {
   );
 }
 
+/** Copies `text` and says whether it worked. */
+function useCopy(): (text: string) => void {
+  const toast = useToast();
+  return (text) => {
+    copyText(text).then(
+      () => toast.show('Copied', { variant: 'success' }),
+      () => toast.error('Copy is not available here'),
+    );
+  };
+}
+
 /** Copies the install command; the plugin never runs npm itself. */
 function InstallCommandRow({ command }: { command: string | undefined }): ReactNode {
-  const toast = useToast();
+  const copy = useCopy();
   if (command === undefined) return null;
   return (
     <SettingsAction
       label="Install the gateway"
       hint={`Run in a terminal on the daemon machine: ${command}`}
       actionLabel="Copy command"
-      onPress={() => {
-        copyText(command).then(
-          () => toast.show('Copied', { variant: 'success' }),
-          () => toast.error('Copy is not available here'),
-        );
-      }}
+      onPress={() => copy(command)}
+    />
+  );
+}
+
+/** The running gateway's version against the pinned one, with the update or check command. */
+function VersionCommandRow({ status }: { status: Status | undefined }): ReactNode {
+  const copy = useCopy();
+  if (status?.up !== true) return null;
+  const row = versionRow(status.version, status.pinnedVersion);
+  if (row === null) return null;
+  const command = row.updateCommand ?? VERSION_COMMAND;
+  return (
+    <SettingsAction
+      label={row.label}
+      hint={row.hint}
+      actionLabel={row.updateCommand === undefined ? 'Copy check command' : 'Copy update command'}
+      onPress={() => copy(command)}
     />
   );
 }
@@ -272,6 +303,7 @@ function GatewayStatusRow({ theme }: { theme: Theme }): ReactNode {
         <InlineMessage theme={theme} tone={svc.outcome.tone} text={svc.outcome.text} />
       )}
       <InstallCommandRow command={row.installCommand} />
+      <VersionCommandRow status={data} />
       <GuideRow url={row.guideUrl} />
     </>
   );

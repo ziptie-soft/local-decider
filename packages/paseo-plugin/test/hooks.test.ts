@@ -1351,7 +1351,25 @@ describe('rpc handlers', () => {
       downStreak: 0,
       checkedAt: '1970-01-01T00:00:00.000Z',
       launch: null,
+      version: null,
+      pinnedVersion: null,
     });
+  });
+
+  it('reports the gateway version and the pinned one', async () => {
+    const gw = fakeGateway(() => null);
+    gw.health = async () => ({ status: 'ok', version: 'v3.5.0' });
+    const status = createStatusHandler(
+      deps(settings({ useSocket: false }), gw),
+      () => new Date(0),
+      () => {},
+      undefined,
+      '3.6.0',
+    );
+    const result = await status();
+    assert.equal(result.version, '3.5.0');
+    assert.equal(result.pinnedVersion, '3.6.0');
+    assert.equal(statusSchema.parse(result).version, '3.5.0');
   });
 
   it('includes the auto-launch summary when health is down', async () => {
