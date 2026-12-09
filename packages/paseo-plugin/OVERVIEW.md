@@ -54,12 +54,9 @@ same time. The plugin finds the CLI through `LOCAL_DECIDER_BIN`, its own managed
   `local-decider gateway restart`.
 - Set `LOCAL_DECIDER_AUTOSTART=0` (or `off`, `false`) in the daemon's environment to turn it off.
 
-**Auto-install** is off by default. With `LOCAL_DECIDER_AUTOINSTALL=1`, a missing gateway is
-installed with npm into `~/.local/share/local-decider/gateway/<version>/`. It installs only the
-exact gateway version this plugin pins, refuses releases younger than 72 hours, uses only
-registry.npmjs.org, and runs npm without install scripts, dev or optional dependencies. See
-[security](https://github.com/ziptie-soft/local-decider/blob/master/docs/security.md) for what
-this does not cover.
+**No auto-install.** The Paseo plugin never installs the gateway, and ignores
+`LOCAL_DECIDER_AUTOINSTALL`. When no gateway is found, it shows the command to run:
+`npm install -g @ziptie-soft/local-decider@<version>`, with the version this plugin pins.
 
 A remote gateway must use https and needs `LOCAL_DECIDER_TOKEN` and
 `LOCAL_DECIDER_TOKEN_ORIGIN` in the daemon's environment. The bearer goes only to that origin or
@@ -295,8 +292,8 @@ normal Paseo agent, so the interview and your answers go to that agent's provide
 
 The plugin starts two kinds of process. Neither command is built from agent content.
 
-**Auto-start** (see Setup) runs `node <cli> gateway ensure --json` with a 45 second timeout, and,
-only with `LOCAL_DECIDER_AUTOINSTALL=1`, npm to install the pinned gateway.
+**Auto-start** (see Setup) runs `node <cli> gateway ensure --json` with a 45 second timeout. It
+never runs npm.
 
 **The service buttons** run the gateway's user service manager when you press Start, Stop or
 Restart. The command is fixed per platform, never built from settings or input, and shown next
@@ -325,6 +322,5 @@ cache on the gateway machine:
 - **llama.cpp (Vulkan):** a pinned d3 GGUF file from Hugging Face (`huggingface.co/ggml-org`).
 
 Not pressing it leaves nothing downloaded, and the gateway refuses to switch to a model that is
-not downloaded. The plugin never installs engines: for a missing engine it shows the install
-guide link and the command to run yourself. The only software it can install is the pinned
-gateway, and only with `LOCAL_DECIDER_AUTOINSTALL=1` (see Auto-start).
+not downloaded. The plugin never installs software: for a missing engine or gateway it shows the
+install guide link and the command to run yourself.
