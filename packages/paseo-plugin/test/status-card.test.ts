@@ -4,6 +4,7 @@ import { describe, it } from 'node:test';
 import { parseEngineCatalog, type EngineCatalog } from '../shared/engines.ts';
 import {
   defaultModelRow,
+  gatewayInstallCommand,
   gatewayRow,
   modelsUnavailableHint,
   type DefaultModelRowInput,
@@ -94,6 +95,54 @@ describe('gatewayRow', () => {
     assert.match(
       gatewayRow({ ...status({ up: false }), socket: sock }).hint,
       /^No answer from \/home\/u\//,
+    );
+  });
+
+  it('offers the pinned install command when no gateway is installed', () => {
+    const row = gatewayRow(
+      status({
+        up: false,
+        ...launch({
+          message:
+            'gateway is not installed; run: npm install -g @ziptie-soft/local-decider@3.6.0, then local-decider gateway start',
+          guideUrl: GUIDE,
+        }),
+      }),
+    );
+    const command =
+      'npm install -g @ziptie-soft/local-decider@3.6.0 && local-decider gateway start';
+    assert.equal(row.label, 'The gateway is not installed');
+    assert.equal(row.installCommand, command);
+    assert.equal(row.guideUrl, GUIDE);
+    assert.ok(row.hint.includes(command));
+  });
+
+  it('offers the install command only for a pinned version that is not installed', () => {
+    assert.equal(gatewayInstallCommand(null), null);
+    assert.equal(
+      gatewayInstallCommand({
+        ok: false,
+        status: 'failed',
+        message: 'npm install -g @ziptie-soft/local-decider@3.6.0',
+      }),
+      null,
+    );
+    // Only the version comes from the message; trailing text never reaches the copied command.
+    assert.equal(
+      gatewayInstallCommand({
+        ok: false,
+        status: 'not-installed',
+        message: 'run: npm install -g @ziptie-soft/local-decider@3.6.0;rm -rf ~',
+      }),
+      'npm install -g @ziptie-soft/local-decider@3.6.0 && local-decider gateway start',
+    );
+    assert.equal(
+      gatewayInstallCommand({
+        ok: false,
+        status: 'not-installed',
+        message: 'run: npm install -g @ziptie-soft/local-decider@latest',
+      }),
+      null,
     );
   });
 

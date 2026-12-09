@@ -4,12 +4,14 @@
  */
 import { openExternalUrl, useRpc } from '@getpaseo/plugin/client';
 import {
+  copyText,
   SettingsAction,
   SettingsCard,
   SettingsInput,
   SettingsRow,
   SettingsSection,
   SettingsSelect,
+  useToast,
 } from '@getpaseo/plugin/client/ui';
 import { useState, type ReactNode } from 'react';
 import { View } from 'react-native';
@@ -177,6 +179,25 @@ function GuideRow({ url }: { url: string | undefined }): ReactNode {
   );
 }
 
+/** Copies the install command; the plugin never runs npm itself. */
+function InstallCommandRow({ command }: { command: string | undefined }): ReactNode {
+  const toast = useToast();
+  if (command === undefined) return null;
+  return (
+    <SettingsAction
+      label="Install the gateway"
+      hint={`Run in a terminal on the daemon machine: ${command}`}
+      actionLabel="Copy command"
+      onPress={() => {
+        copyText(command).then(
+          () => toast.show('Copied', { variant: 'success' }),
+          () => toast.error('Copy is not available here'),
+        );
+      }}
+    />
+  );
+}
+
 const PENDING: Readonly<Record<string, string>> = { restart: 'Restarting', start: 'Starting' };
 
 /** Start or Restart for the gateway row; `pending` is the verb of the one running. */
@@ -250,6 +271,7 @@ function GatewayStatusRow({ theme }: { theme: Theme }): ReactNode {
       {svc.outcome === null ? null : (
         <InlineMessage theme={theme} tone={svc.outcome.tone} text={svc.outcome.text} />
       )}
+      <InstallCommandRow command={row.installCommand} />
       <GuideRow url={row.guideUrl} />
     </>
   );
