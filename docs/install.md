@@ -343,7 +343,8 @@ set -gx LOCAL_DECIDER_AUTOSTART 0
 set -gx LOCAL_DECIDER_AUTOINSTALL 1
 ```
 
-The Orca plugin doesn't read these variables, because Orca passes no `LOCAL_DECIDER_*` variable to
+The Paseo plugin ignores `LOCAL_DECIDER_AUTOINSTALL` and never installs the gateway. The Orca
+plugin doesn't read these variables, because Orca passes no `LOCAL_DECIDER_*` variable to
 plugins. Use its **Start the gateway** and **Install the gateway** settings instead.
 
 Several harnesses share one gateway per data directory. A second client finds the running gateway

@@ -32,6 +32,7 @@ import {
 } from './server/engines.ts';
 import { localSocketFor, gatewaySource } from './server/gateway-source.ts';
 import { LabelRegistry, recordPermissionLabel } from './server/labels.ts';
+import { launchEnv } from './server/launch-env.ts';
 import { launchGateway, type LaunchResult } from './server/launcher/launch.ts';
 import { createOpenHandler } from './server/open.ts';
 import { createPermissionHandlers } from './server/permission.ts';
@@ -162,7 +163,7 @@ function createAutoLauncher(
       const outcome = await launchGateway({
         url,
         defaultEndpoint: localSocketFor(url, await socketOn(), process.env) !== null,
-        env: process.env,
+        env: launchEnv(process.env),
         pinnedVersion: version,
         clientId: `paseo/${pluginVersion()}`,
         guideUrl: PASEO_GUIDE_URL,

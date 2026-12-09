@@ -33,8 +33,7 @@ npm install --global @ziptie-soft/local-decider
 local-decider --help
 ```
 
-Alternative: `LOCAL_DECIDER_AUTOINSTALL=1` lets plugins install the pinned gateway themselves. It
-is opt-in; read the risk in [security.md](security.md) first.
+The Paseo plugin never installs the gateway itself, even with `LOCAL_DECIDER_AUTOINSTALL=1`.
 
 ## 3. Install an engine
 
