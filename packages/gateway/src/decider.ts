@@ -239,6 +239,19 @@ interface Admission {
   readonly budgetMs?: number;
 }
 
+/** A policy resolved for one request: its effective mode, the answering policy and variant. */
+interface Resolved {
+  readonly mode: Mode;
+  readonly policy: Policy;
+  readonly variant?: string;
+}
+
+/** The response fields every decision outcome shares. */
+type ResponseBase = Pick<
+  DecideResponse,
+  'decisionId' | 'policy' | 'variant' | 'mode' | 'scope' | 'engine' | 'model'
+>;
+
 const PRIORITY_RANK: Readonly<Record<Priority, number>> = { low: 0, normal: 1, high: 2 };
 
 /** An engine call that identical concurrent requests share. */
@@ -553,11 +566,7 @@ export class Decider {
    * The requested policy's mode with the selected variant's questions and rules, the rules with
    * that variant's threshold overrides.
    */
-  #resolve(
-    policyId: string,
-    scope?: Scope,
-    harness?: string,
-  ): { mode: Mode; policy: Policy; variant?: string } {
+  #resolve(policyId: string, scope?: Scope, harness?: string): Resolved {
     const loaded = this.#policies.get(policyId);
     if (loaded === undefined) {
       throw new UnknownPolicyError(`unknown policy "${policyId}"`);
@@ -836,10 +845,28 @@ export class Decider {
     request: DecideRequest,
     signal: AbortSignal,
   ): Promise<DecideResponse> {
-    const { policy, mode, variant } = this.#resolve(policyId, request.scope, request.harness);
-    const decisionId = randomUUID();
-    const base = {
-      decisionId,
+    const resolved = this.#resolve(policyId, request.scope, request.harness);
+    if (resolved.mode === 'off') {
+      return this.#abstained(policyId, resolved, request);
+    }
+    return this.#run(
+      policyId,
+      resolved,
+      request,
+      signal,
+      admission(resolved.mode, resolved.policy, signal, request.budgetMs),
+      this.#routeFor(policyId, resolved.variant),
+    );
+  }
+
+  /** A fresh decision id and the response fields every outcome shares. */
+  #responseBase(
+    policyId: string,
+    { mode, variant }: Resolved,
+    request: DecideRequest,
+  ): ResponseBase {
+    return {
+      decisionId: randomUUID(),
       policy: policyId,
       ...(variant === undefined ? {} : { variant }),
       mode,
@@ -847,23 +874,43 @@ export class Decider {
       engine: this.engine.id,
       model: this.engine.model,
     };
-    if (mode === 'off') {
-      this.#noteCall(request, policyId, {
-        decisionId,
-        action: 'abstain',
-        enforced: false,
-        answered: false,
-      });
-      return {
-        ...base,
-        action: 'abstain',
-        enforced: false,
-        answers: {},
-        rule: -1,
-        latencyMs: 0,
-        cached: false,
-      };
-    }
+  }
+
+  /** A decision for a policy that is off: abstain, unlogged, but noted under its call id. */
+  #abstained(policyId: string, resolved: Resolved, request: DecideRequest): DecideResponse {
+    const base = this.#responseBase(policyId, resolved, request);
+    this.#noteCall(request, policyId, {
+      decisionId: base.decisionId,
+      action: 'abstain',
+      enforced: false,
+      answered: false,
+    });
+    return {
+      ...base,
+      action: 'abstain',
+      enforced: false,
+      answers: {},
+      rule: -1,
+      latencyMs: 0,
+      cached: false,
+    };
+  }
+
+  /**
+   * Redact, build state, ask the engine (or the cache, or a shared call) and record the decision.
+   * `caller` is the requester's own signal; `admitted` is what the queue waits on (detached for
+   * shadow decisions, which outlive their caller).
+   */
+  async #run(
+    policyId: string,
+    resolved: Resolved,
+    request: DecideRequest,
+    caller: AbortSignal,
+    admitted: Admission,
+    served: Served,
+  ): Promise<DecideResponse> {
+    const { policy, mode } = resolved;
+    const base = this.#responseBase(policyId, resolved, request);
     const input = redactDeep(request.input);
     const precedent = this.#precedentFor(policy, input, request.workspace?.cwd);
     const { state, questions, hash, truncated, criticalCut } = this.#state(
@@ -871,8 +918,6 @@ export class Decider {
       input,
       request.workspace?.cwd,
     );
-    const admitted = admission(mode, policy, signal, request.budgetMs);
-    const served = this.#routeFor(policyId, variant);
     const result = await this.#sharedAnswers(
       shareKeyOf(policyId, request),
       served,
@@ -881,7 +926,7 @@ export class Decider {
       policy.cache.ttlSeconds,
       admitted,
     );
-    this.#countError(result, signal);
+    this.#countError(result, caller);
     // Cached answers are stored without this: the guard runs on every call, hits included.
     const match = guardTruncation(
       evaluateRules(policy, result.answers, { precedentAllows: precedent?.allows ?? false }),
@@ -914,7 +959,7 @@ export class Decider {
       ...(result.engineMs === undefined ? {} : { engineMs: result.engineMs }),
     });
     this.#noteCall(request, policyId, {
-      decisionId,
+      decisionId: base.decisionId,
       action: response.action,
       enforced: response.enforced,
       answered: response.error === undefined,
