@@ -9,6 +9,7 @@ import { describe, it } from 'node:test';
 import { MemoryConfigStore } from '../src/config-file.ts';
 import { Decider } from '../src/decider.ts';
 import {
+  connectMcpServer,
   createMcpServer,
   deciderBackend,
   parseMcpPolicies,
@@ -291,7 +292,7 @@ async function classifyClient(options?: { classify: boolean }): Promise<Client> 
     decisionTimeoutMs: 2000,
   });
   const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
-  await createMcpServer(deciderBackend(decider, options)).connect(serverSide);
+  await connectMcpServer(deciderBackend(decider, options), serverSide);
   const client = new Client({ name: 'test', version: '0' });
   await client.connect(clientSide);
   return client;
@@ -327,7 +328,7 @@ describe('MCP classify tool', () => {
       arguments: { ...CLASSIFY_ARGS, extra_probe_key: 1 },
     });
     assert.equal(result['isError'], true);
-    assert.match(text(result), /invalid classify request: body: /);
+    assert.match(text(result), /invalid classify request: arguments: only question/);
     assert.ok(!text(result).includes('extra_probe_key'));
   });
 

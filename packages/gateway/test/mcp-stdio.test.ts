@@ -6,7 +6,7 @@ import { describe, it } from 'node:test';
 
 import { CLIENT_DEADLINE_GRACE_MS, type DecideRequestFn } from '../src/cli-support.ts';
 import { stdioBackend } from '../src/mcp-stdio.ts';
-import { createMcpServer, parseMcpPolicies } from '../src/mcp.ts';
+import { connectMcpServer, parseMcpPolicies } from '../src/mcp.ts';
 import { startGateway, type Gateway } from '../src/runtime.ts';
 import { FakeEngine, readLog, tempPaths, testConfig } from './helpers.ts';
 
@@ -65,7 +65,7 @@ async function withStdio(classify: boolean, run: (rig: Rig) => Promise<void>): P
     classify,
   });
   const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
-  await createMcpServer(backend).connect(serverSide);
+  await connectMcpServer(backend, serverSide);
   const client = new Client({ name: 'test', version: '0' });
   await client.connect(clientSide);
   try {
