@@ -4,7 +4,7 @@ import { describe, it } from 'node:test';
 import { setImmediate as tick } from 'node:timers/promises';
 
 import { MemoryConfigStore } from '../src/config-file.ts';
-import { CLASSIFY_IN_FLIGHT_MAX } from '../src/decider.ts';
+import { classifyInFlightMax } from '../src/decider.ts';
 import { startGateway, type Gateway } from '../src/runtime.ts';
 import { FakeEngine, readLog, tempPaths, testConfig } from './helpers.ts';
 
@@ -132,8 +132,9 @@ describe('POST /v1/classify', () => {
     await withGateway(async (rig) => {
       const gate = block(rig.engine);
       const body = { ...BODY, harness: 'cli' };
-      const pending = Array.from({ length: CLASSIFY_IN_FLIGHT_MAX }, () => classify(rig.gw, body));
-      while (rig.gw.decider.queueDepth < CLASSIFY_IN_FLIGHT_MAX) {
+      const cap = classifyInFlightMax(rig.gw.decider.slots);
+      const pending = Array.from({ length: cap }, () => classify(rig.gw, body));
+      while (rig.gw.decider.queueDepth < cap) {
         await tick();
       }
       const refused = await classify(rig.gw, body);
@@ -141,8 +142,11 @@ describe('POST /v1/classify', () => {
       assert.match(String((await json(refused))['error']), /too many classifications/);
       gate.release();
       const statuses = (await Promise.all(pending)).map((r) => r.status);
-      assert.deepEqual(statuses, [200, 200, 200, 200]);
-      assert.equal(classifyRows(rig).length, CLASSIFY_IN_FLIGHT_MAX);
+      assert.deepEqual(
+        statuses,
+        Array.from({ length: cap }, () => 200),
+      );
+      assert.equal(classifyRows(rig).length, cap);
     });
   });
 

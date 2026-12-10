@@ -75,7 +75,6 @@ import {
 } from './engine-lane.ts';
 import { DRAIN_TIMEOUT_MS, type ManagedEngine } from './engines/lazy.ts';
 import { ENGINE_BUSY_ERROR, isEngineBusy, type Engine, type EngineState } from './engines/types.ts';
-import { TokenBucket } from './ingest.ts';
 import type { LogStore } from './log-store.ts';
 import type { LoadedPolicy } from './policies.ts';
 import { PrecedentStore } from './precedent.ts';
@@ -110,11 +109,17 @@ function queueLimits(slots: number): QueueLimits {
  */
 export const GLOBAL_QUEUE_MAX = 16;
 
-/** Classify requests admitted at once; more are refused as busy. */
-export const CLASSIFY_IN_FLIGHT_MAX = 4;
-/** Classify requests admitted per minute and in a burst, per gateway. */
-const CLASSIFY_PER_MINUTE = 30;
-const CLASSIFY_BURST = 10;
+/** Waiting places classify requests may hold beyond the engine's slots: the rest stay for hooks. */
+const CLASSIFY_WAITING_MAX = 3;
+
+/**
+ * Classify requests admitted at once on an engine running `slots` jobs: one per slot plus
+ * {@link CLASSIFY_WAITING_MAX} waiting. Throughput then follows the engine's speed; there is no
+ * rate limit, and a request whose estimated wait exceeds its deadline is refused instead.
+ */
+export function classifyInFlightMax(slots: number): number {
+  return slots + CLASSIFY_WAITING_MAX;
+}
 /** The engine's answers matched none of the declared options. */
 const NO_ANSWER_ERROR = 'engine returned no usable answers';
 
@@ -374,7 +379,6 @@ export class Decider {
   readonly #precedent: PrecedentStore;
   /** Recent harness tool calls and what each policy decided for them. */
   readonly calls = new CallStore();
-  readonly #classifyBucket: TokenBucket;
   /** Classify requests admitted and not yet settled. */
   #classifying = 0;
   #failureHandler: ((engine: Engine) => void) | undefined;
@@ -388,11 +392,6 @@ export class Decider {
     this.#log = options.log;
     this.#timeoutMs = options.decisionTimeoutMs;
     this.#now = options.now ?? (() => new Date());
-    this.#classifyBucket = new TokenBucket(
-      CLASSIFY_PER_MINUTE,
-      CLASSIFY_BURST,
-      this.#now().getTime(),
-    );
     this.#turnAnswers = new TurnAnswers({ now: () => this.#now().getTime() });
     this.#factGroups = options.facts === undefined ? undefined : new Set(options.facts);
     this.#precedent = new PrecedentStore(
@@ -1084,16 +1083,15 @@ export class Decider {
 
   /**
    * Classify one text against caller-supplied options: a synthetic shadow policy on the primary
-   * engine at `low` priority, never cached or shared, rate-limited and capped in flight. Throws
-   * {@link EngineBusyError} when refused and the caller's abort reason when it left.
+   * engine at `low` priority, never cached or shared, capped in flight by the engine's slots and
+   * refused when the lane's measured wait would outlast its budget (default: the decision
+   * deadline). Throws {@link EngineBusyError} when refused and the caller's abort reason when it
+   * left.
    */
   async decideAdHoc(request: ClassifyRequest, signal: AbortSignal): Promise<DecideResponse> {
-    // A caller that already left spends no rate budget and is not told the decider is busy.
+    // A caller that already left takes no place and is not told the decider is busy.
     signal.throwIfAborted();
-    if (!this.#classifyBucket.take(this.#now().getTime())) {
-      throw new EngineBusyError('classify rate limit; retry later');
-    }
-    if (this.#classifying >= CLASSIFY_IN_FLIGHT_MAX) {
+    if (this.#classifying >= classifyInFlightMax(this.slots)) {
       throw new EngineBusyError('too many classifications; retry later');
     }
     this.#classifying += 1;
@@ -1104,7 +1102,12 @@ export class Decider {
         { mode: 'shadow', policy: classifyPolicy(request) },
         { harness: request.harness, input: classifyInput(request), ...budget },
         signal,
-        { signal, priority: 'low', bypassCache: true, ...budget },
+        {
+          signal,
+          priority: 'low',
+          bypassCache: true,
+          budgetMs: request.budgetMs ?? this.#timeoutMs,
+        },
         this.#servedBy(this.#primary, 'default'),
         true,
       );

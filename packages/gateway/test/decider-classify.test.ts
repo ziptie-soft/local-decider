@@ -59,8 +59,11 @@ interface Rig {
   readonly log: SqliteLog;
 }
 
-function rig(options: { now?: () => Date; timeoutMs?: number } = {}): Rig {
+function rig(options: { now?: () => Date; timeoutMs?: number; slots?: number } = {}): Rig {
   const engine = new FakeEngine({ positive: 0.8, negative: 0.1, neutral: 0.1, allow: 1 });
+  if (options.slots !== undefined) {
+    engine.concurrency = options.slots;
+  }
   const log = tempLog();
   const policies = new Map<string, LoadedPolicy>([
     ['permission', shipped('permission', 'act')],
@@ -139,18 +142,41 @@ describe('Decider.decideAdHoc', () => {
     assert.equal(hashes.size, 1, 'the saved policy and classify share one request hash');
   });
 
-  it('refuses the 11th call in a burst and admits one after the refill', async () => {
-    let t = 1_000_000;
-    const { decider, log } = rig({ now: () => new Date(t) });
-    for (let i = 0; i < 10; i += 1) {
+  it('admits back-to-back calls at the engine pace, with no rate limit', async () => {
+    const { decider, log } = rig();
+    for (let i = 0; i < 100; i += 1) {
       await decider.decideAdHoc(REQUEST, signal());
     }
-    assert.equal(classifyRows(log).length, 10);
-    await assert.rejects(decider.decideAdHoc(REQUEST, signal()), /classify rate limit/);
-    assert.equal(classifyRows(log).length, 10);
-    t += 2000;
-    await decider.decideAdHoc(REQUEST, signal());
-    assert.equal(classifyRows(log).length, 11);
+    assert.equal(classifyRows(log).length, 100);
+  });
+
+  it('throws busy without a budget when the measured wait outlasts the decision deadline', async () => {
+    const { decider, engine, log } = rig({ timeoutMs: 20 });
+    const inner = engine.respond;
+    engine.respond = async (r, s) => {
+      await new Promise((resolve) => setTimeout(resolve, 15));
+      return inner(r, s);
+    };
+    await decider.decide('permission', PERMISSION, signal());
+    const gate = block(engine);
+    const running = decider.decide('permission', PERMISSION, signal());
+    await gate.entered;
+    const queued = decider.decide('permission', PERMISSION, signal());
+    await assert.rejects(decider.decideAdHoc(REQUEST, signal()), isBusy);
+    gate.release();
+    await Promise.all([running, queued]);
+    assert.equal(classifyRows(log).length, 0);
+  });
+
+  it('caps classifications in flight by the engine slots plus three waiting', async () => {
+    const { decider, engine, log } = rig({ slots: 2 });
+    const gate = block(engine);
+    const running = Array.from({ length: 5 }, () => decider.decideAdHoc(REQUEST, signal()));
+    await gate.entered;
+    await assert.rejects(decider.decideAdHoc(REQUEST, signal()), /too many classifications/);
+    gate.release();
+    await Promise.all(running);
+    assert.equal(classifyRows(log).length, 5);
   });
 
   it('caps classify requests in flight at 4', async () => {
@@ -291,9 +317,8 @@ describe('Decider.decideAdHoc', () => {
     assert.equal(classifyRows(log).length, 0);
   });
 
-  it('throws the abort reason for an already-aborted call, spending no rate budget', async () => {
-    let t = 1_000_000;
-    const { decider, engine, log } = rig({ now: () => new Date(t) });
+  it('throws the abort reason for an already-aborted call, taking no place', async () => {
+    const { decider, engine, log } = rig();
     const aborted = new AbortController();
     aborted.abort();
     for (let i = 0; i < 12; i += 1) {
@@ -302,9 +327,6 @@ describe('Decider.decideAdHoc', () => {
     for (let i = 0; i < 10; i += 1) {
       await decider.decideAdHoc(REQUEST, signal());
     }
-    await assert.rejects(decider.decideAdHoc(REQUEST, aborted.signal), isAbort);
-    await assert.rejects(decider.decideAdHoc(REQUEST, signal()), /classify rate limit/);
-    t += 60_000;
 
     const gate = block(engine);
     const running = Array.from({ length: 4 }, () => decider.decideAdHoc(REQUEST, signal()));
