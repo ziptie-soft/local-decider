@@ -82,6 +82,49 @@ asks on a terminal, needs `--yes` elsewhere, and never prints the token. A decli
 probability for each `{"input": {...}, "expect": "allow"}` line. It reports differences; it does
 not fail on them. See [Testing a policy](policies.md#testing-a-policy).
 
+## Ask a one-off question with classify
+
+`classify` asks the local model one question about one text, choosing among options you give it,
+with no policy file. It is advisory: nothing is enforced, and the call is logged as `@classify`
+without the text.
+
+```sh
+git log -1 --format=%B | local-decider classify \
+  --question "What kind of change does this commit message describe?" \
+  --option fix="Corrects a bug." --option feature="Adds a capability." --option chore
+```
+
+Without `--text`, the text is read from stdin (at most 128 KiB). `--option id=description` splits
+on the first `=`; a bare id has no description. It prints the view: the chosen `answer`, its
+`confidence` and every option's `probabilities`, or `failedOpen: true` with no answer when the
+model did not answer. `local-decider classify --help` lists the limits. It waits the
+`decisionTimeoutMs` from your `config.yaml` plus 5 s.
+
+Over HTTP, with the bearer token when the gateway has one:
+
+```sh
+curl -s http://127.0.0.1:8765/v1/classify -H 'content-type: application/json' -d '{
+  "harness": "cli",
+  "question": "What is the sentiment of this review?",
+  "options": ["positive", "negative", "neutral"],
+  "criteria": { "neutral": "Neither praises nor complains." },
+  "text": "The keyboard is great, the battery is not."
+}'
+```
+
+A busy decider answers 503 (rate limit of 30 a minute, 4 in flight, or a full queue); retry later.
+
+To offer it to agents as an MCP tool, turn it on and restart the agent's MCP server:
+
+```sh
+local-decider config mcp-classify on
+```
+
+The gateway's `/mcp` endpoint picks the change up on the next call; the stdio server
+(`local-decider mcp`) reads it at startup. See [classify](mcp.md#classify) for the arguments, the
+tradeoff and what is logged. To score a question you ask often, turn it into a
+[classification policy](policies.md#classification-policies).
+
 ## Keep and move the decision log
 
 The gateway requires Node >= 24.15 for its built-in SQLite decision store. Records live in

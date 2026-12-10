@@ -494,6 +494,7 @@ policies:
   permission: { mode: shadow, thresholds: { verdict.allow: 0.95 } }
   routing: { mode: act, variant: routing-budget }
 policyDirs: []           # extra dirs; ~/.config/local-decider/policies is added automatically
+mcp: { classify: false } # true offers agents the MCP classify tool (docs/mcp.md#classify)
 routing:
   presets:
     paseo:

@@ -142,7 +142,7 @@ The Orca panel's own settings card, with routing and end of turn.
 | Calibrate, review, explain, label | Report-only threshold suggestions, the decisions your answers contradict, why one decision came out as it did, and unsafe labels | [recipes](docs/usage.md#test-a-policy-on-fixtures-then-enforce) |
 | Precedent learning | After three verified allows of the exact same request in the same project, and no veto, the allow threshold drops to 0.6 | [precedent](docs/policies.md#precedent) |
 | Supervised subagents | In Paseo a parent agent answers its child's escalated request, and that answer counts as precedent | [supervised subagents](docs/supervised-subagents.md) |
-| MCP server | `local-decider mcp` (stdio) or `/mcp` (HTTP) gives agents advisory `decide` and `policies` tools | [mcp](docs/mcp.md) |
+| MCP server | `local-decider mcp` (stdio) or `/mcp` (HTTP) gives agents advisory `decide` and `policies` tools, plus opt-in `classify` | [mcp](docs/mcp.md) |
 | Models and benchmarks | A model catalogue with a recommendation per machine, a model per decision, and `local-decider bench` | [models](docs/models.md), [benchmarks](docs/benchmarks.md) |
 | Engines | strands-decider (CPU, CUDA, ROCm, MLX, MPS), FastFlowLM (AMD Ryzen AI NPU), llama.cpp Vulkan, OpenAI-compatible servers (uncalibrated), a remote `/v1/systemone` server | [engines](docs/engines.md) |
 | Redaction and decision store | Secrets are redacted before the engine sees the state; a local SQLite store keeps hashes, never prompts or code | [security](docs/security.md), [log storage](docs/install.md#log-storage-and-portability) |
