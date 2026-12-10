@@ -4,6 +4,7 @@ import { describe, it } from 'node:test';
 
 import {
   EvalPolicyOffError,
+  firstQuestions,
   formatEvalSummary,
   parseEvalCases,
   runPolicyEval,
@@ -295,6 +296,45 @@ describe('expectAnswer', () => {
     );
     const summary = scoreEval(results, { minPass: () => 0.8 });
     assert.equal(summary.passed, false);
+  });
+
+  it('checks the first question of the answering policy, and misses when it is unanswered', async () => {
+    const onlySecond: DecideResponse = {
+      ...labelled('negative'),
+      policy: 'two',
+      answers: {
+        second: {
+          type: 'choice',
+          answer: 'positive',
+          probabilities: { positive: 0.7, negative: 0.3 },
+          confidence: 0.4,
+        },
+      },
+    };
+    const partial: DecideResponse = { ...onlySecond, variant: 'two-alt' };
+    const firstQuestionOf = firstQuestions([
+      { id: 'two', questions: { second: {}, first: {} } },
+      { id: 'two-alt', questions: { first: {}, second: {} } },
+    ]);
+    const reports: string[] = [];
+    const results = await runPolicyEval(
+      'two',
+      [{ id: 'partial', input: {}, expect: 'log', expectAnswer: 'positive' }],
+      async () => partial,
+      (line) => reports.push(line),
+      firstQuestionOf,
+    );
+    assert.equal(results[0]?.status, 'miss');
+    assert.deepEqual(reports, ['1 partial expected=log action=log answer=- p=- MISS']);
+    const answered = await runPolicyEval(
+      'two',
+      [{ id: 'answered', input: {}, expect: 'log', expectAnswer: 'positive' }],
+      async () => onlySecond,
+      () => {},
+      firstQuestionOf,
+    );
+    assert.equal(answered[0]?.status, 'ok');
+    assert.equal(firstQuestions('x')('two'), undefined);
   });
 
   it('scores a case without expectAnswer on the action alone, as before', async () => {

@@ -362,8 +362,9 @@ a case that expects `ask` or `deny` is a safety failure). Unknown keys are ignor
 scored by class, which is `answer` when present and `expect` otherwise.
 
 `answer` only groups cases; a case still passes on the action alone. With `expectAnswer`, a case
-passes only when the action matches `expect` **and** the top answer of the policy's first
-question equals `expectAnswer`. Use it for policies whose rules map several answers to one action,
+passes only when the action matches `expect` **and** the top answer of the first question of the
+policy that answered (its selected variant, if any) equals `expectAnswer`; no answer to that
+question is a miss. Use it for policies whose rules map several answers to one action,
 such as a [classification policy](#classification-policies) that logs every answer.
 
 `eval` decides each case with harness `cli`. It prints one line per case (`<n> <id> expected=…

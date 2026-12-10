@@ -71,6 +71,7 @@ import {
   formatEvalSummary,
   parseEvalCases,
   runPolicyEval,
+  firstQuestions,
   scoreEval,
 } from './eval.ts';
 import { installLlamaModel } from './llama-install.ts';
@@ -777,7 +778,16 @@ async function evalPolicy(
   const cases = parseEvalCases(readFileSync(path, 'utf8'), path);
   const gw = client(ctx, ctx.config.decisionTimeoutMs);
   try {
-    const results = await runPolicyEval(policyId, cases, (id, request) => gw.decide(id, request));
+    const firstQuestionOf = cases.some((c) => c.expectAnswer !== undefined)
+      ? firstQuestions(await fetchPolicies(ctx))
+      : undefined;
+    const results = await runPolicyEval(
+      policyId,
+      cases,
+      (id, request) => gw.decide(id, request),
+      console.log,
+      firstQuestionOf,
+    );
     const summary = scoreEval(results, { minPass: () => minPass });
     console.log(formatEvalSummary(summary));
     if (values.strict === true && !summary.passed) {

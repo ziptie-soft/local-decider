@@ -132,6 +132,39 @@ function formatResult(index: number, result: EvalResult): string {
   return `${String(index + 1)} ${result.id} expected=${result.expect} action=${result.action}${label} p=${p} ${status}`;
 }
 
+/**
+ * The id of a policy's first question, from its policy id; `expectAnswer` checks that question's
+ * answer. Unknown ids fall back to the first answer the engine gave.
+ */
+export type FirstQuestionOf = (policyId: string) => string | undefined;
+
+/** Policy id → first question id, from the body of `GET /v1/policies` (variants included). */
+export function firstQuestions(body: unknown): FirstQuestionOf {
+  const map = new Map<string, string>();
+  for (const entry of Array.isArray(body) ? (body as unknown[]) : []) {
+    const e = typeof entry === 'object' && entry !== null ? (entry as Record<string, unknown>) : {};
+    const questions = e['questions'];
+    const first =
+      typeof questions === 'object' && questions !== null ? Object.keys(questions)[0] : undefined;
+    if (typeof e['id'] === 'string' && first !== undefined) {
+      map.set(e['id'], first);
+    }
+  }
+  return (policyId) => map.get(policyId);
+}
+
+/** The answer to the first question of the policy that answered, or of whatever came first. */
+function primaryAnswer(
+  response: DecideResponse,
+  firstQuestionOf: FirstQuestionOf | undefined,
+): DecideResponse['answers'][string] | undefined {
+  const question = firstQuestionOf?.(response.variant ?? response.policy);
+  if (question === undefined) {
+    return Object.values(response.answers)[0];
+  }
+  return Object.hasOwn(response.answers, question) ? response.answers[question] : undefined;
+}
+
 /** `ok` when the action matches and, with `expectAnswer`, the first question's answer too. */
 function caseStatus(
   testCase: PolicyEvalCase,
@@ -150,8 +183,9 @@ function resultFor(
   testCase: PolicyEvalCase,
   index: number,
   response: DecideResponse | null,
+  firstQuestionOf: FirstQuestionOf | undefined,
 ): EvalResult {
-  const first = response === null ? undefined : Object.values(response.answers)[0];
+  const first = response === null ? undefined : primaryAnswer(response, firstQuestionOf);
   const probability = first === undefined ? null : (first.probabilities[first.answer] ?? 0);
   const failed = response === null || response.error !== undefined;
   const action = failed ? 'unavailable' : response.action;
@@ -173,13 +207,15 @@ function resultFor(
 /**
  * Decide each fixture and return one result per case. A thrown decide or an engine error counts as
  * `unavailable`; a policy in `off` mode throws `EvalPolicyOffError`. With the default `report`,
- * one line per case is printed.
+ * one line per case is printed. `firstQuestionOf` names the question `expectAnswer` checks; a
+ * response without that question's answer is a miss.
  */
 export async function runPolicyEval(
   policy: string,
   cases: readonly PolicyEvalCase[],
   decide: EvalDecide,
   report: (line: string) => void = console.log,
+  firstQuestionOf?: FirstQuestionOf,
 ): Promise<EvalResult[]> {
   const results: EvalResult[] = [];
   for (const [index, testCase] of cases.entries()) {
@@ -187,7 +223,7 @@ export async function runPolicyEval(
     if (response?.mode === 'off') {
       throw new EvalPolicyOffError(policy);
     }
-    const result = resultFor(testCase, index, response);
+    const result = resultFor(testCase, index, response, firstQuestionOf);
     results.push(result);
     report(formatResult(index, result));
   }
