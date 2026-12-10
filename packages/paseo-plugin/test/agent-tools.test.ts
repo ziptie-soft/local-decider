@@ -272,6 +272,19 @@ describe('local_decider_classify', () => {
     assert.deepEqual(result, { isError: true, text: refusal });
   });
 
+  it('shows a long fixed refusal in full and never the text of a thrown call', async () => {
+    const gateway = fakeGateway(() => null);
+    const long = `invalid classify request: ${'options.0: repeats an earlier option; '.repeat(4)}`;
+    gateway.agentClassify = async () => ({ ok: false, error: long });
+    const refused = await call(setup(gateway).tools, 'local_decider_classify', CLASSIFY_INPUT);
+    assert.deepEqual(refused, { isError: true, text: long });
+    gateway.agentClassify = async () => {
+      throw new Error('UPSTREAM-MARKER stack detail');
+    };
+    const thrown = await call(setup(gateway).tools, 'local_decider_classify', CLASSIFY_INPUT);
+    assert.deepEqual(thrown, { isError: true, text: 'local-decider classify failed' });
+  });
+
   it('refuses extra keys through the schema but leaves limits to the gateway', () => {
     const { tools } = setup();
     const input = tools.get('local_decider_classify')?.input;
