@@ -364,8 +364,10 @@ scored by class, which is `answer` when present and `expect` otherwise.
 `answer` only groups cases; a case still passes on the action alone. With `expectAnswer`, a case
 passes only when the action matches `expect` **and** the top answer of the first question of the
 policy that answered (its selected variant, if any) equals `expectAnswer`; no answer to that
-question is a miss. Use it for policies whose rules map several answers to one action,
-such as a [classification policy](#classification-policies) that logs every answer.
+question is a miss. `eval` reads each policy's questions from the gateway before the first case,
+so a case answered by a policy it did not see then also counts as a miss. Use it for policies
+whose rules map several answers to one action, such as a
+[classification policy](#classification-policies) that logs every answer.
 
 `eval` decides each case with harness `cli`. It prints one line per case (`<n> <id> expected=…
 action=… p=… ok|MISS|unavailable`, with `answer=<top answer>` before `p=` when the case has
