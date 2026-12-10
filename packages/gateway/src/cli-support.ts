@@ -1,8 +1,14 @@
-import type { Action } from '@ziptie-soft/local-decider-core';
+import type { Action, ClassifyRequest } from '@ziptie-soft/local-decider-core';
 import { execFileSync } from 'node:child_process';
 import { z } from 'zod';
 
-import type { AgentView } from './explain.ts';
+import type { AgentView, ClassifyView } from './explain.ts';
+
+/**
+ * How much longer than its local `decisionTimeoutMs` a client waits for a classification, so the
+ * gateway's own deadline normally arrives first as a recorded failed-open result.
+ */
+export const CLIENT_DEADLINE_GRACE_MS = 5000;
 
 /** A bad command line; the CLI prints it (or the usage text when empty) and exits 2. */
 export class UsageError extends Error {}
@@ -89,7 +95,7 @@ export async function fetchPolicyList(request: PolicyRequest, refused: string): 
 /** The POST shape the agent decide needs; satisfied by the CLI's authenticated gateway fetch. */
 export type DecideRequestFn = (
   path: string,
-  init: { method: 'POST'; body: string; timeoutMs: number },
+  init: { method: 'POST'; body: string; timeoutMs: number; signal?: AbortSignal },
 ) => Promise<Pick<Response, 'ok' | 'status' | 'json'>>;
 
 const agentViewSchema = z.object({
@@ -148,10 +154,12 @@ export async function fetchAgentDecision(
   body: unknown,
   timeoutMs: number,
   refused: string,
+  signal?: AbortSignal,
 ): Promise<AgentView> {
   const path = `/v1/decide/${encodeURIComponent(policy)}?view=agent`;
+  const init = { method: 'POST' as const, body: JSON.stringify(body), timeoutMs };
   const response = await successful(
-    () => request(path, { method: 'POST', body: JSON.stringify(body), timeoutMs }),
+    () => request(path, signal === undefined ? init : { ...init, signal }),
     `/v1/decide/${policy}`,
     refused,
     (status) => (status === 403 ? `policy "${policy}" is not available to agents` : undefined),
@@ -159,6 +167,71 @@ export async function fetchAgentDecision(
   const view = parseAgentDecision(await response.json().catch(() => null));
   if (view === null) {
     throw new Error('gateway did not answer with the agent view; update the gateway');
+  }
+  return view;
+}
+
+const classifyViewSchema = z.object({
+  decisionId: z.string(),
+  answer: z.string().optional(),
+  confidence: z.number().optional(),
+  probabilities: z.record(z.string(), z.number()).optional(),
+  failedOpen: z.boolean(),
+  truncated: z.boolean(),
+});
+
+/** A `POST /v1/classify` body, rebuilt field by field: nothing else (an error, answers) is kept. */
+export function parseClassifyView(body: unknown): ClassifyView | null {
+  const parsed = classifyViewSchema.safeParse(body);
+  if (!parsed.success) {
+    return null;
+  }
+  const { decisionId, answer, confidence, probabilities, failedOpen, truncated } = parsed.data;
+  return {
+    decisionId,
+    ...(answer === undefined ? {} : { answer }),
+    ...(confidence === undefined ? {} : { confidence }),
+    ...(probabilities === undefined ? {} : { probabilities }),
+    failedOpen,
+    truncated,
+  };
+}
+
+/** Fixed messages per status: the gateway's error body is never shown. */
+const CLASSIFY_STATUS: Readonly<Record<number, string>> = {
+  400: 'the gateway refused the request as invalid; run local-decider classify --help for the limits',
+  403: 'classify is off for MCP; set mcp.classify: true in config.yaml and restart the MCP server',
+  404: 'the gateway predates classify; update the gateway',
+  503: 'the decider is busy; retry later',
+};
+
+/**
+ * `POST /v1/classify` for the CLI and the stdio MCP backend. It waits the local
+ * `decisionTimeoutMs` plus {@link CLIENT_DEADLINE_GRACE_MS}, so the gateway's deadline normally
+ * comes back first as a failed-open view; `signal` still cancels at once.
+ */
+export async function fetchClassification(
+  request: DecideRequestFn,
+  body: ClassifyRequest,
+  decisionTimeoutMs: number,
+  refused: string,
+  signal?: AbortSignal,
+): Promise<ClassifyView> {
+  const path = '/v1/classify';
+  const init = {
+    method: 'POST' as const,
+    body: JSON.stringify(body),
+    timeoutMs: decisionTimeoutMs + CLIENT_DEADLINE_GRACE_MS,
+  };
+  const response = await successful(
+    () => request(path, signal === undefined ? init : { ...init, signal }),
+    path,
+    refused,
+    (status) => (Object.hasOwn(CLASSIFY_STATUS, status) ? CLASSIFY_STATUS[status] : undefined),
+  );
+  const view = parseClassifyView(await response.json().catch(() => null));
+  if (view === null) {
+    throw new Error('gateway did not answer with the classify view; update the gateway');
   }
   return view;
 }
