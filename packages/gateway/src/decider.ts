@@ -113,8 +113,8 @@ export const GLOBAL_QUEUE_MAX = 16;
 /** Classify requests admitted at once; more are refused as busy. */
 export const CLASSIFY_IN_FLIGHT_MAX = 4;
 /** Classify requests admitted per minute and in a burst, per gateway. */
-export const CLASSIFY_PER_MINUTE = 30;
-export const CLASSIFY_BURST = 10;
+const CLASSIFY_PER_MINUTE = 30;
+const CLASSIFY_BURST = 10;
 /** The engine's answers matched none of the declared options. */
 const NO_ANSWER_ERROR = 'engine returned no usable answers';
 
