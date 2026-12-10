@@ -139,6 +139,10 @@ export async function evalFixture(
       return decider.decide(id, request, new AbortController().signal);
     },
     options.report ?? (() => undefined),
+    (id) => {
+      const questions = decider.policies.get(id)?.policy.questions;
+      return questions === undefined ? undefined : Object.keys(questions)[0];
+    },
   );
 }
 

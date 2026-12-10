@@ -233,6 +233,8 @@ describe('scoreEval', () => {
   });
 });
 
+const INTENT = firstQuestions([{ id: 'intent', questions: { intent: {} } }]);
+
 function labelled(answer: string): DecideResponse {
   return {
     ...result,
@@ -269,6 +271,7 @@ describe('expectAnswer', () => {
       cases,
       async () => labelled('negative'),
       (line) => reports.push(line),
+      INTENT,
     );
     assert.deepEqual(
       results.map((r) => r.status),
@@ -293,6 +296,7 @@ describe('expectAnswer', () => {
       cases,
       async () => labelled('negative'),
       () => {},
+      INTENT,
     );
     const summary = scoreEval(results, { minPass: () => 0.8 });
     assert.equal(summary.passed, false);
@@ -335,6 +339,35 @@ describe('expectAnswer', () => {
     );
     assert.equal(answered[0]?.status, 'ok');
     assert.equal(firstQuestions('x')('two'), undefined);
+  });
+
+  it('misses an expectAnswer case whose answering policy has no metadata, even with the label', async () => {
+    const reports: string[] = [];
+    const cases = [
+      { id: 'labelled', input: {}, expect: 'log', expectAnswer: 'negative' },
+      { id: 'plain', input: {}, expect: 'log' },
+    ];
+    const withoutMetadata = await runPolicyEval(
+      'intent',
+      cases,
+      async () => labelled('negative'),
+      (line) => reports.push(line),
+    );
+    const unknownPolicy = await runPolicyEval(
+      'intent',
+      cases.slice(0, 1),
+      async () => labelled('negative'),
+      () => {},
+      firstQuestions([{ id: 'other', questions: { intent: {} } }]),
+    );
+    assert.deepEqual(
+      [...withoutMetadata, ...unknownPolicy].map((r) => r.status),
+      ['miss', 'ok', 'miss'],
+    );
+    assert.deepEqual(reports, [
+      '1 labelled expected=log action=log answer=- p=- MISS',
+      '2 plain expected=log action=log p=0.700 ok',
+    ]);
   });
 
   it('scores a case without expectAnswer on the action alone, as before', async () => {

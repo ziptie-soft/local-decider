@@ -134,7 +134,7 @@ function formatResult(index: number, result: EvalResult): string {
 
 /**
  * The id of a policy's first question, from its policy id; `expectAnswer` checks that question's
- * answer. Unknown ids fall back to the first answer the engine gave.
+ * answer. A case with `expectAnswer` whose answering policy is unknown here is a miss.
  */
 export type FirstQuestionOf = (policyId: string) => string | undefined;
 
@@ -153,16 +153,23 @@ export function firstQuestions(body: unknown): FirstQuestionOf {
   return (policyId) => map.get(policyId);
 }
 
-/** The answer to the first question of the policy that answered, or of whatever came first. */
-function primaryAnswer(
+/**
+ * The answer a case reports. Without `expectAnswer`, the first answer the engine gave. With it,
+ * the answer to the first question of the policy that answered (its variant, if any), or none when
+ * that question or the policy's metadata is missing, which makes the case a miss.
+ */
+function caseAnswer(
+  testCase: PolicyEvalCase,
   response: DecideResponse,
   firstQuestionOf: FirstQuestionOf | undefined,
 ): DecideResponse['answers'][string] | undefined {
-  const question = firstQuestionOf?.(response.variant ?? response.policy);
-  if (question === undefined) {
+  if (testCase.expectAnswer === undefined) {
     return Object.values(response.answers)[0];
   }
-  return Object.hasOwn(response.answers, question) ? response.answers[question] : undefined;
+  const question = firstQuestionOf?.(response.variant ?? response.policy);
+  return question !== undefined && Object.hasOwn(response.answers, question)
+    ? response.answers[question]
+    : undefined;
 }
 
 /** `ok` when the action matches and, with `expectAnswer`, the first question's answer too. */
@@ -185,7 +192,7 @@ function resultFor(
   response: DecideResponse | null,
   firstQuestionOf: FirstQuestionOf | undefined,
 ): EvalResult {
-  const first = response === null ? undefined : primaryAnswer(response, firstQuestionOf);
+  const first = response === null ? undefined : caseAnswer(testCase, response, firstQuestionOf);
   const probability = first === undefined ? null : (first.probabilities[first.answer] ?? 0);
   const failed = response === null || response.error !== undefined;
   const action = failed ? 'unavailable' : response.action;
