@@ -897,6 +897,21 @@
       },
       "additionalProperties": false
     },
+    "mcp": {
+      "default": {
+        "classify": false
+      },
+      "description": "What agents may do through MCP beyond running policies open to them.",
+      "type": "object",
+      "properties": {
+        "classify": {
+          "default": false,
+          "description": "Offer the `classify` tool to agents through MCP (one question about one text, options the agent supplies) and accept `POST /v1/classify` with harness `mcp`. Advisory only, never enforced. The gateway applies a change to later `/mcp` calls; restart an agent's stdio MCP server to pick it up there.",
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
     "lifecycle": {
       "default": {
         "mode": "lazy",

@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
 
+import { MemoryConfigStore } from '../src/config-file.ts';
 import { Decider } from '../src/decider.ts';
 import {
   createMcpServer,
@@ -15,7 +16,8 @@ import {
   type McpBackend,
 } from '../src/mcp.ts';
 import { defaultPolicyDir, type LoadedPolicy } from '../src/policies.ts';
-import { FakeEngine, tempLog } from './helpers.ts';
+import { startGateway } from '../src/runtime.ts';
+import { FakeEngine, tempLog, tempPaths, testConfig } from './helpers.ts';
 
 function policy(id: string, extra = ''): ReturnType<typeof parsePolicy> {
   return parsePolicy(`
@@ -272,5 +274,117 @@ describe('MCP decide tool on the in-process decider', () => {
       arguments: { policy: 'routing', input: { request: 'x' } },
     });
     assert.equal(closed['isError'], true);
+  });
+});
+
+const CLASSIFY_ARGS = {
+  question: 'What is the sentiment of this review?',
+  options: ['positive', 'negative', 'neutral'],
+  text: 'The keyboard is great.',
+};
+
+async function classifyClient(options?: { classify: boolean }): Promise<Client> {
+  const decider = new Decider({
+    engine: new FakeEngine({ positive: 0.8, negative: 0.15, neutral: 0.05 }),
+    policies: new Map(),
+    log: tempLog(),
+    decisionTimeoutMs: 2000,
+  });
+  const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
+  await createMcpServer(deciderBackend(decider, options)).connect(serverSide);
+  const client = new Client({ name: 'test', version: '0' });
+  await client.connect(clientSide);
+  return client;
+}
+
+describe('MCP classify tool', () => {
+  it('is neither listed nor callable unless the backend offers it', async () => {
+    const off = await classifyClient();
+    assert.ok(!(await off.listTools()).tools.some((t) => t.name === 'classify'));
+    const refused = await off.callTool({ name: 'classify', arguments: CLASSIFY_ARGS });
+    assert.equal(refused['isError'], true);
+
+    const on = await classifyClient({ classify: true });
+    const tool = (await on.listTools()).tools.find((t) => t.name === 'classify');
+    assert.ok(tool !== undefined);
+    assert.equal(tool.annotations?.readOnlyHint, false);
+  });
+
+  it('returns the classify view for a valid call', async () => {
+    const client = await classifyClient({ classify: true });
+    const result = await client.callTool({ name: 'classify', arguments: CLASSIFY_ARGS });
+    assert.notEqual(result['isError'], true);
+    const view = JSON.parse(text(result)) as Record<string, unknown>;
+    assert.equal(view['answer'], 'positive');
+    assert.deepEqual(view['probabilities'], { positive: 0.8, negative: 0.15, neutral: 0.05 });
+    assert.equal(view['failedOpen'], false);
+  });
+
+  it('refuses an extra key instead of dropping it, without echoing the key', async () => {
+    const client = await classifyClient({ classify: true });
+    const result = await client.callTool({
+      name: 'classify',
+      arguments: { ...CLASSIFY_ARGS, extra_probe_key: 1 },
+    });
+    assert.equal(result['isError'], true);
+    assert.match(text(result), /invalid classify request: body: /);
+    assert.ok(!text(result).includes('extra_probe_key'));
+  });
+
+  it('refuses 12 criteria with secret-looking keys without echoing any of them', async () => {
+    const client = await classifyClient({ classify: true });
+    const keys = Array.from({ length: 12 }, (_, i) => `AKIA${String(i).padStart(16, 'Z')}`);
+    const result = await client.callTool({
+      name: 'classify',
+      arguments: { ...CLASSIFY_ARGS, criteria: Object.fromEntries(keys.map((k) => [k, 1])) },
+    });
+    assert.equal(result['isError'], true);
+    for (const key of keys) {
+      assert.ok(!text(result).includes(key));
+    }
+  });
+
+  it('refuses 11 options', async () => {
+    const client = await classifyClient({ classify: true });
+    const options = Array.from({ length: 11 }, (_, i) => `o${String(i)}`);
+    const result = await client.callTool({
+      name: 'classify',
+      arguments: { ...CLASSIFY_ARGS, options },
+    });
+    assert.equal(result['isError'], true);
+    assert.match(text(result), /options: /);
+  });
+
+  it('lists the tool over /mcp HTTP only while mcp.classify is on', async () => {
+    const config = testConfig();
+    const store = new MemoryConfigStore(config);
+    const gw = await startGateway({
+      config,
+      store,
+      paths: tempPaths(),
+      engine: new FakeEngine(),
+      env: {},
+    });
+    try {
+      const tools = async (): Promise<string[]> => {
+        const res = await fetch(`${gw.url}/mcp`, {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            'accept': 'application/json, text/event-stream',
+          },
+          body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
+        });
+        const body = (await res.json()) as { result: { tools: { name: string }[] } };
+        return body.result.tools.map((t) => t.name).toSorted();
+      };
+      assert.deepEqual(await tools(), ['decide', 'policies']);
+      store.update([{ path: ['mcp', 'classify'], value: true }]);
+      assert.deepEqual(await tools(), ['classify', 'decide', 'policies']);
+      store.update([{ path: ['mcp', 'classify'], value: false }]);
+      assert.deepEqual(await tools(), ['decide', 'policies']);
+    } finally {
+      await gw.close();
+    }
   });
 });

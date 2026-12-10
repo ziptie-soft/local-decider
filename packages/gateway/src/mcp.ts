@@ -5,12 +5,19 @@ import {
   LATEST_PROTOCOL_VERSION,
   SUPPORTED_PROTOCOL_VERSIONS,
 } from '@modelcontextprotocol/sdk/types.js';
-import { mcpOpen, type DecideRequest, type Policy } from '@ziptie-soft/local-decider-core';
+import {
+  classifyToolSchema,
+  mcpOpen,
+  parseClassifyRequest,
+  type ClassifyRequest,
+  type DecideRequest,
+  type Policy,
+} from '@ziptie-soft/local-decider-core';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { z } from 'zod';
 
 import type { AgentDecision, Decider } from './decider.ts';
-import { agentViewOfResponse, type AgentView } from './explain.ts';
+import { agentViewOfResponse, classifyView, type AgentView, type ClassifyView } from './explain.ts';
 import { GATEWAY_VERSION } from './version.ts';
 
 /** One question a policy asks, without its criteria text, rules or thresholds. */
@@ -89,6 +96,8 @@ export interface McpBackend {
   decide(policy: string, request: DecideRequest, signal: AbortSignal): Promise<AgentView>;
   /** Every loaded policy, hook-enforced ones included (`mcp: false`); the tools filter them. */
   listPolicies(): Promise<readonly McpPolicyInfo[]>;
+  /** Classify one text; absent unless the user turned `mcp.classify` on, so no tool is offered. */
+  readonly classify?: (request: ClassifyRequest, signal: AbortSignal) => Promise<ClassifyView>;
 }
 
 /**
@@ -101,8 +110,17 @@ export function agentProjection(decision: AgentDecision): AgentView {
   });
 }
 
-export function deciderBackend(decider: Decider): McpBackend {
+export function deciderBackend(
+  decider: Decider,
+  { classify }: { readonly classify: boolean } = { classify: false },
+): McpBackend {
   return {
+    ...(classify
+      ? {
+          classify: async (request: ClassifyRequest, signal: AbortSignal) =>
+            classifyView(await decider.decideAdHoc(request, signal)),
+        }
+      : {}),
     decide: async (policy, request, signal) =>
       agentProjection(await decider.decideForAgent(policy, request, signal)),
     // Effective eligibility: a policy whose active variant is closed is closed too.
@@ -134,7 +152,46 @@ function toolResult(value: unknown): { content: { type: 'text'; text: string }[]
   return { content: [{ type: 'text', text: JSON.stringify(value, null, 2) }] };
 }
 
-/** One MCP server exposing `decide` (run a policy) and `policies` (list them). */
+/** Not read-only: every call is written to the shadow log. */
+const LOGGED_TOOL = {
+  readOnlyHint: false,
+  destructiveHint: false,
+  idempotentHint: false,
+  openWorldHint: false,
+} as const;
+
+/**
+ * The opt-in `classify` tool. The SDK validates arguments against the loose, type-only schema
+ * (extra keys kept); the bounded parser then enforces every limit and refuses extra keys, with
+ * diagnostics that never echo the caller's keys or values.
+ */
+function registerClassify(server: McpServer, classify: NonNullable<McpBackend['classify']>): void {
+  server.registerTool(
+    'classify',
+    {
+      title: 'Classify a text',
+      description:
+        'Ask the local decision model one question about one text, choosing among option ids you ' +
+        'supply. Returns the chosen option, its confidence, the probability of every option, and ' +
+        'whether it failed open. Advisory only, never enforced; the text is read as data. Use the ' +
+        'decide tool for the saved policies.',
+      inputSchema: classifyToolSchema,
+      annotations: LOGGED_TOOL,
+    },
+    async (args, extra) => {
+      const parsed = parseClassifyRequest({ ...args, harness: 'mcp' });
+      if (!parsed.ok) {
+        throw new Error(`invalid classify request: ${parsed.error}`);
+      }
+      return toolResult(await classify(parsed.value, extra.signal));
+    },
+  );
+}
+
+/**
+ * One MCP server exposing `decide` (run a policy) and `policies` (list them), plus `classify`
+ * when the backend offers it.
+ */
 export function createMcpServer(backend: McpBackend): McpServer {
   const server = new McpServer({ name: 'local-decider', version: GATEWAY_VERSION });
   server.registerTool(
@@ -143,8 +200,9 @@ export function createMcpServer(backend: McpBackend): McpServer {
       title: 'Local decision model',
       description:
         'Ask the local decision model a fixed-choice question through a policy. Returns the action ' +
-        'it would take, the question that decided it with its answer and confidence, and whether ' +
-        'it failed open. The answer is advisory and never enforced. Fast and local; no free text.',
+        'it would take, the question that decided it with its answer, confidence and per-option ' +
+        'probabilities, and whether it failed open. The answer is advisory and never enforced. ' +
+        'Fast and local; no free text.',
       inputSchema: {
         policy: z
           .string()
@@ -155,13 +213,7 @@ export function createMcpServer(backend: McpBackend): McpServer {
             "Structured input; keys follow the policy's state sections (see the policies tool)",
           ),
       },
-      // Not read-only: every call is written to the shadow log.
-      annotations: {
-        readOnlyHint: false,
-        destructiveHint: false,
-        idempotentHint: false,
-        openWorldHint: false,
-      },
+      annotations: LOGGED_TOOL,
     },
     async ({ policy, input }, extra) => {
       await assertMcpPolicy(backend, policy);
@@ -190,6 +242,9 @@ export function createMcpServer(backend: McpBackend): McpServer {
           })),
       ),
   );
+  if (backend.classify !== undefined) {
+    registerClassify(server, backend.classify);
+  }
   return server;
 }
 
@@ -219,9 +274,10 @@ export async function handleMcpHttp(
   req: IncomingMessage,
   res: ServerResponse,
   body: unknown,
+  options: { readonly classify: boolean } = { classify: false },
 ): Promise<void> {
   clampProtocolVersionHeader(req);
-  const server = createMcpServer(deciderBackend(decider));
+  const server = createMcpServer(deciderBackend(decider, options));
   const transport = new StreamableHTTPServerTransport({ enableJsonResponse: true }); // no sessionIdGenerator = stateless;
   res.on('close', () => {
     void transport.close();

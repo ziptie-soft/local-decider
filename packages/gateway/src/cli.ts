@@ -134,6 +134,7 @@ Usage:
                                                     [--also <agent>/<model>]...  (orca: more agents)
   local-decider routing unmap <harness> <preset>
   local-decider config [path|schema [dir]|check|reload]  config.yaml location, JSON Schemas, validation
+  local-decider config mcp-classify on|off           offer agents the MCP classify tool (default off)
   local-decider --version                           print the gateway version
 
 Settings live in config.yaml (\`local-decider config path\`); the gateway applies edits to it and
