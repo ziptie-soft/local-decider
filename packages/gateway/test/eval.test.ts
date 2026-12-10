@@ -231,3 +231,82 @@ describe('scoreEval', () => {
     assert.match(formatEvalSummary(summary), /FAIL\n {2}- no cases/);
   });
 });
+
+function labelled(answer: string): DecideResponse {
+  return {
+    ...result,
+    policy: 'intent',
+    action: 'log',
+    rule: -1,
+    answers: {
+      intent: {
+        type: 'choice',
+        answer,
+        probabilities: { positive: 0.3, negative: 0.7 },
+        confidence: 0.4,
+      },
+    },
+  };
+}
+
+describe('expectAnswer', () => {
+  it('parses expectAnswer from a case line', () => {
+    assert.deepEqual(
+      parseEvalCases('{"input":{},"expect":"log","answer":"positive","expectAnswer":"positive"}'),
+      [{ input: {}, expect: 'log', answer: 'positive', expectAnswer: 'positive' }],
+    );
+  });
+
+  it('misses a log case whose label is wrong, and passes the right label', async () => {
+    const reports: string[] = [];
+    const cases = [
+      { id: 'wrong', input: {}, expect: 'log', answer: 'positive', expectAnswer: 'positive' },
+      { id: 'right', input: {}, expect: 'log', answer: 'negative', expectAnswer: 'negative' },
+    ];
+    const results = await runPolicyEval(
+      'intent',
+      cases,
+      async () => labelled('negative'),
+      (line) => reports.push(line),
+    );
+    assert.deepEqual(
+      results.map((r) => r.status),
+      ['miss', 'ok'],
+    );
+    assert.deepEqual(reports, [
+      '1 wrong expected=log action=log answer=negative p=0.700 MISS',
+      '2 right expected=log action=log answer=negative p=0.700 ok',
+    ]);
+  });
+
+  it('fails a strict floor when every label is wrong', async () => {
+    const cases = Array.from({ length: 5 }, (_, i) => ({
+      id: `c${String(i)}`,
+      input: {},
+      expect: 'log',
+      answer: 'positive',
+      expectAnswer: 'positive',
+    }));
+    const results = await runPolicyEval(
+      'intent',
+      cases,
+      async () => labelled('negative'),
+      () => {},
+    );
+    const summary = scoreEval(results, { minPass: () => 0.8 });
+    assert.equal(summary.passed, false);
+  });
+
+  it('scores a case without expectAnswer on the action alone, as before', async () => {
+    const reports: string[] = [];
+    const results = await runPolicyEval(
+      'intent',
+      [{ id: 'plain', input: {}, expect: 'log', answer: 'positive' }],
+      async () => labelled('negative'),
+      (line) => reports.push(line),
+    );
+    assert.equal(results[0]?.status, 'ok');
+    assert.equal(results[0]?.expectAnswer, undefined);
+    assert.deepEqual(reports, ['1 plain expected=log action=log p=0.700 ok']);
+  });
+});

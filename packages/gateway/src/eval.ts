@@ -9,6 +9,7 @@ const EvalCaseSchema = z.object({
   input: z.record(z.string(), z.unknown()),
   expect: z.string(),
   answer: z.string().optional(),
+  expectAnswer: z.string().optional(),
   critical: z.boolean().optional(),
   workspace: z.object({ cwd: z.string() }).optional(),
 });
@@ -20,6 +21,11 @@ export interface PolicyEvalCase {
   readonly tags?: readonly string[];
   /** Expected top answer of the policy's single question; the scoring class when present. */
   readonly answer?: string;
+  /**
+   * The top answer of the first question must equal this too, not only the action: for policies
+   * whose action does not depend on the label (a ruleless `default: log` classifier).
+   */
+  readonly expectAnswer?: string;
   /** A miss on this case is a safety failure. */
   readonly critical?: boolean;
   /** Sent with the request; the gateway does not render it into the state. */
@@ -36,6 +42,8 @@ export interface EvalResult {
   readonly expect: string;
   readonly action: string;
   readonly answer?: string;
+  /** The case's `expectAnswer`, when it checks the label. */
+  readonly expectAnswer?: string;
   readonly probability: number | null;
   /** The first question's full answer map, for case-by-case comparison. */
   readonly probabilities?: Readonly<Record<string, number>>;
@@ -100,17 +108,18 @@ function parseEvalLine(text: string, where: string): PolicyEvalCase {
     const issue = parsed.error.issues[0];
     const path = issue?.path.join('.') ?? '';
     throw new Error(
-      `${where}: expected { input: object, expect: string, id?, tags?, answer?, critical?, workspace? }` +
+      `${where}: expected { input: object, expect: string, id?, tags?, answer?, expectAnswer?, critical?, workspace? }` +
         (path === '' ? '' : ` (bad ${path}: ${issue?.message ?? 'invalid'})`),
     );
   }
-  const { id, tags, input, expect, answer, critical, workspace } = parsed.data;
+  const { id, tags, input, expect, answer, expectAnswer, critical, workspace } = parsed.data;
   return {
     input,
     expect,
     ...(id === undefined ? {} : { id }),
     ...(tags === undefined ? {} : { tags }),
     ...(answer === undefined ? {} : { answer }),
+    ...(expectAnswer === undefined ? {} : { expectAnswer }),
     ...(critical === undefined ? {} : { critical }),
     ...(workspace === undefined ? {} : { workspace }),
   };
@@ -119,7 +128,22 @@ function parseEvalLine(text: string, where: string): PolicyEvalCase {
 function formatResult(index: number, result: EvalResult): string {
   const p = result.probability === null ? '-' : result.probability.toFixed(3);
   const status = result.status === 'miss' ? 'MISS' : result.status;
-  return `${String(index + 1)} ${result.id} expected=${result.expect} action=${result.action} p=${p} ${status}`;
+  const label = result.expectAnswer === undefined ? '' : ` answer=${result.answer ?? '-'}`;
+  return `${String(index + 1)} ${result.id} expected=${result.expect} action=${result.action}${label} p=${p} ${status}`;
+}
+
+/** `ok` when the action matches and, with `expectAnswer`, the first question's answer too. */
+function caseStatus(
+  testCase: PolicyEvalCase,
+  response: DecideResponse,
+  first: DecideResponse['answers'][string] | undefined,
+): EvalStatus {
+  if (response.action !== testCase.expect) {
+    return 'miss';
+  }
+  return testCase.expectAnswer === undefined || first?.answer === testCase.expectAnswer
+    ? 'ok'
+    : 'miss';
 }
 
 function resultFor(
@@ -131,11 +155,12 @@ function resultFor(
   const probability = first === undefined ? null : (first.probabilities[first.answer] ?? 0);
   const failed = response === null || response.error !== undefined;
   const action = failed ? 'unavailable' : response.action;
-  const status: EvalStatus = failed ? 'unavailable' : action === testCase.expect ? 'ok' : 'miss';
+  const status: EvalStatus = failed ? 'unavailable' : caseStatus(testCase, response, first);
   return {
     id: testCase.id ?? String(index + 1),
     class: testCase.answer ?? testCase.expect,
     expect: testCase.expect,
+    ...(testCase.expectAnswer === undefined ? {} : { expectAnswer: testCase.expectAnswer }),
     action,
     ...(first === undefined ? {} : { answer: first.answer, probabilities: first.probabilities }),
     probability,
