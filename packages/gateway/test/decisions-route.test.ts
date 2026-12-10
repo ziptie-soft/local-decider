@@ -22,7 +22,15 @@ describe('GET /v1/decisions', () => {
     gw = await startGateway({
       config: testConfig(),
       paths,
-      engine: new FakeEngine({ allow: 0.97, ask: 0.02, deny: 0.01 }),
+      engine: new FakeEngine({
+        allow: 0.97,
+        ask: 0.02,
+        deny: 0.01,
+        done: 0.9,
+        needs_input: 0.05,
+        stuck: 0.03,
+        failed: 0.02,
+      }),
       env: {},
     });
     const res = await fetch(`${gw.url}/v1/decide/permission`, {
@@ -91,6 +99,28 @@ describe('GET /v1/decisions', () => {
     ]);
     const bad = await fetch(`${gw.url}/v1/decisions/${decisionId}?view=full`, { headers: auth() });
     assert.equal(bad.status, 400);
+  });
+
+  it('keeps probabilities out of the stored agent view, even for an open policy', async () => {
+    const live = await fetch(`${gw.url}/v1/decide/turn-outcome?view=agent`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ harness: 'mcp', input: { task: 't', history: 'h' } }),
+    });
+    assert.equal(live.status, 200);
+    const liveView = await body(live);
+    const livePrimary = liveView['primary'] as Record<string, unknown>;
+    assert.ok('probabilities' in livePrimary, 'the live view of an open policy has them');
+    const stored = await fetch(
+      `${gw.url}/v1/decisions/${String(liveView['decisionId'])}?view=agent`,
+      {
+        headers: auth(),
+      },
+    );
+    assert.equal(stored.status, 200);
+    const primary = (await body(stored))['primary'] as Record<string, unknown>;
+    assert.equal(primary['answer'], 'done');
+    assert.equal('probabilities' in primary, false);
   });
 
   it('answers 404 for an unknown or malformed id or call, and 400 without call', async () => {

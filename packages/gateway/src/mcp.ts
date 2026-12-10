@@ -5,16 +5,11 @@ import {
   LATEST_PROTOCOL_VERSION,
   SUPPORTED_PROTOCOL_VERSIONS,
 } from '@modelcontextprotocol/sdk/types.js';
-import {
-  mcpOpen,
-  type DecideRequest,
-  type DecideResponse,
-  type Policy,
-} from '@ziptie-soft/local-decider-core';
+import { mcpOpen, type DecideRequest, type Policy } from '@ziptie-soft/local-decider-core';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { z } from 'zod';
 
-import type { Decider } from './decider.ts';
+import type { AgentDecision, Decider } from './decider.ts';
 import { agentViewOfResponse, type AgentView } from './explain.ts';
 import { GATEWAY_VERSION } from './version.ts';
 
@@ -96,16 +91,20 @@ export interface McpBackend {
   listPolicies(): Promise<readonly McpPolicyInfo[]>;
 }
 
-/** What an agent may see of a live decision; the policy that answered gives its primary question. */
-export function agentProjection(decider: Decider, response: DecideResponse): AgentView {
-  const answering = decider.policies.get(response.variant ?? response.policy);
-  return agentViewOfResponse(response, answering?.policy);
+/**
+ * What an agent may see of a live decision, from what was resolved when it started: the policy
+ * that answered gives its primary question, and only a policy open to agents shows probabilities.
+ */
+export function agentProjection(decision: AgentDecision): AgentView {
+  return agentViewOfResponse(decision.response, decision.answering, {
+    probabilities: decision.agentOpen,
+  });
 }
 
 export function deciderBackend(decider: Decider): McpBackend {
   return {
     decide: async (policy, request, signal) =>
-      agentProjection(decider, await decider.decide(policy, request, signal)),
+      agentProjection(await decider.decideForAgent(policy, request, signal)),
     // Effective eligibility: a policy whose active variant is closed is closed too.
     listPolicies: async () =>
       [...decider.policies.values()].map(({ policy }) => ({

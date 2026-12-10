@@ -112,6 +112,22 @@ describe('fetchAgentDecision', () => {
     ]);
   });
 
+  it('keeps primary probabilities, and adds no probabilities key when the body has none', () => {
+    const probabilities = { yes: 0.91, no: 0.09 };
+    const withProbabilities = parseAgentDecision({
+      ...VIEW,
+      primary: { ...VIEW.primary, probabilities, extra: 1 },
+    });
+    assert.deepEqual(withProbabilities?.primary, { ...VIEW.primary, probabilities });
+    const plain = parseAgentDecision(VIEW)?.primary;
+    assert.ok(plain !== undefined);
+    assert.equal('probabilities' in plain, false);
+    assert.equal(
+      parseAgentDecision({ ...VIEW, primary: { ...VIEW.primary, probabilities: { yes: 'x' } } }),
+      null,
+    );
+  });
+
   it('refuses a full response from a gateway that predates the view', async () => {
     const full = { decisionId: 'd', policy: 'p', action: 'allow', answers: { q1: {} }, rule: 0 };
     await assert.rejects(

@@ -35,6 +35,7 @@ import {
   type EngineControl,
 } from './engine-control.ts';
 import { allModels } from './engines/registry.ts';
+import type { AgentView } from './explain.ts';
 import { TokenBucket, UNVERIFIED_BURST, UNVERIFIED_PER_MINUTE, validOutcome } from './ingest.ts';
 import type { LogStore } from './log-store.ts';
 import { agentProjection, closedToAgents, handleMcpHttp, policyInfo } from './mcp.ts';
@@ -667,6 +668,20 @@ function assertAgentPolicy(decider: Decider, policy: string, harness: string): v
   }
 }
 
+/**
+ * The `?view=agent` answer for a live decision, projected with what the decider resolved when it
+ * started (the answering policy and whether agents may run it), so a reload mid-decision changes
+ * neither the primary question nor whether probabilities show.
+ */
+async function decideAgentView(
+  decider: Decider,
+  policy: string,
+  request: DecideRequest,
+  signal: AbortSignal,
+): Promise<AgentView> {
+  return agentProjection(await decider.decideForAgent(policy, request, signal));
+}
+
 const decideRoute = /^\/v1\/decide\/([a-z][a-z0-9_-]{0,63})$/;
 
 /** Retention bound for `days` when no live settings are wired (the config default). */
@@ -905,11 +920,11 @@ function route(method: string, path: string): Handler | undefined {
       const request = config === undefined ? parsed : withConfiguredRoutes(config, parsed);
       const view = agentViewParam(req);
       assertAgentPolicy(decider, policy, request.harness);
-      const response = await decider.decide(policy, request, signal);
       if (view) {
-        send(res, 200, agentProjection(decider, response));
+        send(res, 200, await decideAgentView(decider, policy, request, signal));
         return;
       }
+      const response = await decider.decide(policy, request, signal);
       send(
         res,
         200,

@@ -2,6 +2,8 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { mcpOpen, parsePolicy } from '@ziptie-soft/local-decider-core';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, it } from 'node:test';
 
 import { Decider } from '../src/decider.ts';
@@ -12,7 +14,7 @@ import {
   policyInfo,
   type McpBackend,
 } from '../src/mcp.ts';
-import type { LoadedPolicy } from '../src/policies.ts';
+import { defaultPolicyDir, type LoadedPolicy } from '../src/policies.ts';
 import { FakeEngine, tempLog } from './helpers.ts';
 
 function policy(id: string, extra = ''): ReturnType<typeof parsePolicy> {
@@ -220,5 +222,55 @@ describe('MCP policies tool on the in-process decider', () => {
     assert.equal(refused['isError'], true);
     assert.equal(decider.setVariant('routing', 'routing'), true);
     assert.deepEqual(await listed(), ['routing']);
+  });
+});
+
+describe('MCP decide tool on the in-process decider', () => {
+  it('shows probabilities for an open policy and refuses a closed active variant', async () => {
+    const source = join(defaultPolicyDir(), 'turn-outcome.yaml');
+    const turnOutcome = parsePolicy(readFileSync(source, 'utf8'));
+    const policies = new Map<string, LoadedPolicy>([
+      ['turn-outcome', { policy: turnOutcome, mode: 'shadow', source }],
+      ['routing', { policy: policy('routing'), mode: 'shadow', source }],
+      [
+        'routing-closed',
+        {
+          policy: policy('routing-closed', 'variantOf: routing\nmcp: false'),
+          mode: 'shadow',
+          source,
+        },
+      ],
+    ]);
+    const decider = new Decider({
+      engine: new FakeEngine({ done: 0.7, needs_input: 0.2, stuck: 0.06, failed: 0.04 }),
+      policies,
+      log: tempLog(),
+      decisionTimeoutMs: 2000,
+    });
+    assert.equal(decider.setVariant('routing', 'routing-closed'), true);
+    const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
+    await createMcpServer(deciderBackend(decider)).connect(serverSide);
+    const client = new Client({ name: 'test', version: '0' });
+    await client.connect(clientSide);
+
+    const result = await client.callTool({
+      name: 'decide',
+      arguments: { policy: 'turn-outcome', input: { task: 't', history: 'h' } },
+    });
+    assert.notEqual(result['isError'], true);
+    const view = JSON.parse(text(result)) as { primary?: Record<string, unknown> };
+    assert.equal(view.primary?.['answer'], 'done');
+    assert.deepEqual(view.primary?.['probabilities'], {
+      done: 0.7,
+      needs_input: 0.2,
+      stuck: 0.06,
+      failed: 0.04,
+    });
+
+    const closed = await client.callTool({
+      name: 'decide',
+      arguments: { policy: 'routing', input: { request: 'x' } },
+    });
+    assert.equal(closed['isError'], true);
   });
 });
