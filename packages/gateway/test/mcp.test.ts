@@ -4,7 +4,16 @@ import { mcpOpen, parsePolicy } from '@ziptie-soft/local-decider-core';
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { createMcpServer, parseMcpPolicies, policyInfo, type McpBackend } from '../src/mcp.ts';
+import { Decider } from '../src/decider.ts';
+import {
+  createMcpServer,
+  deciderBackend,
+  parseMcpPolicies,
+  policyInfo,
+  type McpBackend,
+} from '../src/mcp.ts';
+import type { LoadedPolicy } from '../src/policies.ts';
+import { FakeEngine, tempLog } from './helpers.ts';
 
 function policy(id: string, extra = ''): ReturnType<typeof parsePolicy> {
   return parsePolicy(`
@@ -172,5 +181,44 @@ describe('MCP tools', () => {
     });
     assert.equal(result['isError'], true);
     assert.match(text(result), /predates the mcp flag/);
+  });
+});
+
+describe('MCP policies tool on the in-process decider', () => {
+  it('lists a policy by its active variant: closed variant hides it, the default shows it', async () => {
+    const source = '<test>';
+    const base = policy('routing');
+    const closed = policy('routing-closed', 'variantOf: routing\nmcp: false');
+    const policies = new Map<string, LoadedPolicy>([
+      ['routing', { policy: base, mode: 'shadow', source }],
+      ['routing-closed', { policy: closed, mode: 'shadow', source }],
+    ]);
+    const decider = new Decider({
+      engine: new FakeEngine(),
+      policies,
+      log: tempLog(),
+      decisionTimeoutMs: 2000,
+    });
+    const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
+    await createMcpServer(deciderBackend(decider)).connect(serverSide);
+    const client = new Client({ name: 'test', version: '0' });
+    await client.connect(clientSide);
+    const listed = async (): Promise<string[]> =>
+      (
+        JSON.parse(text(await client.callTool({ name: 'policies', arguments: {} }))) as {
+          id: string;
+        }[]
+      ).map((p) => p.id);
+
+    assert.deepEqual(await listed(), ['routing']);
+    assert.equal(decider.setVariant('routing', 'routing-closed'), true);
+    assert.deepEqual(await listed(), []);
+    const refused = await client.callTool({
+      name: 'decide',
+      arguments: { policy: 'routing', input: { request: 'x' } },
+    });
+    assert.equal(refused['isError'], true);
+    assert.equal(decider.setVariant('routing', 'routing'), true);
+    assert.deepEqual(await listed(), ['routing']);
   });
 });
