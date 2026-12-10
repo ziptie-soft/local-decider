@@ -1457,9 +1457,25 @@ describe('renderValue', () => {
   });
 });
 
+/** {@link setup} with the permission policy open to agents, so harness `mcp` may run it. */
+function agentSetup(mode: Mode): Decider {
+  const open = new Map(
+    [...policies(mode)].map(([id, loaded]) => [
+      id,
+      { ...loaded, policy: { ...loaded.policy, mcp: true } },
+    ]),
+  );
+  return new Decider({
+    engine: new FakeEngine({ allow: 0.97, ask: 0.02, deny: 0.01 }),
+    policies: open,
+    log: tempLog(),
+    decisionTimeoutMs: 2000,
+  });
+}
+
 describe('harness mcp', () => {
   it('caps an act policy at shadow, so an agent answer is never enforced', async () => {
-    const { decider } = setup('act');
+    const decider = agentSetup('act');
     const hook = await decider.decide('permission', req, signal());
     assert.equal(hook.mode, 'act');
     assert.equal(hook.enforced, true);
@@ -1469,7 +1485,7 @@ describe('harness mcp', () => {
   });
 
   it('leaves an off policy off', async () => {
-    const { decider } = setup('off');
+    const decider = agentSetup('off');
     const agent = await decider.decide('permission', { harness: 'mcp', input: INPUT }, signal());
     assert.equal(agent.mode, 'off');
   });

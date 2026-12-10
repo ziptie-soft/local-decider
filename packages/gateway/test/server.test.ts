@@ -413,6 +413,36 @@ describe('gateway HTTP', () => {
     assert.equal(open.status, 200);
   });
 
+  it('refuses harness mcp with 403 when the active variant is closed to agents', async () => {
+    const paths = tempPaths();
+    const own = await startGateway({
+      config: testConfig(),
+      paths,
+      engine: new FakeEngine(),
+      env: {},
+    });
+    try {
+      const policies = new Map(own.decider.policies);
+      const budget = policies.get('routing-budget');
+      assert.ok(budget !== undefined);
+      policies.set('routing-budget', { ...budget, policy: { ...budget.policy, mcp: false } });
+      own.decider.replacePolicies(policies);
+      assert.equal(own.decider.setVariant('routing', 'routing-budget'), true);
+      const decide = (harness: string): Promise<Response> =>
+        fetch(`${own.url}/v1/decide/routing`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', ...controlHeaders(paths) },
+          body: JSON.stringify({ harness, input: {} }),
+        });
+      const mcp = await decide('mcp');
+      assert.equal(mcp.status, 403);
+      assert.deepEqual(await mcp.json(), { error: 'policy not available to agents' });
+      assert.equal((await decide('claude-code')).status, 200);
+    } finally {
+      await own.close();
+    }
+  });
+
   it('POST /v1/decide?view=agent returns only the projection, 400 for another view', async () => {
     const res = await post('/v1/decide/turn-outcome?view=agent', { harness: 'mcp', input: {} });
     assert.equal(res.status, 200);

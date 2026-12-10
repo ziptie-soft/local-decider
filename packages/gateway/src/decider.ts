@@ -25,6 +25,7 @@ import {
   type Harness,
   type DecideResponse,
   type LogRecord,
+  mcpOpen,
   minMode,
   type Mode,
   type ModelSource,
@@ -166,6 +167,11 @@ export class UnknownPolicyError extends Error {
   override readonly name = 'UnknownPolicyError';
 }
 
+/** Harness `mcp` asked for a policy that it, or its active variant, closes to agents. */
+export class ClosedToAgentsError extends Error {
+  override readonly name = 'ClosedToAgentsError';
+}
+
 export interface DeciderOptions {
   readonly engine: Engine;
   readonly policies: ReadonlyMap<string, LoadedPolicy>;
@@ -242,8 +248,20 @@ interface Admission {
 /** A policy resolved for one request: its effective mode, the answering policy and variant. */
 interface Resolved {
   readonly mode: Mode;
+  /** The answering policy with its threshold overrides applied. */
   readonly policy: Policy;
   readonly variant?: string;
+  /** The answering policy as loaded: the active variant, else the requested policy. */
+  readonly answering: Policy;
+  /** Whether agents may run the requested policy now (see {@link Decider.agentOpen}). */
+  readonly agentOpen: boolean;
+}
+
+/** A decision with what answered it and whether agents could run it, both as resolved. */
+export interface AgentDecision {
+  readonly response: DecideResponse;
+  readonly answering: Policy;
+  readonly agentOpen: boolean;
 }
 
 /** The response fields every decision outcome shares. */
@@ -500,6 +518,18 @@ export class Decider {
     return this.#variants.get(id) ?? id;
   }
 
+  /**
+   * Whether agents (harness `mcp`) may run `id` now: it and the variant that answers for it are
+   * both loaded and open to MCP.
+   */
+  agentOpen(id: string): boolean {
+    const base = this.#policies.get(id);
+    const active = this.#policies.get(this.activeVariant(id));
+    return (
+      base !== undefined && mcpOpen(base.policy) && active !== undefined && mcpOpen(active.policy)
+    );
+  }
+
   /** Policies that can answer for `id`: itself first, then its variants by id. */
   variantsOf(id: string): string[] {
     const variants = [...this.#policies.values()]
@@ -564,12 +594,17 @@ export class Decider {
 
   /**
    * The requested policy's mode with the selected variant's questions and rules, the rules with
-   * that variant's threshold overrides.
+   * that variant's threshold overrides. Harness `mcp` is refused a policy closed to agents,
+   * judged with the variant that answers now.
    */
   #resolve(policyId: string, scope?: Scope, harness?: string): Resolved {
     const loaded = this.#policies.get(policyId);
     if (loaded === undefined) {
       throw new UnknownPolicyError(`unknown policy "${policyId}"`);
+    }
+    const agentOpen = this.agentOpen(policyId);
+    if (harness === 'mcp' && !agentOpen) {
+      throw new ClosedToAgentsError('policy not available to agents');
     }
     const selected = this.#policies.get(this.activeVariant(policyId));
     const answering = selected ?? loaded;
@@ -580,7 +615,8 @@ export class Decider {
     // Agents calling through MCP or the plugin's tools never enforce anything: shadow at most.
     const capped = this.effectiveMode(policyId, scope);
     const mode = harness === 'mcp' ? minMode(capped, 'shadow') : capped;
-    return answering === loaded ? { mode, policy } : { mode, policy, variant: answering.policy.id };
+    const common = { mode, policy, answering: answering.policy, agentOpen };
+    return answering === loaded ? common : { ...common, variant: answering.policy.id };
   }
 
   /**
@@ -845,11 +881,32 @@ export class Decider {
     request: DecideRequest,
     signal: AbortSignal,
   ): Promise<DecideResponse> {
+    return (await this.#decideResolved(policyId, request, signal)).response;
+  }
+
+  /**
+   * {@link decide}, also returning the policy that answered and whether agents could run it, both
+   * as resolved when the decision started: a policy reload while it runs changes neither.
+   */
+  decideForAgent(
+    policyId: string,
+    request: DecideRequest,
+    signal: AbortSignal,
+  ): Promise<AgentDecision> {
+    return this.#decideResolved(policyId, request, signal);
+  }
+
+  async #decideResolved(
+    policyId: string,
+    request: DecideRequest,
+    signal: AbortSignal,
+  ): Promise<AgentDecision> {
     const resolved = this.#resolve(policyId, request.scope, request.harness);
+    const { answering, agentOpen } = resolved;
     if (resolved.mode === 'off') {
-      return this.#abstained(policyId, resolved, request);
+      return { response: this.#abstained(policyId, resolved, request), answering, agentOpen };
     }
-    return this.#run(
+    const response = await this.#run(
       policyId,
       resolved,
       request,
@@ -857,6 +914,7 @@ export class Decider {
       admission(resolved.mode, resolved.policy, signal, request.budgetMs),
       this.#routeFor(policyId, resolved.variant),
     );
+    return { response, answering, agentOpen };
   }
 
   /** A fresh decision id and the response fields every outcome shares. */
