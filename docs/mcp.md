@@ -146,7 +146,7 @@ with a failed-open view when it tried and the model did not answer.
 | --- | --- | --- | --- |
 | Rate limit or 4 in flight | 503 | tool error | no |
 | Engine held, queue full, evicted, engine 503 or switching | 503 | tool error | no |
-| Caller cancelled | connection closed | cancelled | no |
+| Caller cancelled (see [Cancelling](#cancelling)) | connection closed | cancelled | no |
 | Gateway deadline (`decisionTimeoutMs`) | 200, `failedOpen` | view | `timeout` |
 | Engine error or not ready | 200, `failedOpen` | view | `engine_error` |
 | Answer outside the options | 200, `failedOpen` | view | `no_answer` |
@@ -171,11 +171,22 @@ The stdio server and `local-decider classify` wait the local `decisionTimeoutMs`
 classification, so the gateway's own deadline normally comes back first as a failed-open view.
 If the gateway's `decisionTimeoutMs` is more than 5 s longer than the client's (a remote gateway,
 or a different `config.yaml`), the client may stop first and report the gateway as unreachable.
-Cancelling the tool call stops the request at once, and the call writes no log row. Over the
-gateway's HTTP endpoint each request is handled on its own, so `initialize` returns an
-`mcp-session-id` only to tie a later cancellation to the call it names: a cancellation stops a
-running `decide` or `classify` only when it carries the same session id, which other clients
-never see. A client that drops the id still gets its answer, but cannot cancel.
+
+#### Cancelling
+
+A cancelled classification stops its model call, frees its place and writes no log row. How to
+cancel depends on the transport:
+
+- **stdio** (`local-decider mcp`): send `notifications/cancelled` for the call. The stdio server
+  aborts its request to the gateway, which closes the connection.
+- **The gateway's `/mcp` endpoint**: close the HTTP request that carries the call. The endpoint is
+  stateless (each request gets its own server and no session), so a `notifications/cancelled` sent
+  in a later request is accepted and changes nothing.
+- **`POST /v1/classify`**: close the request.
+
+This holds for `classify` only. A `decide` call runs a saved policy in shadow mode, and a shadow
+decision outlives its caller: cancelling it may still let the model answer and the decision be
+logged.
 
 #### Over HTTP
 
