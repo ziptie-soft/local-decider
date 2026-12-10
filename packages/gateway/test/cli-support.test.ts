@@ -3,7 +3,10 @@ import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
 
 import {
+  CLIENT_DEADLINE_GRACE_MS,
   fetchAgentDecision,
+  fetchClassification,
+  parseClassifyView,
   fetchPolicyList,
   parseAgentDecision,
   parseInputJson,
@@ -162,5 +165,79 @@ describe('startupBanner', () => {
       startupBanner('http://127.0.0.1:8765', decider),
       'local-decider gateway on http://127.0.0.1:8765 (engine llama-vulkan, model kev-0.8b-q8_0)',
     );
+  });
+});
+
+describe('fetchClassification', () => {
+  const REQUEST = {
+    harness: 'cli' as const,
+    question: 'q?',
+    options: ['a', 'b'],
+    text: 't',
+  };
+  const VIEW_BODY = {
+    decisionId: 'd1',
+    answer: 'a',
+    confidence: 0.6,
+    probabilities: { a: 0.8, b: 0.2 },
+    failedOpen: false,
+    truncated: false,
+  };
+
+  it('posts to /v1/classify with the client deadline grace and the caller signal', async () => {
+    const seen: { path: string; timeoutMs: number; signal?: AbortSignal; body: string }[] = [];
+    const signal = new AbortController().signal;
+    const view = await fetchClassification(
+      async (path, init) => {
+        seen.push({ path, ...init });
+        return answer(200, { ...VIEW_BODY, error: 'secret detail', answers: { label: {} } })();
+      },
+      REQUEST,
+      1000,
+      'refused',
+      signal,
+    );
+    assert.deepEqual(view, VIEW_BODY);
+    assert.equal(seen[0]?.path, '/v1/classify');
+    assert.equal(seen[0]?.timeoutMs, 1000 + CLIENT_DEADLINE_GRACE_MS);
+    assert.equal(CLIENT_DEADLINE_GRACE_MS, 5000);
+    assert.equal(seen[0]?.signal, signal);
+    assert.deepEqual(JSON.parse(seen[0]?.body ?? ''), REQUEST);
+  });
+
+  it('maps each refusal status to a fixed message, never the body', async () => {
+    const body = { error: 'options.1: SENSITIVE-BODY-TEXT' };
+    const cases: [number, RegExp][] = [
+      [400, /^the gateway refused the request as invalid; run local-decider classify --help/],
+      [401, /^refused: token$/],
+      [403, /^classify is off for MCP; set mcp\.classify: true/],
+      [404, /^the gateway predates classify; update the gateway$/],
+      [503, /^the decider is busy; retry later$/],
+    ];
+    for (const [status, message] of cases) {
+      await assert.rejects(
+        fetchClassification(answer(status, body), REQUEST, 1000, 'refused: token'),
+        (error: Error) => message.test(error.message) && !error.message.includes('SENSITIVE'),
+        String(status),
+      );
+    }
+    await assert.rejects(
+      fetchClassification(answer(200, { decisionId: 'd' }), REQUEST, 1000, 'r'),
+      /did not answer with the classify view; update the gateway/,
+    );
+  });
+});
+
+describe('parseClassifyView', () => {
+  it('keeps only the view fields, dropping error and answers', () => {
+    const view = parseClassifyView({
+      decisionId: 'd1',
+      failedOpen: true,
+      truncated: false,
+      error: 'engine_error',
+      answers: { label: { answer: 'a' } },
+    });
+    assert.deepEqual(view, { decisionId: 'd1', failedOpen: true, truncated: false });
+    assert.equal(parseClassifyView({ decisionId: 'd1' }), null);
   });
 });

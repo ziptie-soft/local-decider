@@ -17,6 +17,7 @@ import { parseArgs } from 'node:util';
 import { authoringPrompt } from './authoring.ts';
 import { calibrateFromFile, formatCalibration } from './calibrate.ts';
 import { runBench } from './cli-bench-run.ts';
+import { CLASSIFY_HELP, parseClassifyArgs, readStdin } from './cli-classify.ts';
 import {
   configIsExplicit,
   EngineInstallUsageError,
@@ -37,7 +38,7 @@ import {
   useVariant,
 } from './cli-settings.ts';
 import {
-  fetchAgentDecision,
+  fetchClassification,
   fetchPolicyList,
   parseInputJson,
   runFlmStep,
@@ -73,7 +74,8 @@ import {
   scoreEval,
 } from './eval.ts';
 import { installLlamaModel } from './llama-install.ts';
-import { parseMcpPolicies, serveMcpStdio, type McpBackend } from './mcp.ts';
+import { stdioBackend } from './mcp-stdio.ts';
+import { parseMcpPolicies, serveMcpStdio } from './mcp.ts';
 import { resolvePaths, type Paths } from './paths.ts';
 import { loadPolicies, loadPolicyFile, policyDirs } from './policies.ts';
 import { ensurePrivatePaths } from './private-paths.ts';
@@ -116,6 +118,7 @@ Usage:
                                                     give one decision its own model (open: skip it while unavailable)
   local-decider engine use default --policy ID      put one decision back on the default model
   local-decider decide <policy> [--input JSON] [key=value ...]
+  local-decider classify --question Q --option ID[=DESC]... [--context C] [--text T]  one ad-hoc question (text from stdin without --text; --help for limits)
   local-decider stats [--json] [--days N] [--scope claude-auto]  agreement and calibration from the shadow log
   local-decider calibrate [--json]   report temperature fit and allow thresholds
   local-decider explain <decision-id|call-id> [--json]  why a decision came out as it did (hash-only)
@@ -172,9 +175,9 @@ function client(ctx: Context, timeoutMs: number): GatewayClient {
 }
 
 /** Bearer when the URL may carry it; the control token only to a loopback gateway. */
-function gatewayHeaders(ctx: Context, url: string): Record<string, string> {
+function gatewayHeaders(ctx: Context, url: string, withControl = true): Record<string, string> {
   const token = process.env['LOCAL_DECIDER_TOKEN'];
-  const control = loopbackUrl(url) ? readControlToken(ctx.paths) : undefined;
+  const control = withControl && loopbackUrl(url) ? readControlToken(ctx.paths) : undefined;
   return {
     ...(token === undefined || token === '' || !tokenAllowed(url)
       ? {}
@@ -183,11 +186,21 @@ function gatewayHeaders(ctx: Context, url: string): Record<string, string> {
   };
 }
 
-/** fetch to the gateway with credentials, no redirects and a timeout. */
+/**
+ * fetch to the gateway with credentials, no redirects and a timeout; `signal` also cancels it.
+ * `control: false` leaves the control token out (decisions and classify need only the bearer).
+ */
 function gatewayFetch(
   ctx: Context,
   path: string,
-  init: { method?: string; body?: string; timeoutMs: number; clientId?: string },
+  init: {
+    method?: string;
+    body?: string;
+    timeoutMs: number;
+    clientId?: string;
+    signal?: AbortSignal;
+    control?: boolean;
+  },
 ): Promise<Response> {
   const url = `${configuredGatewayUrl(ctx.config, process.env['LOCAL_DECIDER_URL'])}${path}`;
   const socketPath = localSocketPath(ctx);
@@ -196,14 +209,20 @@ function gatewayFetch(
     method: init.method ?? 'GET',
     headers: {
       ...(init.body === undefined ? {} : { 'content-type': 'application/json' }),
-      ...gatewayHeaders(ctx, url),
+      ...gatewayHeaders(ctx, url, init.control ?? true),
       [CLIENT_HEADER]: init.clientId ?? `cli/${GATEWAY_VERSION}`,
     },
     ...(init.body === undefined ? {} : { body: init.body }),
     redirect: 'error',
-    signal: AbortSignal.timeout(init.timeoutMs),
+    signal:
+      init.signal === undefined
+        ? AbortSignal.timeout(init.timeoutMs)
+        : AbortSignal.any([init.signal, AbortSignal.timeout(init.timeoutMs)]),
   });
 }
+
+/** A 401 on a request that sends only the bearer token. */
+const BEARER_REFUSED = 'gateway refused: LOCAL_DECIDER_TOKEN missing or wrong';
 
 function localSocketPath(ctx: Context): string | null {
   if ((process.env['LOCAL_DECIDER_URL']?.trim() ?? '') !== '') return null;
@@ -829,20 +848,33 @@ async function benchCmd(ctx: Context): Promise<void> {
 
 async function mcp(ctx: Context): Promise<void> {
   process.title = 'local-decider mcp';
-  const backend: McpBackend = {
-    decide: (policy, request) =>
-      fetchAgentDecision(
-        (path, init) => gatewayFetch(ctx, path, { ...init, clientId: `mcp/${GATEWAY_VERSION}` }),
-        policy,
-        request,
-        ctx.config.decisionTimeoutMs,
-        refusedMessage(ctx),
-      ),
-    async listPolicies() {
-      return parseMcpPolicies(await fetchPolicies(ctx));
-    },
-  };
-  await serveMcpStdio(backend);
+  await serveMcpStdio(
+    stdioBackend({
+      request: (path, init) =>
+        gatewayFetch(ctx, path, { ...init, clientId: `mcp/${GATEWAY_VERSION}`, control: false }),
+      listPolicies: async () => parseMcpPolicies(await fetchPolicies(ctx)),
+      decisionTimeoutMs: ctx.config.decisionTimeoutMs,
+      refused: BEARER_REFUSED,
+      // Read once: restart the agent's MCP server after `config mcp-classify on|off`.
+      classify: ctx.config.mcp.classify,
+    }),
+  );
+}
+
+/** `classify`: one question about one text; prints the classify view as JSON. */
+async function classify(ctx: Context): Promise<void> {
+  if (ctx.args.includes('--help') || ctx.args.includes('-h')) {
+    console.log(CLASSIFY_HELP);
+    return;
+  }
+  const request = await parseClassifyArgs(ctx.args, () => readStdin());
+  const view = await fetchClassification(
+    (path, init) => gatewayFetch(ctx, path, { ...init, control: false }),
+    request,
+    ctx.config.decisionTimeoutMs,
+    BEARER_REFUSED,
+  );
+  console.log(JSON.stringify(view, null, 2));
 }
 
 async function dispatch(command: string, ctx: Context): Promise<void> {
@@ -868,6 +900,7 @@ async function dispatch(command: string, ctx: Context): Promise<void> {
   const commands: Record<string, (ctx: Context) => Promise<void>> = {
     engine,
     decide,
+    classify,
     stats,
     calibrate: calibrateCommand,
     explain: async (c) => console.log(explainCommand(c)),
