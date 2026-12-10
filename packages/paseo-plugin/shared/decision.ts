@@ -43,7 +43,10 @@ export interface AgentDecideRequest {
   readonly budgetMs?: number;
 }
 
-/** What an agent may see of a decision (`?view=agent`): no probabilities, rule or engine. */
+/**
+ * What an agent may see of a decision (`?view=agent`): no rule or engine. Live answers for a
+ * policy open to agents carry every option's probability; stored ones and older gateways do not.
+ */
 export interface AgentView {
   readonly decisionId: string;
   readonly policy: string;
@@ -53,7 +56,27 @@ export interface AgentView {
     readonly question: string;
     readonly answer: string;
     readonly confidence: number;
+    readonly probabilities?: Readonly<Record<string, number>>;
   };
+  readonly failedOpen: boolean;
+  readonly truncated: boolean;
+}
+
+/** The body of `POST /v1/classify` for an agent: one question about one text. */
+export interface AgentClassifyRequest {
+  readonly question: string;
+  readonly options: readonly string[];
+  readonly criteria?: Readonly<Record<string, string>>;
+  readonly text: string;
+  readonly context?: string;
+}
+
+/** What `POST /v1/classify` returns; no answer, confidence or probabilities when it failed open. */
+export interface ClassifyView {
+  readonly decisionId: string;
+  readonly answer?: string;
+  readonly confidence?: number;
+  readonly probabilities?: Readonly<Record<string, number>>;
   readonly failedOpen: boolean;
   readonly truncated: boolean;
 }

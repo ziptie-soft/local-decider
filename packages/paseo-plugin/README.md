@@ -65,22 +65,31 @@ answers can become exact-match precedent: see
 
 ## Agent tools
 
-Off by default; turn on **Agent tools (decide, explain)** under Advanced. Agents opened afterwards
-get three tools through Paseo's own `paseo` MCP server, which Claude sees as
-`mcp__paseo__local_decider_decide`, `mcp__paseo__local_decider_explain` and
-`mcp__paseo__local_decider_policies`:
+Off by default; turn on **Agent tools (decide, explain, classify)** under Advanced. Agents opened
+afterwards get four tools through Paseo's own `paseo` MCP server, which Claude sees as
+`mcp__paseo__local_decider_decide`, `mcp__paseo__local_decider_explain`,
+`mcp__paseo__local_decider_policies` and `mcp__paseo__local_decider_classify`:
 
 - `decide` asks a policy a question. The answer is advisory, never enforced, and recorded as a
-  shadow decision (harness `mcp`, excluded from stats, calibration and precedent).
+  shadow decision (harness `mcp`, excluded from stats, calibration and precedent). With a current
+  gateway the result line also lists the deciding question's options by probability.
 - `explain` reads why a decision came out as it did (loopback gateway and control token only).
 - `policies` lists the policies agents may use.
+- `classify` asks one question about one text, choosing among option ids the agent supplies, with
+  no policy file. The chosen label is the result, with its confidence and every option's
+  probability; it is advisory and never enforced. It also needs the gateway's own switch, off by
+  default: run `local-decider config mcp-classify on`. Until then the tool answers
+  `classify is off for agents; turn it on with: local-decider config mcp-classify on`. See
+  [classify](https://github.com/ziptie-soft/local-decider/blob/master/docs/mcp.md#classify) for
+  its limits.
 
-Calls are rate limited per agent and overall. The plugin's own policy-writer agent never gets them.
+Calls are rate limited per agent and overall; `decide` and `classify` share one limit and at most
+two of them run at once. The plugin's own policy-writer agent never gets them.
 
 Claude asks before the first call unless a rule allows it. With the setting on, the plugin allows
-exactly these three names itself; or add to `permissions.allow`:
+exactly these four names itself; or add to `permissions.allow`:
 `mcp__paseo__local_decider_decide`, `mcp__paseo__local_decider_explain`,
-`mcp__paseo__local_decider_policies`.
+`mcp__paseo__local_decider_policies`, `mcp__paseo__local_decider_classify`.
 
 Caveats:
 

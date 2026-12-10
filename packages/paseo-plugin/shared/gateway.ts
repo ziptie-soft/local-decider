@@ -6,9 +6,11 @@
  */
 import { CONTROL_HEADER, REPORT_HEADER } from './constants.ts';
 import type {
+  AgentClassifyRequest,
   AgentDecideRequest,
   AgentPolicy,
   AgentView,
+  ClassifyView,
   DecideRequest,
   DecideResponse,
   GatewayHealth,
@@ -148,6 +150,14 @@ export interface Gateway {
   decision(id: string, options?: CallOptions): Promise<AgentResult<AgentView>>;
   /** `GET /v1/review` (control token, loopback only): the body, or null on any failure. */
   review(days: number, limit: number, options?: CallOptions): Promise<unknown>;
+  /**
+   * `POST /v1/classify` as harness `mcp`: one question about one text, with options the agent
+   * supplies. Refusals become fixed messages; never throws.
+   */
+  classify(
+    request: AgentClassifyRequest & { readonly budgetMs?: number },
+    options?: CallOptions,
+  ): Promise<AgentResult<ClassifyView>>;
   /** `GET /v1/policies?view=agent`: the policies an agent may call; never throws. */
   agentPolicies(options?: CallOptions): Promise<AgentResult<readonly AgentPolicy[]>>;
   /** `GET /v1/policies/:id/prompt`: the prompt that has an agent write a variant of `id`. */
@@ -234,6 +244,16 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+/** A record of numbers, copied key by key; undefined when absent, null when malformed. */
+function parseProbabilities(value: unknown): Readonly<Record<string, number>> | null | undefined {
+  if (value === undefined) return undefined;
+  if (!isRecord(value)) return null;
+  const entries = Object.entries(value);
+  return entries.every(([, p]) => typeof p === 'number' && Number.isFinite(p))
+    ? Object.fromEntries(entries as [string, number][])
+    : null;
+}
+
 function parsePrimary(value: unknown): AgentView['primary'] | null | undefined {
   if (value === undefined) return undefined;
   if (
@@ -244,7 +264,47 @@ function parsePrimary(value: unknown): AgentView['primary'] | null | undefined {
   ) {
     return null;
   }
-  return { question: value['question'], answer: value['answer'], confidence: value['confidence'] };
+  const probabilities = parseProbabilities(value['probabilities']);
+  if (probabilities === null) return null;
+  return {
+    question: value['question'],
+    answer: value['answer'],
+    confidence: value['confidence'],
+    ...(probabilities === undefined ? {} : { probabilities }),
+  };
+}
+
+/**
+ * The classify view, rebuilt field by field: an answer comes with its confidence and
+ * probabilities, or none of them (failed open). Anything else is a mismatch.
+ */
+function parseClassifyView(value: unknown): ClassifyView | null {
+  if (
+    !isRecord(value) ||
+    typeof value['decisionId'] !== 'string' ||
+    typeof value['failedOpen'] !== 'boolean' ||
+    typeof value['truncated'] !== 'boolean'
+  ) {
+    return null;
+  }
+  const base = {
+    decisionId: value['decisionId'],
+    failedOpen: value['failedOpen'],
+    truncated: value['truncated'],
+  };
+  if (value['answer'] === undefined) {
+    return value['confidence'] === undefined && value['probabilities'] === undefined ? base : null;
+  }
+  const probabilities = parseProbabilities(value['probabilities']);
+  if (
+    typeof value['answer'] !== 'string' ||
+    typeof value['confidence'] !== 'number' ||
+    probabilities === null ||
+    probabilities === undefined
+  ) {
+    return null;
+  }
+  return { ...base, answer: value['answer'], confidence: value['confidence'], probabilities };
 }
 
 /**
@@ -327,6 +387,43 @@ export function agentErrorText(text: string): string {
     .replace(/ {2,}/g, ' ')
     .trim();
   return clean.slice(0, AGENT_ERROR_CHARS);
+}
+
+/** The gateway's classify 400: at most three `field: message` lines, which never echo input. */
+const CLASSIFY_ISSUE = /^[A-Za-z][\w.]*: [^\n]{1,200}$/;
+
+const CLASSIFY_REFUSALS: Readonly<Record<number, string>> = {
+  403: 'classify is off for agents; turn it on with: local-decider config mcp-classify on',
+  404: 'gateway too old for classify; update local-decider',
+  503: 'decider busy, retry later',
+};
+
+/** A classify refusal as a fixed message; a 400 keeps the gateway's own bounded diagnostics. */
+async function classifyFailure(res: Response): Promise<string> {
+  const fixed = CLASSIFY_REFUSALS[res.status];
+  if (fixed !== undefined) return fixed;
+  if (res.status !== 400) return agentFailure(res, undefined);
+  const body = (await res.json().catch(() => null)) as { error?: unknown } | null;
+  const lines = typeof body?.error === 'string' ? body.error.split('\n') : [];
+  return lines.length > 0 && lines.length <= 3 && lines.every((l) => CLASSIFY_ISSUE.test(l))
+    ? `invalid classify request: ${lines.join('; ')}`
+    : 'invalid classify request';
+}
+
+/** The body `POST /v1/classify` accepts from an agent, built key by key (the parser is strict). */
+function classifyBody(
+  req: AgentClassifyRequest,
+  budgetMs: number | undefined,
+): Record<string, unknown> {
+  return {
+    harness: 'mcp',
+    question: req.question,
+    options: req.options,
+    ...(req.criteria === undefined ? {} : { criteria: req.criteria }),
+    text: req.text,
+    ...(req.context === undefined ? {} : { context: req.context }),
+    ...(budgetMs === undefined ? {} : { budgetMs }),
+  };
 }
 
 async function agentFailure(res: Response, notFound: string | undefined): Promise<string> {
@@ -462,12 +559,12 @@ export function createGateway(options: GatewayOptions = {}): Gateway | null {
     body: unknown,
     call: CallOptions | undefined,
     parse: (value: unknown) => T | null,
-    notFound?: string,
+    failed: (res: Response) => Promise<string> = async (res) => agentFailure(res, undefined),
   ): Promise<AgentResult<T>> {
     try {
       const res = await send(method, path, body, call);
       if (!res.ok) {
-        return { ok: false, error: await agentFailure(res, notFound) };
+        return { ok: false, error: await failed(res) };
       }
       const value = parse(await res.json().catch(() => null));
       return value === null
@@ -515,7 +612,7 @@ export function createGateway(options: GatewayOptions = {}): Gateway | null {
         undefined,
         call,
         parseAgentView,
-        'unknown decision',
+        async (res) => agentFailure(res, 'unknown decision'),
       );
     },
     review: async (days, limit, call) =>
@@ -525,6 +622,17 @@ export function createGateway(options: GatewayOptions = {}): Gateway | null {
         undefined,
         call,
       ),
+    async classify(req, call) {
+      const budgetMs = req.budgetMs ?? budgetFor(call?.timeoutMs ?? timeoutMs);
+      return agentRead(
+        'POST',
+        '/v1/classify',
+        classifyBody(req, budgetMs),
+        call,
+        parseClassifyView,
+        classifyFailure,
+      );
+    },
     agentPolicies: async (call) =>
       agentRead('GET', '/v1/policies?view=agent', undefined, call, parseAgentPolicies),
     async reportOutcome(decisionId, outcome, source, call) {

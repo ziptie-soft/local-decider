@@ -54,8 +54,8 @@ function GatewaySection({ values, save }: SectionProps): ReactNode {
           onValueChange={(useSocket: boolean) => save({ ...values, useSocket })}
         />
         <SettingsSwitch
-          label="Agent tools (decide, explain)"
-          hint="Gives agents opened from now on three tools through Paseo's own paseo MCP server: local_decider_decide, local_decider_explain and local_decider_policies. Answers are advisory and never enforced; the gateway address and tokens stay in the plugin. Costs a few tool descriptions of context per agent; Codex agents can't use them yet."
+          label="Agent tools (decide, explain, classify)"
+          hint="Gives agents opened from now on four tools through Paseo's own paseo MCP server: local_decider_decide, local_decider_explain, local_decider_policies and local_decider_classify (classify also needs local-decider config mcp-classify on). Answers are advisory and never enforced; the gateway address and tokens stay in the plugin. Costs a few tool descriptions of context per agent; Codex agents can't use them yet."
           value={values.agentTools}
           onValueChange={(agentTools: boolean) => save({ ...values, agentTools })}
         />

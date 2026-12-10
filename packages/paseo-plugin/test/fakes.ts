@@ -5,9 +5,11 @@ import { join } from 'node:path';
 
 import type { AgentRefLike, AppendItem, HookDeps, PaseoLike } from '../server/deps.ts';
 import type {
+  AgentClassifyRequest,
   AgentDecideRequest,
   AgentPolicy,
   AgentView,
+  ClassifyView,
   DecideResponse,
   UsageReport,
 } from '../shared/decision.ts';
@@ -78,13 +80,27 @@ export interface FakeGateway extends Gateway {
     policy?: string;
     id?: string;
     request?: AgentDecideRequest;
+    classify?: unknown;
   }[];
+  agentClassify: (request: AgentClassifyRequest) => Promise<AgentResult<ClassifyView>>;
   agentDecide: (policy: string, request: AgentDecideRequest) => Promise<AgentResult<AgentView>>;
   agentDecision: (id: string) => Promise<AgentResult<AgentView>>;
   agentPolicyList: () => Promise<AgentResult<readonly AgentPolicy[]>>;
   /** `review` reads: every call, and the body a test replaces. */
   readonly reviewCalls: { days: number; limit: number }[];
   reviewBody: () => Promise<unknown>;
+}
+
+export function classifyView(overrides: Partial<ClassifyView> = {}): ClassifyView {
+  return {
+    decisionId: '22222222-2222-4222-8222-222222222222',
+    answer: 'positive',
+    confidence: 0.87,
+    probabilities: { neutral: 0.1, positive: 0.87, negative: 0.03 },
+    failedOpen: false,
+    truncated: false,
+    ...overrides,
+  };
 }
 
 export function agentView(overrides: Partial<AgentView> = {}): AgentView {
@@ -123,6 +139,11 @@ export function fakeGateway(
     agentDecide: async () => ({ ok: true, value: agentView() }),
     agentDecision: async () => ({ ok: true, value: agentView() }),
     agentPolicyList: async () => ({ ok: true, value: [] }),
+    agentClassify: async () => ({ ok: true, value: classifyView() }),
+    async classify(request) {
+      agentCalls.push({ name: 'classify', classify: request });
+      return fake.agentClassify(request);
+    },
     reviewCalls,
     reviewBody: async () => null,
     async review(days, limit) {

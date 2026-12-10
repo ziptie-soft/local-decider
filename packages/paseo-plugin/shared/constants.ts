@@ -43,6 +43,7 @@ export const AGENT_TOOL_NAMES = [
   'local_decider_decide',
   'local_decider_explain',
   'local_decider_policies',
+  'local_decider_classify',
 ] as const;
 
 /** What Claude calls a Paseo MCP tool: `mcp__paseo__<name>`. */
