@@ -2,6 +2,11 @@ import {
   buildState,
   type BuiltState,
   callFacts,
+  CLASSIFY_POLICY_ID,
+  classifyInput,
+  classifyPolicy,
+  type ClassifyRequest,
+  type CLASSIFY_ERROR_CODES,
   type FactGroup,
   SHIPPED_FACTS,
   canonicalJson,
@@ -70,6 +75,7 @@ import {
 } from './engine-lane.ts';
 import { DRAIN_TIMEOUT_MS, type ManagedEngine } from './engines/lazy.ts';
 import { ENGINE_BUSY_ERROR, isEngineBusy, type Engine, type EngineState } from './engines/types.ts';
+import { TokenBucket } from './ingest.ts';
 import type { LogStore } from './log-store.ts';
 import type { LoadedPolicy } from './policies.ts';
 import { PrecedentStore } from './precedent.ts';
@@ -103,6 +109,16 @@ function queueLimits(slots: number): QueueLimits {
  * busy: lanes multiply admission, so the gateway as a whole is capped too.
  */
 export const GLOBAL_QUEUE_MAX = 16;
+
+/** Classify requests admitted at once; more are refused as busy. */
+export const CLASSIFY_IN_FLIGHT_MAX = 4;
+/** Classify requests admitted per minute and in a burst, per gateway. */
+export const CLASSIFY_PER_MINUTE = 30;
+export const CLASSIFY_BURST = 10;
+/** The engine's answers matched none of the declared options. */
+const NO_ANSWER_ERROR = 'engine returned no usable answers';
+
+type ClassifyErrorCode = (typeof CLASSIFY_ERROR_CODES)[number];
 
 const QUEUE_FULL_ERROR = 'engine queue full';
 const UNAVAILABLE_ERROR = 'policy model unavailable';
@@ -235,6 +251,11 @@ interface EngineResult {
   readonly engineMs?: number;
   /** True when another request for the same tool call and policy supplied the answers. */
   readonly shared?: boolean;
+  /**
+   * The decision was refused before the engine judged it: a hold, a full queue, an eviction, a
+   * busy engine or a switch mid-flight. Classify turns it into a busy error, not a logged row.
+   */
+  readonly refused?: true;
 }
 
 /** How a decision enters the engine queue. */
@@ -243,6 +264,8 @@ interface Admission {
   readonly priority: Priority;
   /** The caller's wait budget; a longer estimated queue wait refuses the decision as busy. */
   readonly budgetMs?: number;
+  /** Never read the answer cache or join or register an in-flight call (classify). */
+  readonly bypassCache?: true;
 }
 
 /** A policy resolved for one request: its effective mode, the answering policy and variant. */
@@ -263,6 +286,9 @@ export interface AgentDecision {
   readonly answering: Policy;
   readonly agentOpen: boolean;
 }
+
+/** What {@link Decider} runs a decision as: its mode, the answering policy and variant. */
+type RunTarget = Pick<Resolved, 'mode' | 'policy' | 'variant'>;
 
 /** The response fields every decision outcome shares. */
 type ResponseBase = Pick<
@@ -348,6 +374,9 @@ export class Decider {
   readonly #precedent: PrecedentStore;
   /** Recent harness tool calls and what each policy decided for them. */
   readonly calls = new CallStore();
+  readonly #classifyBucket: TokenBucket;
+  /** Classify requests admitted and not yet settled. */
+  #classifying = 0;
   #failureHandler: ((engine: Engine) => void) | undefined;
   #successHandler: ((engine: Engine) => void) | undefined;
 
@@ -359,6 +388,11 @@ export class Decider {
     this.#log = options.log;
     this.#timeoutMs = options.decisionTimeoutMs;
     this.#now = options.now ?? (() => new Date());
+    this.#classifyBucket = new TokenBucket(
+      CLASSIFY_PER_MINUTE,
+      CLASSIFY_BURST,
+      this.#now().getTime(),
+    );
     this.#turnAnswers = new TurnAnswers({ now: () => this.#now().getTime() });
     this.#factGroups = options.facts === undefined ? undefined : new Set(options.facts);
     this.#precedent = new PrecedentStore(
@@ -920,7 +954,7 @@ export class Decider {
   /** A fresh decision id and the response fields every outcome shares. */
   #responseBase(
     policyId: string,
-    { mode, variant }: Resolved,
+    { mode, variant }: RunTarget,
     request: DecideRequest,
   ): ResponseBase {
     return {
@@ -961,11 +995,12 @@ export class Decider {
    */
   async #run(
     policyId: string,
-    resolved: Resolved,
+    resolved: RunTarget,
     request: DecideRequest,
     caller: AbortSignal,
     admitted: Admission,
     served: Served,
+    classify = false,
   ): Promise<DecideResponse> {
     const { policy, mode } = resolved;
     const base = this.#responseBase(policyId, resolved, request);
@@ -985,6 +1020,8 @@ export class Decider {
       admitted,
     );
     this.#countError(result, caller);
+    // Classify stores a fixed code, never engine text, and throws for a refusal or a cancel.
+    const error = classify ? this.#classifyOutcome(result, caller) : result.error;
     // Cached answers are stored without this: the guard runs on every call, hits included.
     const match = guardTruncation(
       evaluateRules(policy, result.answers, { precedentAllows: precedent?.allows ?? false }),
@@ -1005,7 +1042,7 @@ export class Decider {
       ...(precedent === undefined
         ? {}
         : { precedentKey: precedent.key, precedent: precedent.tally }),
-      ...(result.error === undefined ? {} : { error: result.error }),
+      ...(error === undefined ? {} : { error }),
       ...(truncated.length === 0 ? {} : { truncated }),
     };
     this.#record(request, response, {
@@ -1023,6 +1060,55 @@ export class Decider {
       answered: response.error === undefined,
     });
     return response;
+  }
+
+  /**
+   * What a classify request reports for an engine result: a caller that left gets its abort
+   * reason (checked first), a refusal is a busy error, and any other failure a fixed code.
+   */
+  #classifyOutcome(result: EngineResult, caller: AbortSignal): ClassifyErrorCode | undefined {
+    if (caller.aborted) {
+      throw caller.reason;
+    }
+    if (result.refused === true) {
+      throw new EngineBusyError(result.error ?? ENGINE_BUSY_ERROR);
+    }
+    if (result.error === undefined) {
+      return undefined;
+    }
+    if (result.counter === 'timeouts') {
+      return 'timeout';
+    }
+    return result.error === NO_ANSWER_ERROR ? 'no_answer' : 'engine_error';
+  }
+
+  /**
+   * Classify one text against caller-supplied options: a synthetic shadow policy on the primary
+   * engine at `low` priority, never cached or shared, rate-limited and capped in flight. Throws
+   * {@link EngineBusyError} when refused and the caller's abort reason when it left.
+   */
+  async decideAdHoc(request: ClassifyRequest, signal: AbortSignal): Promise<DecideResponse> {
+    if (!this.#classifyBucket.take(this.#now().getTime())) {
+      throw new EngineBusyError('classify rate limit; retry later');
+    }
+    if (this.#classifying >= CLASSIFY_IN_FLIGHT_MAX) {
+      throw new EngineBusyError('too many classifications; retry later');
+    }
+    this.#classifying += 1;
+    try {
+      const budget = request.budgetMs === undefined ? {} : { budgetMs: request.budgetMs };
+      return await this.#run(
+        CLASSIFY_POLICY_ID,
+        { mode: 'shadow', policy: classifyPolicy(request) },
+        { harness: request.harness, input: classifyInput(request), ...budget },
+        signal,
+        { signal, priority: 'low', bypassCache: true, ...budget },
+        this.#servedBy(this.#primary, 'default'),
+        true,
+      );
+    } finally {
+      this.#classifying -= 1;
+    }
   }
 
   /** A caller that hung up also reads as a timeout; only the decision deadline counts. */
@@ -1233,10 +1319,13 @@ export class Decider {
     }
     const blocked = this.#blocked ?? lane.blocked;
     if (blocked !== null) {
-      return { answers: {}, latencyMs: 0, cached: false, error: blocked };
+      return { answers: {}, latencyMs: 0, cached: false, error: blocked, refused: true };
     }
     // Cache and in-flight key: the logged state hash scoped to the serving engine and model.
     const hash = inputHash(['cache:v1', lane.engine.id, lane.engine.model, stateHash]);
+    if (admitted.bypassCache === true) {
+      return this.#uncached(lane, request, hash, admitted);
+    }
     const hit = this.#cacheGet(hash);
     if (hit !== undefined) {
       return { answers: hit.answers, latencyMs: 0, cached: true };
@@ -1273,6 +1362,19 @@ export class Decider {
     return this.#join(call, signal);
   }
 
+  /** An engine call that reads, joins and leaves nothing for others: no cache, no in-flight entry. */
+  async #uncached(
+    lane: EngineLane,
+    request: SystemOneRequest,
+    hash: string,
+    { signal, priority, budgetMs }: Admission,
+  ): Promise<EngineResult> {
+    return (
+      this.#refusal(lane, budgetMs, priority) ??
+      this.#compute(lane, request, hash, 0, signal, priority)
+    );
+  }
+
   /**
    * Refuse a request before it takes a place: when the whole gateway is at {@link GLOBAL_QUEUE_MAX}
    * (`high` ones get {@link QUEUE_HIGH_RESERVE} more), or its caller will not wait out the lane's
@@ -1285,7 +1387,14 @@ export class Decider {
   ): EngineResult | undefined {
     const cap = GLOBAL_QUEUE_MAX + (priority === 'high' ? QUEUE_HIGH_RESERVE : 0);
     return this.queueDepth >= cap || this.#overBudget(lane, budgetMs)
-      ? { answers: {}, latencyMs: 0, cached: false, error: ENGINE_BUSY_ERROR, counter: 'busy' }
+      ? {
+          answers: {},
+          latencyMs: 0,
+          cached: false,
+          error: ENGINE_BUSY_ERROR,
+          counter: 'busy',
+          refused: true,
+        }
       : undefined;
   }
 
@@ -1387,7 +1496,7 @@ export class Decider {
           answers,
           latencyMs,
           cached: false,
-          error: 'engine returned no usable answers',
+          error: NO_ANSWER_ERROR,
           ...timings,
         };
       }
@@ -1483,6 +1592,7 @@ export class Decider {
         cached: false,
         error: QUEUE_FULL_ERROR,
         counter: 'queueFull',
+        refused: true,
       };
     }
     if (isEngineBusy(error)) {
@@ -1493,6 +1603,7 @@ export class Decider {
         cached: false,
         error: ENGINE_BUSY_ERROR,
         counter: 'busy',
+        refused: true,
       };
     }
     if (!caller.aborted) {
@@ -1509,6 +1620,8 @@ export class Decider {
       cached: false,
       error: errorMessage(error),
       ...timeoutCounter(error),
+      // A switch or hold mid-flight: counted and handled as above, but never judged.
+      ...(error instanceof EngineBusyError ? { refused: true as const } : {}),
     };
   }
 
