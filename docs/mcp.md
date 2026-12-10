@@ -137,14 +137,17 @@ How it runs:
   question about the same text.
 - **Low priority**: other decisions go first, and a `high`-priority one (a hook waiting) that
   arrives at a full queue can evict a waiting classification.
-- **Bounded**: at most 4 classifications in flight and 30 per minute (a burst of 10) per gateway.
+- **Paced by the engine**: no rate limit. Classifications in flight are capped at the engine's
+  slots plus 3 waiting (4 on a one-slot engine), and a call is refused up front when the
+  engine's measured service time says it would wait longer than its `budgetMs` (default: the
+  gateway's `decisionTimeoutMs`).
 
 Refused or failed: the gateway refuses a call outright when it can't take it now, and answers
 with a failed-open view when it tried and the model did not answer.
 
 | Case | Over HTTP | Over MCP | Logged |
 | --- | --- | --- | --- |
-| Rate limit or 4 in flight | 503 | tool error | no |
+| In-flight cap or estimated wait over budget | 503 | tool error | no |
 | Engine held, queue full, evicted, engine 503 or switching | 503 | tool error | no |
 | Caller cancelled (see [Cancelling](#cancelling)) | connection closed | cancelled | no |
 | Gateway deadline (`decisionTimeoutMs`) | 200, `failedOpen` | view | `timeout` |

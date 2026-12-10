@@ -918,7 +918,7 @@ describe('classify', () => {
         'classify is off for agents; turn it on with: local-decider config mcp-classify on',
       ],
       [404, { error: 'not found' }, 'gateway too old for classify; update local-decider'],
-      [503, { error: 'classify rate limit; retry later' }, 'decider busy, retry later'],
+      [503, { error: 'too many classifications; retry later' }, 'decider busy, retry later'],
       [401, { error: 'UPSTREAM-MARKER token' }, 'the gateway refused the plugin token'],
       [413, { error: 'UPSTREAM-MARKER size' }, 'classify request too large'],
       [502, { error: 'UPSTREAM-MARKER engine error' }, 'classify failed (gateway HTTP 502)'],
