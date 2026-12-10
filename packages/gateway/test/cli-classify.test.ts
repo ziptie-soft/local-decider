@@ -33,6 +33,13 @@ describe('parseClassifyArgs', () => {
     assert.equal(request.context, 'A review.');
   });
 
+  it('names only a known flag that misses its value', async () => {
+    await assert.rejects(
+      parseClassifyArgs(['--option', 'a', '--question'], noStdin),
+      (e) => e instanceof UsageError && e.message.startsWith('--question needs a value'),
+    );
+  });
+
   it('is a usage error for an unknown flag, a missing text or an invalid request', async () => {
     await assert.rejects(parseClassifyArgs([...BASE, '--bogus'], noStdin), UsageError);
     await assert.rejects(parseClassifyArgs([...BASE, '--option', 'negative'], noStdin), UsageError);
@@ -90,10 +97,19 @@ describe('local-decider classify exit status', () => {
     });
   }
 
-  it('exits 2 for an unknown flag', async () => {
-    const result = await runCli([...BASE, '--bogus']);
+  it('exits 2 for an unknown flag, without naming it', async () => {
+    const result = await runCli([...BASE, '--bogus-sk-live-1234']);
     assert.equal(result.code, 2);
-    assert.match(result.stderr, /bogus/);
+    assert.match(result.stderr, /unknown option \(run local-decider classify --help\)/);
+    assert.doesNotMatch(result.stderr, /bogus|1234/);
+  });
+
+  it('exits 2 for a positional text without printing it', async () => {
+    const secret = 'my password is hunter2-SYNTHETIC';
+    const result = await runCli([...BASE, '--option', 'negative', secret]);
+    assert.equal(result.code, 2);
+    assert.match(result.stderr, /takes no positional arguments/);
+    assert.equal(result.stderr.includes('hunter2'), false);
   });
 
   it('exits 1 when the gateway is unreachable', async () => {

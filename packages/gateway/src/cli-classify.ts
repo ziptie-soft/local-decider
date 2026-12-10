@@ -31,13 +31,32 @@ const OPTIONS = {
   text: { type: 'string' },
 } as const;
 
+const HELP_HINT = 'run local-decider classify --help';
+
+/**
+ * A fixed message for a `parseArgs` error. Node's own messages quote the argument, which may be
+ * text passed by mistake (a positional or an unknown `--flag`), so only known flags are named.
+ */
+function flagError(error: unknown): string {
+  const code = (error as { code?: unknown } | null)?.code;
+  if (code === 'ERR_PARSE_ARGS_UNEXPECTED_POSITIONAL') {
+    return `classify takes no positional arguments; pass the text with --text or on stdin (${HELP_HINT})`;
+  }
+  if (code === 'ERR_PARSE_ARGS_INVALID_OPTION_VALUE') {
+    const message = error instanceof Error ? error.message : '';
+    const flag = Object.keys(OPTIONS).find((name) => message.includes(`'--${name} `));
+    return `${flag === undefined ? 'a flag' : `--${flag}`} needs a value (${HELP_HINT})`;
+  }
+  return `unknown option (${HELP_HINT})`;
+}
+
 function parseFlags(
   args: readonly string[],
 ): ReturnType<typeof parseArgs<{ options: typeof OPTIONS }>> {
   try {
     return parseArgs({ args: [...args], options: OPTIONS, strict: true, allowPositionals: false });
   } catch (error) {
-    throw new UsageError(error instanceof Error ? error.message : String(error));
+    throw new UsageError(flagError(error));
   }
 }
 
