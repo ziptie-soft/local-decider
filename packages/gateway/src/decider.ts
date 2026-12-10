@@ -1088,6 +1088,8 @@ export class Decider {
    * {@link EngineBusyError} when refused and the caller's abort reason when it left.
    */
   async decideAdHoc(request: ClassifyRequest, signal: AbortSignal): Promise<DecideResponse> {
+    // A caller that already left spends no rate budget and is not told the decider is busy.
+    signal.throwIfAborted();
     if (!this.#classifyBucket.take(this.#now().getTime())) {
       throw new EngineBusyError('classify rate limit; retry later');
     }
@@ -1369,10 +1371,39 @@ export class Decider {
     hash: string,
     { signal, priority, budgetMs }: Admission,
   ): Promise<EngineResult> {
-    return (
-      this.#refusal(lane, budgetMs, priority) ??
-      this.#compute(lane, request, hash, 0, signal, priority)
-    );
+    const refusal = this.#refusal(lane, budgetMs, priority);
+    if (refusal !== undefined) {
+      return refusal;
+    }
+    const generation = this.#generation;
+    const laneGeneration = lane.generation;
+    const result = await this.#compute(lane, request, hash, 0, signal, priority);
+    return this.#stillCurrent(result, generation, lane, laneGeneration);
+  }
+
+  /**
+   * An uncached result from an engine that was held or replaced while it ran is refused, so it is
+   * never recorded as the current engine's answer.
+   */
+  #stillCurrent(
+    result: EngineResult,
+    generation: number,
+    lane: EngineLane,
+    laneGeneration: number,
+  ): EngineResult {
+    try {
+      this.#assertCurrent(generation, lane, laneGeneration);
+      return result;
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : SWITCHING_ERROR;
+      return {
+        answers: {},
+        latencyMs: result.latencyMs,
+        cached: false,
+        error: reason,
+        refused: true,
+      };
+    }
   }
 
   /**

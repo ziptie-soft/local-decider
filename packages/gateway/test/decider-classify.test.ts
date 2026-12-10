@@ -256,6 +256,66 @@ describe('Decider.decideAdHoc', () => {
     assert.equal(classifyRows(log).length, 0);
   });
 
+  it('throws busy when its engine is replaced while the classification itself runs', async () => {
+    const { decider, engine, log } = rig();
+    const gate = block(engine);
+    const classify = decider.decideAdHoc(REQUEST, signal());
+    await gate.entered;
+    decider.replaceEngine(new FakeEngine({ positive: 0.8, negative: 0.1, neutral: 0.1 }));
+    gate.release();
+    await assert.rejects(classify, isBusy);
+    assert.equal(classifyRows(log).length, 0);
+    const next = await decider.decideAdHoc(REQUEST, signal());
+    assert.equal(next.error, undefined);
+    assert.equal(classifyRows(log).length, 1);
+  });
+
+  it('throws busy when a hold starts while the classification runs, and the abort if it left', async () => {
+    const { decider, engine, log } = rig();
+    const gate = block(engine);
+    const held = decider.decideAdHoc(REQUEST, signal());
+    await gate.entered;
+    decider.hold('x');
+    gate.release();
+    await assert.rejects(held, (e: Error) => isBusy(e) && e.message === 'x');
+    decider.hold(null);
+
+    const caller = new AbortController();
+    const gate2 = block(engine);
+    const left = decider.decideAdHoc(REQUEST, caller.signal);
+    await gate2.entered;
+    decider.replaceEngine(new FakeEngine());
+    caller.abort();
+    gate2.release();
+    await assert.rejects(left, isAbort);
+    assert.equal(classifyRows(log).length, 0);
+  });
+
+  it('throws the abort reason for an already-aborted call, spending no rate budget', async () => {
+    let t = 1_000_000;
+    const { decider, engine, log } = rig({ now: () => new Date(t) });
+    const aborted = new AbortController();
+    aborted.abort();
+    for (let i = 0; i < 12; i += 1) {
+      await assert.rejects(decider.decideAdHoc(REQUEST, aborted.signal), isAbort);
+    }
+    for (let i = 0; i < 10; i += 1) {
+      await decider.decideAdHoc(REQUEST, signal());
+    }
+    await assert.rejects(decider.decideAdHoc(REQUEST, aborted.signal), isAbort);
+    await assert.rejects(decider.decideAdHoc(REQUEST, signal()), /classify rate limit/);
+    t += 60_000;
+
+    const gate = block(engine);
+    const running = Array.from({ length: 4 }, () => decider.decideAdHoc(REQUEST, signal()));
+    await gate.entered;
+    await assert.rejects(decider.decideAdHoc(REQUEST, aborted.signal), isAbort);
+    gate.release();
+    await Promise.all(running);
+    assert.equal(engine.requests.length, 14);
+    assert.equal(classifyRows(log).length, 14);
+  });
+
   it('throws the abort reason for a cancel while queued or racing a hold, and writes no row', async () => {
     const { decider, engine, log } = rig();
     const gate = block(engine);
