@@ -1,6 +1,5 @@
 import type { ShadowRecord, SystemOneResponse } from '@ziptie-soft/local-decider-core';
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
 import { describe, it } from 'node:test';
 
 import { classifyArgumentsError } from '../src/mcp.ts';
@@ -35,14 +34,13 @@ async function withGateway(run: (rig: Rig) => Promise<void>): Promise<void> {
   }
 }
 
-/** POST raw JSON text to /mcp, as a client would, with an optional session id. */
-function post(gw: Gateway, body: string, session?: string): Promise<Response> {
+/** POST raw JSON text to /mcp, as a client would. */
+function post(gw: Gateway, body: string): Promise<Response> {
   return fetch(`${gw.url}/mcp`, {
     method: 'POST',
     headers: {
       'content-type': 'application/json',
       'accept': 'application/json, text/event-stream',
-      ...(session === undefined ? {} : { 'mcp-session-id': session }),
     },
     body,
   });
@@ -127,7 +125,7 @@ describe('classify over /mcp HTTP: raw arguments', () => {
 });
 
 describe('classify over /mcp HTTP: cancellation', () => {
-  it('aborts the engine call on a cancellation POST of the same session, writing no row', async () => {
+  it('aborts the engine call when the client closes the POST, freeing the slot and writing no row', async () => {
     await withGateway(async (rig) => {
       const entered = Promise.withResolvers<AbortSignal>();
       const inner = rig.engine.respond;
@@ -142,49 +140,29 @@ describe('classify over /mcp HTTP: cancellation', () => {
           signal.addEventListener('abort', () => reject(signal.reason as Error), { once: true });
         });
       };
-      const init = await post(
-        rig.gw,
-        JSON.stringify({
-          jsonrpc: '2.0',
-          id: 0,
-          method: 'initialize',
-          params: {
-            protocolVersion: '2025-06-18',
-            capabilities: {},
-            clientInfo: { name: 'test', version: '0' },
-          },
-        }),
-      );
-      const session = init.headers.get('mcp-session-id');
-      assert.ok(session !== null && /^[0-9a-f-]{36}$/.test(session));
-      await init.json();
-
-      const running = post(rig.gw, call(7, JSON.stringify(ARGS)), session);
+      const client = new AbortController();
+      const running = fetch(`${rig.gw.url}/mcp`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'accept': 'application/json, text/event-stream',
+        },
+        body: call(7, JSON.stringify(ARGS)),
+        signal: client.signal,
+      });
       const engineSignal = await entered.promise;
-      const cancel = (from: string): Promise<Response> =>
-        post(
-          rig.gw,
-          JSON.stringify({
-            jsonrpc: '2.0',
-            method: 'notifications/cancelled',
-            params: { requestId: 7 },
-          }),
-          from,
-        );
-
-      assert.equal((await cancel(randomUUID())).status, 202);
-      await new Promise((resolve) => setTimeout(resolve, 20));
-      assert.equal(engineSignal.aborted, false, 'another session cannot cancel the call');
-
-      assert.equal((await cancel(session)).status, 202);
-      const result = await toolText(await running);
-      assert.equal(engineSignal.aborted, true);
-      assert.equal(result.isError, true);
-      assert.match(result.text, /cancelled/);
+      assert.equal(rig.gw.decider.queueDepth, 1);
+      client.abort();
+      await assert.rejects(running);
+      await new Promise<void>((resolve) => {
+        engineSignal.addEventListener('abort', () => resolve(), { once: true });
+        if (engineSignal.aborted) resolve();
+      });
+      await new Promise((resolve) => setTimeout(resolve, 50));
       assert.equal(rig.gw.decider.queueDepth, 0);
       assert.equal(classifyRows(rig).length, 0);
 
-      const next = await toolText(await post(rig.gw, call(8, JSON.stringify(ARGS)), session));
+      const next = await toolText(await post(rig.gw, call(8, JSON.stringify(ARGS))));
       assert.equal(next.isError, false);
       assert.equal(classifyRows(rig).length, 1);
     });

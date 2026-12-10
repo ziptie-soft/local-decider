@@ -15,7 +15,6 @@ import {
   type DecideRequest,
   type Policy,
 } from '@ziptie-soft/local-decider-core';
-import { randomUUID } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { z } from 'zod';
 
@@ -113,27 +112,19 @@ export function agentProjection(decision: AgentDecision): AgentView {
   });
 }
 
-export interface DeciderBackendOptions {
-  readonly classify: boolean;
-  /** Aborts every call too: an MCP cancellation sent in a later HTTP request. */
-  readonly cancel?: AbortSignal;
-}
-
 export function deciderBackend(
   decider: Decider,
-  { classify, cancel }: DeciderBackendOptions = { classify: false },
+  { classify }: { readonly classify: boolean } = { classify: false },
 ): McpBackend {
-  const either = (signal: AbortSignal): AbortSignal =>
-    cancel === undefined ? signal : AbortSignal.any([signal, cancel]);
   return {
     ...(classify
       ? {
           classify: async (request: ClassifyRequest, signal: AbortSignal) =>
-            classifyView(await decider.decideAdHoc(request, either(signal))),
+            classifyView(await decider.decideAdHoc(request, signal)),
         }
       : {}),
     decide: async (policy, request, signal) =>
-      agentProjection(await decider.decideForAgent(policy, request, either(signal))),
+      agentProjection(await decider.decideForAgent(policy, request, signal)),
     // Effective eligibility: a policy whose active variant is closed is closed too.
     listPolicies: async () =>
       [...decider.policies.values()].map(({ policy }) => ({
@@ -351,85 +342,9 @@ function clampProtocolVersionHeader(req: IncomingMessage): void {
 }
 
 /**
- * Running HTTP tool calls by `<session> <request id>`, so a `notifications/cancelled` sent in a
- * later POST can abort them. Entries live only while their POST is open; the map is bounded.
- */
-const httpCalls = new Map<string, AbortController>();
-const HTTP_CALLS_MAX = 256;
-/** The form of the session ids `initialize` hands out (`randomUUID`). */
-const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-
-function requestKey(session: string, id: unknown): string | undefined {
-  return typeof id === 'string' || typeof id === 'number'
-    ? `${session} ${JSON.stringify(id)}`
-    : undefined;
-}
-
-/** Abort the calls of this session that a cancellation in `messages` names. */
-function cancelCalls(session: string, messages: readonly Record<string, unknown>[]): void {
-  for (const m of messages) {
-    const params = m['params'];
-    if (m['method'] === 'notifications/cancelled' && isRecord(params)) {
-      const key = requestKey(session, params['requestId']);
-      httpCalls
-        .get(key ?? '')
-        ?.abort(new DOMException('the MCP client cancelled the call', 'AbortError'));
-    }
-  }
-}
-
-/** Track this POST's tool calls under `controller`; returns what removes them. */
-function trackCalls(
-  session: string,
-  messages: readonly Record<string, unknown>[],
-  controller: AbortController,
-): () => void {
-  const keys = messages
-    .filter((m) => m['method'] === 'tools/call')
-    .map((m) => requestKey(session, m['id']))
-    .filter((key): key is string => key !== undefined && !httpCalls.has(key));
-  if (httpCalls.size + keys.length > HTTP_CALLS_MAX) {
-    return () => undefined;
-  }
-  for (const key of keys) {
-    httpCalls.set(key, controller);
-  }
-  return () => {
-    for (const key of keys) {
-      if (httpCalls.get(key) === controller) {
-        httpCalls.delete(key);
-      }
-    }
-  };
-}
-
-/**
- * The cancellation scope of one POST. The transport is stateless, so `initialize` hands out a
- * random session id only to correlate cancellations: a later POST carrying it may cancel this
- * client's running calls by request id, and no other client's.
- */
-function cancelScope(
-  req: IncomingMessage,
-  res: ServerResponse,
-  body: unknown,
-): { readonly signal: AbortSignal; readonly release: () => void } {
-  const messages = (Array.isArray(body) ? body : [body]).filter(isRecord);
-  const header = req.headers['mcp-session-id'];
-  const session = typeof header === 'string' && SESSION_ID.test(header) ? header : undefined;
-  const controller = new AbortController();
-  if (session === undefined) {
-    if (messages.some((m) => m['method'] === 'initialize')) {
-      res.setHeader('mcp-session-id', randomUUID());
-    }
-    return { signal: controller.signal, release: () => undefined };
-  }
-  cancelCalls(session, messages);
-  return { signal: controller.signal, release: trackCalls(session, messages, controller) };
-}
-
-/**
- * Stateless streamable HTTP: a fresh server and transport per request. A cancellation in a later
- * POST of the same session aborts the call (see {@link cancelScope}).
+ * Stateless streamable HTTP: a fresh server and transport per request. A client cancels a call
+ * by closing its POST; `notifications/cancelled` in a later POST reaches a different server and
+ * changes nothing.
  */
 export async function handleMcpHttp(
   decider: Decider,
@@ -439,22 +354,13 @@ export async function handleMcpHttp(
   options: { readonly classify: boolean } = { classify: false },
 ): Promise<void> {
   clampProtocolVersionHeader(req);
-  const scope = cancelScope(req, res, body);
   const transport = new StreamableHTTPServerTransport({ enableJsonResponse: true }); // no sessionIdGenerator = stateless;
-  const server = await connectMcpServer(
-    deciderBackend(decider, { ...options, cancel: scope.signal }),
-    transport,
-  );
+  const server = await connectMcpServer(deciderBackend(decider, options), transport);
   res.on('close', () => {
-    scope.release();
     void transport.close();
     void server.close();
   });
-  try {
-    await transport.handleRequest(req, res, body);
-  } finally {
-    scope.release();
-  }
+  await transport.handleRequest(req, res, body);
 }
 
 export async function serveMcpStdio(backend: McpBackend): Promise<void> {
