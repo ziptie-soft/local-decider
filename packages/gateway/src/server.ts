@@ -1,6 +1,7 @@
 import {
   CALL_ID,
   HARNESSES,
+  parseClassifyRequest,
   PERMISSION_MODES,
   policyRoutes,
   redactSecrets,
@@ -35,7 +36,7 @@ import {
   type EngineControl,
 } from './engine-control.ts';
 import { allModels } from './engines/registry.ts';
-import type { AgentView } from './explain.ts';
+import { classifyView, type AgentView } from './explain.ts';
 import { TokenBucket, UNVERIFIED_BURST, UNVERIFIED_PER_MINUTE, validOutcome } from './ingest.ts';
 import type { LogStore } from './log-store.ts';
 import { agentProjection, closedToAgents, handleMcpHttp, policyInfo } from './mcp.ts';
@@ -859,7 +860,33 @@ function identityRoute(key: string): Handler | undefined {
         clients: clientRegistries.get(options)?.snapshot() ?? {},
       });
   }
-  return undefined;
+  return agentRoute(key);
+}
+
+/**
+ * `POST /v1/classify`: one question about one text with caller-supplied options. Harness `mcp`
+ * is refused unless the user turned `mcp.classify` on; `cli` is always allowed (an authorised
+ * HTTP caller can already sample the model through `/v1/systemone`).
+ */
+const classifyHandler: Handler = async (req, res, { decider, settings }) => {
+  const signal = requestSignal(res);
+  const parsed = parseClassifyRequest(await readJson(req));
+  if (!parsed.ok) {
+    throw new HttpError(400, parsed.error);
+  }
+  if (parsed.value.harness === 'mcp' && settings?.().mcp.classify !== true) {
+    throw new HttpError(
+      403,
+      'classify is not available to agents; run local-decider config mcp-classify on',
+    );
+  }
+  signal.throwIfAborted();
+  send(res, 200, classifyView(await decider.decideAdHoc(parsed.value, signal)));
+};
+
+/** Routes for agents beyond policy decisions. */
+function agentRoute(key: string): Handler | undefined {
+  return key === 'POST /v1/classify' ? classifyHandler : undefined;
 }
 
 function route(method: string, path: string): Handler | undefined {
@@ -906,8 +933,10 @@ function route(method: string, path: string): Handler | undefined {
     return read;
   }
   if (path === '/mcp') {
-    return async (req, res, { decider }) =>
-      handleMcpHttp(decider, req, res, method === 'POST' ? await readJson(req) : undefined);
+    return async (req, res, { decider, settings }) =>
+      handleMcpHttp(decider, req, res, method === 'POST' ? await readJson(req) : undefined, {
+        classify: settings?.().mcp.classify === true,
+      });
   }
   const match = method === 'POST' ? decideRoute.exec(path) : null;
   const policy = match?.[1];

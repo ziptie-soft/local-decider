@@ -72,7 +72,7 @@ function harnessOf(value: string | undefined): string {
   return value;
 }
 
-/** `config path|schema|check`. */
+/** `config path|schema|check|mcp-classify on|off`. */
 export function configCommand(paths: Paths, args: readonly string[]): string {
   const [sub, dir] = args;
   if (sub === 'path' || sub === undefined) {
@@ -91,7 +91,21 @@ export function configCommand(paths: Paths, args: readonly string[]): string {
     loadPolicies(store.current, policyDirs(store.current, paths));
     return `${store.file}: ok`;
   }
+  if (sub === 'mcp-classify') {
+    return mcpClassify(paths, dir);
+  }
   throw new SettingsUsageError();
+}
+
+/** `config mcp-classify on|off`: offer the classify tool to agents through MCP, or stop. */
+function mcpClassify(paths: Paths, value: string | undefined): string {
+  if (value !== 'on' && value !== 'off') {
+    throw new SettingsUsageError('usage: local-decider config mcp-classify on|off');
+  }
+  const store = edit(paths, [{ path: ['mcp', 'classify'], value: value === 'on' }]);
+  return value === 'on'
+    ? `${store.file}: MCP classify on; restart an agent's stdio MCP server to offer the tool there`
+    : `${store.file}: MCP classify off; restart an agent's stdio MCP server to drop the tool there`;
 }
 
 type Target = {

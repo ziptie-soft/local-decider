@@ -228,6 +228,17 @@ export const configSchema = z
         'Extra policy directories, read after the defaults and before `<config dir>/policies`; a later id replaces an earlier one.',
       ),
     routing: routingSchema,
+    mcp: z
+      .strictObject({
+        classify: z
+          .boolean()
+          .default(false)
+          .describe(
+            "Offer the `classify` tool to agents through MCP (one question about one text, options the agent supplies) and accept `POST /v1/classify` with harness `mcp`. Advisory only, never enforced. The gateway applies a change to later `/mcp` calls; restart an agent's stdio MCP server to pick it up there.",
+          ),
+      })
+      .default({ classify: false })
+      .describe('What agents may do through MCP beyond running policies open to them.'),
     lifecycle: z
       .strictObject({
         mode: z.enum(['lazy', 'eager']).default('lazy'),

@@ -249,4 +249,19 @@ describe('settings commands', () => {
     assert.match(configCommand(paths, ['check']), /: ok$/);
     assert.match(configCommand(paths, []), new RegExp(join(paths.config, 'config.yaml')));
   });
+
+  it('turns the MCP classify tool on and off, and refuses any other value', () => {
+    const paths = tempPaths();
+    assert.equal(ConfigFile.open(paths).current.mcp.classify, false);
+    assert.match(configCommand(paths, ['mcp-classify', 'on']), /MCP classify on/);
+    assert.equal(ConfigFile.open(paths).current.mcp.classify, true);
+    assert.match(configCommand(paths, ['mcp-classify', 'off']), /MCP classify off/);
+    assert.equal(ConfigFile.open(paths).current.mcp.classify, false);
+    for (const value of [['bogus'], []]) {
+      assert.throws(
+        () => configCommand(paths, ['mcp-classify', ...value]),
+        (e) => e instanceof SettingsUsageError && /mcp-classify on\|off/.test(e.message),
+      );
+    }
+  });
 });
