@@ -20,7 +20,7 @@ import { totalmem } from 'node:os';
 
 import { BenchmarkError, parseBenchmarkRequest } from './benchmark-job.ts';
 import { policySelectionSchema, type GatewayConfig, type PolicySelection } from './config.ts';
-import { UnknownPolicyError, type Decider } from './decider.ts';
+import { ClosedToAgentsError, UnknownPolicyError, type Decider } from './decider.ts';
 import { decisionsResponse } from './decisions-api.ts';
 import { DownloadError } from './downloads.ts';
 import { EngineBusyError } from './engine-busy.ts';
@@ -1003,6 +1003,8 @@ function sendError(res: ServerResponse, error: unknown, report?: (line: string) 
     send(res, 503, { error: error.message });
   } else if (error instanceof UnknownPolicyError) {
     send(res, 404, { error: error.message });
+  } else if (error instanceof ClosedToAgentsError) {
+    send(res, 403, { error: 'policy not available to agents' });
   } else if (error instanceof StatsTimeoutError) {
     send(res, 503, { error: error.message });
   } else if (error instanceof StatsFailedError) {
