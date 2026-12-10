@@ -1,5 +1,35 @@
 # Changelog
 
+## [3.7.0](https://github.com/ziptie-soft/local-decider/compare/local-decider-v3.6.0...local-decider-v3.7.0) (2026-12-10)
+
+
+### Features
+
+* **gateway:** add local-decider classify and classify over stdio MCP ([3198385](https://github.com/ziptie-soft/local-decider/commit/3198385a481fbe7722e4e24b1ac0e9e63aa5b579))
+* **gateway:** add POST /v1/classify and an opt-in MCP classify tool ([4a2e331](https://github.com/ziptie-soft/local-decider/commit/4a2e3316f2684382c07ffa276fceee6d35d2a134))
+* **gateway:** let eval cases check the expected answer ([69aae83](https://github.com/ziptie-soft/local-decider/commit/69aae83b2c3bf5e9de8f44058e835a0da09d4fa7))
+* **gateway:** run classify requests through the decision pipeline ([4841017](https://github.com/ziptie-soft/local-decider/commit/48410171ba524f5075affa9d441e711c152bfffe))
+* **gateway:** show per-option probabilities in live agent views of open policies ([e4bd1a8](https://github.com/ziptie-soft/local-decider/commit/e4bd1a82e9f644088db741857f339a72828e8ab5))
+
+
+### Bug Fixes
+
+* **gateway:** check expectAnswer against the answering policy's first question ([43a46b8](https://github.com/ziptie-soft/local-decider/commit/43a46b8ad1ff9ade3364093dec720e1313755b91))
+* **gateway:** check raw MCP classify arguments and honour HTTP cancellations ([71f1b55](https://github.com/ziptie-soft/local-decider/commit/71f1b554a6d8e14d864fcd036910e3d58a0983a7))
+* **gateway:** drop MCP HTTP session cancellation; cancel by closing the request ([915e304](https://github.com/ziptie-soft/local-decider/commit/915e30490dd0803b9e2f75d17f5b624796cc3799))
+* **gateway:** keep classify argument errors from echoing the arguments ([975c8d4](https://github.com/ziptie-soft/local-decider/commit/975c8d4fa598343301d995b60bd9ea5198df7b9d))
+* **gateway:** list policies for agents by their active variant ([d1a69b3](https://github.com/ziptie-soft/local-decider/commit/d1a69b3b769d2181e9227338a45643b51d920d82))
+* **gateway:** miss expectAnswer cases without first-question metadata ([21c9fc4](https://github.com/ziptie-soft/local-decider/commit/21c9fc4236f33de34bc01b2f822fd93d8951a6e9))
+* **gateway:** refuse a classification whose engine switched while it ran ([2723ef5](https://github.com/ziptie-soft/local-decider/commit/2723ef5733df2c3c7f52e56a261a391d0fa55645))
+* **gateway:** refuse MCP decisions when the active variant is closed to agents ([e475185](https://github.com/ziptie-soft/local-decider/commit/e475185b32280f12fe58685e7f9b64061b8dbd39))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @ziptie-soft/local-decider-core bumped to 3.5.0
+
 ## [3.6.0](https://github.com/ziptie-soft/local-decider/compare/local-decider-v3.5.0...local-decider-v3.6.0) (2026-12-04)
 
 

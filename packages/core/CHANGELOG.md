@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.5.0](https://github.com/ziptie-soft/local-decider/compare/core-v3.4.0...core-v3.5.0) (2026-12-10)
+
+
+### Features
+
+* **core:** validate classify requests and build their policy ([1328175](https://github.com/ziptie-soft/local-decider/commit/1328175ce21a098a7cf0755dda119fbc9069f4e6))
+
 ## [3.4.0](https://github.com/ziptie-soft/local-decider/compare/core-v3.3.0...core-v3.4.0) (2026-12-04)
 
 
