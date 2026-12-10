@@ -1,5 +1,24 @@
 # Changelog
 
+## [3.6.0](https://github.com/ziptie-soft/local-decider/compare/paseo-plugin-v3.5.0...paseo-plugin-v3.6.0) (2026-12-10)
+
+
+### Features
+
+* **paseo-plugin:** add local_decider_classify and show decision probabilities ([6f14f1b](https://github.com/ziptie-soft/local-decider/commit/6f14f1bf2e0117b75eff10556f2c7d79873b88b9))
+
+
+### Bug Fixes
+
+* **paseo-plugin:** show only fixed classify errors and validate the classify view against the options ([65174b4](https://github.com/ziptie-soft/local-decider/commit/65174b425d597991cb7d651df2524de5e775570b))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * devDependencies
+    * @ziptie-soft/local-decider-core bumped to 3.5.0
+
 ## [3.5.0](https://github.com/ziptie-soft/local-decider/compare/paseo-plugin-v3.4.0...paseo-plugin-v3.5.0) (2026-12-09)
 
 

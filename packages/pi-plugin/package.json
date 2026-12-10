@@ -1,6 +1,6 @@
 {
   "name": "@ziptie-soft/pi-local-decider",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "pi extension for local-decider: guards tool calls and, optionally, approves routine ones, using a local decision model.",
   "keywords": [
     "ai-agents",
@@ -43,7 +43,7 @@
     "node": ">=24.15"
   },
   "localDecider": {
-    "gateway": "3.6.0"
+    "gateway": "3.7.0"
   },
   "pi": {
     "extensions": [

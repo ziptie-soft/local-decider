@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.2.1](https://github.com/ziptie-soft/local-decider/compare/pi-plugin-v1.2.0...pi-plugin-v1.2.1) (2026-12-10)
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * devDependencies
+    * @ziptie-soft/local-decider-core bumped to 3.5.0
+
 ## [1.2.0](https://github.com/ziptie-soft/local-decider/compare/pi-plugin-v1.1.1...pi-plugin-v1.2.0) (2026-12-04)
 
 
