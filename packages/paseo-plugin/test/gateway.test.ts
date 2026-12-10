@@ -873,6 +873,14 @@ describe('classify', () => {
     });
     for (const body of [
       { ...open, confidence: 0.5 },
+      { ...CLASSIFY, failedOpen: true },
+      { decisionId: 'd', failedOpen: false, truncated: false },
+      { ...CLASSIFY, answer: 'sarcastic', probabilities: { sarcastic: 0.9, positive: 0.1 } },
+      { ...CLASSIFY, probabilities: { positive: 0.87, sarcastic: 0.13 } },
+      { ...CLASSIFY, probabilities: { negative: 1 } },
+      { ...CLASSIFY, confidence: 2 },
+      { ...CLASSIFY, confidence: Number.NaN },
+      { ...CLASSIFY, probabilities: { positive: 1.2, negative: -0.2 } },
       { ...CLASSIFY, probabilities: undefined },
       { ...CLASSIFY, probabilities: { positive: '1' } },
       { ...CLASSIFY, failedOpen: 'no' },
@@ -894,9 +902,13 @@ describe('classify', () => {
     const cases: [number, unknown, string][] = [
       [
         400,
-        { error: 'options: must be 2..10 unique ids\ntext: must be 1..32000 characters' },
-        'invalid classify request: options: must be 2..10 unique ids; text: must be 1..32000 characters',
+        {
+          error:
+            'options: must be a list of 2..10 option ids; text: must be a string of 1..32000 characters with non-whitespace',
+        },
+        'invalid classify request: options: must be a list of 2..10 option ids; text: must be a string of 1..32000 characters with non-whitespace',
       ],
+      [400, { error: 'question: UPSTREAM-MARKER reflected' }, 'invalid classify request'],
       [400, { error: 'invalid JSON' }, 'invalid classify request'],
       [400, { error: `x: ${'y'.repeat(300)}` }, 'invalid classify request'],
       [400, null, 'invalid classify request'],
@@ -907,10 +919,31 @@ describe('classify', () => {
       ],
       [404, { error: 'not found' }, 'gateway too old for classify; update local-decider'],
       [503, { error: 'classify rate limit; retry later' }, 'decider busy, retry later'],
+      [401, { error: 'UPSTREAM-MARKER token' }, 'the gateway refused the plugin token'],
+      [413, { error: 'UPSTREAM-MARKER size' }, 'classify request too large'],
+      [502, { error: 'UPSTREAM-MARKER engine error' }, 'classify failed (gateway HTTP 502)'],
     ];
     for (const [status, body, error] of cases) {
       const { gateway } = replying(() => Response.json(body, { status }));
       assert.deepEqual(await gateway.classify(ask), { ok: false, error }, String(status));
     }
+  });
+
+  it('never relays a thrown request or a non-JSON body', async () => {
+    const thrown = createGateway({
+      baseUrl: 'http://127.0.0.1:8765',
+      fetch: async () => {
+        throw new TypeError('TRANSPORT-MARKER connect ECONNREFUSED');
+      },
+    });
+    assert.deepEqual(await thrown?.classify(ask), {
+      ok: false,
+      error: 'local-decider gateway unreachable or too slow',
+    });
+    const html = replying(() => new Response('<html>UPSTREAM-MARKER</html>', { status: 200 }));
+    assert.deepEqual(await html.gateway.classify(ask), {
+      ok: false,
+      error: 'unexpected gateway response',
+    });
   });
 });

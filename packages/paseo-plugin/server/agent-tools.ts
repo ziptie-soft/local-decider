@@ -29,6 +29,8 @@ const DECIDE_BUDGET_MS = 15_000;
 const READ_TIMEOUT_MS = 5000;
 
 const [DECIDE, EXPLAIN, POLICIES, CLASSIFY] = AGENT_TOOL_NAMES;
+/** What a classify call that threw shows: never the exception's own text. */
+const CLASSIFY_FAILED = 'local-decider classify failed';
 
 const POLICY_ID = /^[a-z][a-z0-9_-]{0,63}$/;
 
@@ -179,15 +181,17 @@ function limited(state: State, name: string): AgentToolResult {
   return fail('rate limited, retry later');
 }
 
+/** Run `run` with the gateway. A throw becomes its message, or `thrown` when one is given. */
 async function withGateway(
   state: State,
   run: (gateway: Gateway) => Promise<AgentToolResult>,
+  thrown?: string,
 ): Promise<AgentToolResult> {
   try {
     const found = await gatewayOrError(state.deps);
     return 'error' in found ? found.error : await run(found.gateway);
   } catch (error) {
-    return fail(error instanceof Error ? error.message : 'local-decider tool failed');
+    return fail(thrown ?? (error instanceof Error ? error.message : 'local-decider tool failed'));
   }
 }
 
@@ -200,6 +204,7 @@ async function withModelSlot(
   name: string,
   agentId: string,
   run: (gateway: Gateway) => Promise<AgentToolResult>,
+  thrown?: string,
 ): Promise<AgentToolResult> {
   if (!state.decides.allow(agentId)) {
     return limited(state, name);
@@ -209,7 +214,7 @@ async function withModelSlot(
   }
   state.inFlight += 1;
   try {
-    return await withGateway(state, run);
+    return await withGateway(state, run, thrown);
   } finally {
     state.inFlight -= 1;
   }
@@ -243,22 +248,29 @@ async function runClassify(
   input: z.output<typeof classifyInput>,
   ctx: { agent: { id: string }; signal: AbortSignal },
 ): Promise<AgentToolResult> {
-  return withModelSlot(state, CLASSIFY, ctx.agent.id, async (gateway) => {
-    const result = await gateway.classify(
-      {
-        question: input.question,
-        options: input.options,
-        ...(input.criteria === undefined ? {} : { criteria: input.criteria }),
-        text: input.text,
-        ...(input.context === undefined ? {} : { context: input.context }),
-        budgetMs: DECIDE_BUDGET_MS,
-      },
-      { signal: ctx.signal, timeoutMs: DECIDE_TIMEOUT_MS },
-    );
-    return result.ok
-      ? { text: classifyLine(result.value), structuredContent: result.value }
-      : fail(result.error);
-  });
+  return withModelSlot(
+    state,
+    CLASSIFY,
+    ctx.agent.id,
+    async (gateway) => {
+      const result = await gateway.classify(
+        {
+          question: input.question,
+          options: input.options,
+          ...(input.criteria === undefined ? {} : { criteria: input.criteria }),
+          text: input.text,
+          ...(input.context === undefined ? {} : { context: input.context }),
+          budgetMs: DECIDE_BUDGET_MS,
+        },
+        { signal: ctx.signal, timeoutMs: DECIDE_TIMEOUT_MS },
+      );
+      // The client's errors are fixed text (up to three parser diagnostics), so none is clipped.
+      return result.ok
+        ? { text: classifyLine(result.value), structuredContent: result.value }
+        : { isError: true, text: result.error };
+    },
+    CLASSIFY_FAILED,
+  );
 }
 
 async function runExplain(
