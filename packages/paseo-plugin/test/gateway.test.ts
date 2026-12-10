@@ -788,4 +788,129 @@ describe('agent reads', () => {
     const bad = seeing('http://127.0.0.1:8765', () => Response.json([{ id: 1 }]));
     assert.equal((await bad.gateway.agentPolicies()).ok, false);
   });
+
+  it('keeps primary probabilities, accepts a view without them, and rejects bad ones', async () => {
+    const probabilities = { done: 0.91, stuck: 0.09 };
+    const withP = { ...VIEW, primary: { ...VIEW.primary, probabilities } };
+    const live = seeing('http://127.0.0.1:8765', () => Response.json(withP));
+    assert.deepEqual(await live.gateway.decideAgent('turn-outcome', request), {
+      ok: true,
+      value: withP,
+    });
+    const older = seeing('http://127.0.0.1:8765', () => Response.json(VIEW));
+    const plain = await older.gateway.decideAgent('turn-outcome', request);
+    assert.ok(plain.ok && plain.value.primary !== undefined);
+    assert.equal('probabilities' in plain.value.primary, false);
+    const bad = seeing('http://127.0.0.1:8765', () =>
+      Response.json({ ...VIEW, primary: { ...VIEW.primary, probabilities: { done: 'x' } } }),
+    );
+    assert.equal((await bad.gateway.decideAgent('turn-outcome', request)).ok, false);
+  });
+});
+
+function replying(reply: () => Response): {
+  gateway: NonNullable<ReturnType<typeof createGateway>>;
+  seen: { url: string; body: unknown }[];
+} {
+  const seen: { url: string; body: unknown }[] = [];
+  const gateway = createGateway({
+    baseUrl: 'http://127.0.0.1:8765',
+    fetch: async (input, init) => {
+      seen.push({
+        url: input instanceof Request ? input.url : input.toString(),
+        body: typeof init?.body === 'string' ? JSON.parse(init.body) : undefined,
+      });
+      return reply();
+    },
+  });
+  assert.ok(gateway);
+  return { gateway, seen };
+}
+
+describe('classify', () => {
+  const CLASSIFY = {
+    decisionId: '22222222-2222-4222-8222-222222222222',
+    answer: 'positive',
+    confidence: 0.87,
+    probabilities: { positive: 0.87, negative: 0.13 },
+    failedOpen: false,
+    truncated: false,
+  };
+  const ask = {
+    question: 'Sentiment?',
+    options: ['positive', 'negative'],
+    text: 'Great.',
+  };
+
+  it('posts harness mcp with only the classify fields, never sessionId or workspace', async () => {
+    const { gateway, seen } = replying(() => Response.json(CLASSIFY));
+    const leaky = {
+      ...ask,
+      criteria: { positive: 'Praise.' },
+      sessionId: 's',
+      workspace: { cwd: '/' },
+    };
+    assert.deepEqual(await gateway.classify(leaky, { timeoutMs: 20_000 }), {
+      ok: true,
+      value: CLASSIFY,
+    });
+    assert.equal(seen[0]?.url, 'http://127.0.0.1:8765/v1/classify');
+    assert.deepEqual(seen[0]?.body, {
+      harness: 'mcp',
+      ...ask,
+      criteria: { positive: 'Praise.' },
+      budgetMs: 19_500,
+    });
+    await gateway.classify({ ...ask, context: 'c', budgetMs: 15_000 });
+    assert.deepEqual(seen[1]?.body, { harness: 'mcp', ...ask, context: 'c', budgetMs: 15_000 });
+  });
+
+  it('accepts a failed-open view and fails closed on a mismatched body', async () => {
+    const open = { decisionId: 'd', failedOpen: true, truncated: false };
+    assert.deepEqual(await replying(() => Response.json(open)).gateway.classify(ask), {
+      ok: true,
+      value: open,
+    });
+    for (const body of [
+      { ...open, confidence: 0.5 },
+      { ...CLASSIFY, probabilities: undefined },
+      { ...CLASSIFY, probabilities: { positive: '1' } },
+      { ...CLASSIFY, failedOpen: 'no' },
+      { policy: 'p', action: 'log', answers: {} },
+    ]) {
+      assert.deepEqual(
+        await replying(() => Response.json(body)).gateway.classify(ask),
+        { ok: false, error: 'unexpected gateway response' },
+        JSON.stringify(body),
+      );
+    }
+    const extra = await replying(() =>
+      Response.json({ ...CLASSIFY, error: 'engine text', answers: {} }),
+    ).gateway.classify(ask);
+    assert.deepEqual(extra, { ok: true, value: CLASSIFY });
+  });
+
+  it('maps each refusal to a fixed message', async () => {
+    const cases: [number, unknown, string][] = [
+      [
+        400,
+        { error: 'options: must be 2..10 unique ids\ntext: must be 1..32000 characters' },
+        'invalid classify request: options: must be 2..10 unique ids; text: must be 1..32000 characters',
+      ],
+      [400, { error: 'invalid JSON' }, 'invalid classify request'],
+      [400, { error: `x: ${'y'.repeat(300)}` }, 'invalid classify request'],
+      [400, null, 'invalid classify request'],
+      [
+        403,
+        { error: 'whatever the gateway says' },
+        'classify is off for agents; turn it on with: local-decider config mcp-classify on',
+      ],
+      [404, { error: 'not found' }, 'gateway too old for classify; update local-decider'],
+      [503, { error: 'classify rate limit; retry later' }, 'decider busy, retry later'],
+    ];
+    for (const [status, body, error] of cases) {
+      const { gateway } = replying(() => Response.json(body, { status }));
+      assert.deepEqual(await gateway.classify(ask), { ok: false, error }, String(status));
+    }
+  });
 });

@@ -169,7 +169,7 @@ Claude Code and Codex hooks.
 
 ## Agent tools
 
-With **Agent tools** on, every interactive agent opened afterwards gets three native Paseo tools,
+With **Agent tools** on, every interactive agent opened afterwards gets four native Paseo tools,
 served by Paseo's own `paseo` MCP server. They work with the configured gateway, local or remote:
 
 - `local_decider_policies` lists the policies an agent may call, the input keys each reads and
@@ -178,6 +178,9 @@ served by Paseo's own `paseo` MCP server. They work with the configured gateway,
   enforced.
 - `local_decider_explain` explains one decision by its id (loopback gateway with a control token
   only).
+- `local_decider_classify` asks one question about one text, with option ids the agent supplies
+  and no policy. Advisory and never enforced; it also needs the gateway's
+  `local-decider config mcp-classify on`.
 
 The tools run in the plugin process, so the gateway URL and its tokens never reach agent config;
 requests use the same origin-bound credentials as the rest of the plugin. Calls are rate limited

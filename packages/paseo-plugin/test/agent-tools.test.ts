@@ -4,7 +4,7 @@ import { describe, it } from 'node:test';
 
 import { agentTools } from '../server/agent-tools.ts';
 import { AGENT_TOOL_NAMES } from '../shared/constants.ts';
-import { agentView, deps, fakeGateway, settings, type FakeGateway } from './fakes.ts';
+import { agentView, classifyView, deps, fakeGateway, settings, type FakeGateway } from './fakes.ts';
 
 const NAME_RULE = /^[a-z][a-z0-9_]*$/;
 const UUID = '11111111-1111-4111-8111-111111111111';
@@ -52,7 +52,7 @@ async function call(
 }
 
 describe('agent tool definitions', () => {
-  it('has the three prefixed names, valid for the SDK', () => {
+  it('has the four prefixed names, valid for the SDK', () => {
     const { tools } = setup();
     assert.deepEqual([...tools.keys()].toSorted(), [...AGENT_TOOL_NAMES].toSorted());
     for (const name of tools.keys()) {
@@ -91,7 +91,7 @@ describe('local_decider_decide', () => {
     assert.deepEqual(result.structuredContent, agentView());
     assert.equal(
       result.text,
-      `turn-outcome: log (shadow, confidence 0.91). Decision ${agentView().decisionId}.`,
+      `turn-outcome: log (shadow; outcome = done, confidence 0.91). Decision ${agentView().decisionId}.`,
     );
   });
 
@@ -202,6 +202,131 @@ describe('local_decider_decide', () => {
       context('a', controller.signal),
     );
     assert.equal(seen, controller.signal);
+  });
+});
+
+describe('decide and explain lines with probabilities', () => {
+  it('appends the sorted distribution when the view has one', async () => {
+    const gateway = fakeGateway(() => null);
+    const primary = {
+      question: 'outcome',
+      answer: 'done',
+      confidence: 0.91,
+      probabilities: { stuck: 0.04, done: 0.91, failed: 0.05 },
+    };
+    gateway.agentDecide = async () => ({ ok: true, value: agentView({ primary }) });
+    gateway.agentDecision = async () => ({ ok: true, value: agentView({ primary }) });
+    const { tools } = setup(gateway);
+    const decided = await call(tools, 'local_decider_decide', { policy: 'p', input: {} });
+    assert.equal(
+      decided.text,
+      `turn-outcome: log (shadow; outcome = done, confidence 0.91; done 0.91, failed 0.05, stuck 0.04). Decision ${agentView().decisionId}.`,
+    );
+    const explained = await call(tools, 'local_decider_explain', { decisionId: UUID });
+    assert.match(
+      explained.text ?? '',
+      /outcome = done \(confidence 0\.91; done 0\.91, failed 0\.05, stuck 0\.04\)/,
+    );
+  });
+});
+
+const CLASSIFY_INPUT = {
+  question: 'What is the sentiment?',
+  options: ['positive', 'neutral', 'negative'],
+  criteria: { positive: 'Praise.' },
+  text: 'Great keyboard.',
+};
+
+describe('local_decider_classify', () => {
+  it('sends only the classify fields with the decide budget and returns the view', async () => {
+    const { tools, gateway } = setup();
+    const result = await call(tools, 'local_decider_classify', CLASSIFY_INPUT);
+    assert.deepEqual(gateway?.agentCalls[0], {
+      name: 'classify',
+      classify: { ...CLASSIFY_INPUT, budgetMs: 15_000 },
+    });
+    assert.equal(result.isError, undefined);
+    assert.deepEqual(result.structuredContent, classifyView());
+    assert.equal(
+      result.text,
+      `classify: positive (confidence 0.87; positive 0.87, neutral 0.10, negative 0.03). Decision ${classifyView().decisionId}.`,
+    );
+  });
+
+  it('reports a failed-open classification without a label', async () => {
+    const gateway = fakeGateway(() => null);
+    gateway.agentClassify = async () => ({
+      ok: true,
+      value: { decisionId: 'd-1', failedOpen: true, truncated: false },
+    });
+    const result = await call(setup(gateway).tools, 'local_decider_classify', CLASSIFY_INPUT);
+    assert.equal(result.text, 'classify: no answer (failed open). Decision d-1.');
+  });
+
+  it('passes a gateway refusal through as a tool error', async () => {
+    const gateway = fakeGateway(() => null);
+    const refusal =
+      'classify is off for agents; turn it on with: local-decider config mcp-classify on';
+    gateway.agentClassify = async () => ({ ok: false, error: refusal });
+    const result = await call(setup(gateway).tools, 'local_decider_classify', CLASSIFY_INPUT);
+    assert.deepEqual(result, { isError: true, text: refusal });
+  });
+
+  it('refuses extra keys through the schema but leaves limits to the gateway', () => {
+    const { tools } = setup();
+    const input = tools.get('local_decider_classify')?.input;
+    assert.throws(() => input?.parse({ ...CLASSIFY_INPUT, harness: 'cli' }));
+    assert.throws(() => input?.parse({ ...CLASSIFY_INPUT, sessionId: 's' }));
+    assert.doesNotThrow(() => input?.parse({ ...CLASSIFY_INPUT, options: ['A', 'b', 'c'] }));
+  });
+
+  it('shares the decide rate limit', async () => {
+    const { tools, gateway } = setup();
+    for (let i = 0; i < 5; i += 1) {
+      await call(tools, 'local_decider_decide', { policy: 'p', input: {} });
+      await call(tools, 'local_decider_classify', CLASSIFY_INPUT);
+    }
+    const limited = await call(tools, 'local_decider_classify', CLASSIFY_INPUT);
+    assert.deepEqual(limited, { isError: true, text: 'rate limited, retry later' });
+    const decide = await call(tools, 'local_decider_decide', { policy: 'p', input: {} });
+    assert.equal(decide.text, 'rate limited, retry later');
+    assert.equal(gateway?.agentCalls.length, 10);
+  });
+
+  it('shares the in-flight cap of two with decide', async () => {
+    const gateway = fakeGateway(() => null);
+    const release = Promise.withResolvers<void>();
+    gateway.agentDecide = async () => {
+      await release.promise;
+      return { ok: true, value: agentView() };
+    };
+    gateway.agentClassify = async () => {
+      await release.promise;
+      return { ok: true, value: classifyView() };
+    };
+    const { tools } = setup(gateway);
+    const first = call(tools, 'local_decider_decide', { policy: 'p', input: {} }, context('a'));
+    const second = call(tools, 'local_decider_classify', CLASSIFY_INPUT, context('b'));
+    const third = await call(tools, 'local_decider_classify', CLASSIFY_INPUT, context('c'));
+    assert.deepEqual(third, { isError: true, text: 'decider busy, retry later' });
+    const fourth = await call(
+      tools,
+      'local_decider_decide',
+      { policy: 'p', input: {} },
+      context('d'),
+    );
+    assert.deepEqual(fourth, { isError: true, text: 'decider busy, retry later' });
+    release.resolve();
+    assert.equal((await first).isError, undefined);
+    assert.equal((await second).isError, undefined);
+  });
+
+  it('describes itself as advisory, the label as the result, and the gateway switch', () => {
+    const description = setup().tools.get('local_decider_classify')?.description ?? '';
+    assert.match(description, /Advisory and never enforced/);
+    assert.match(description, /label is the result/);
+    assert.match(description, /mcp-classify on/);
+    assert.match(description, /no free text/);
   });
 });
 
