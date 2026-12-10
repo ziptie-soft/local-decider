@@ -1,7 +1,6 @@
 import {
   CALL_ID,
   HARNESSES,
-  mcpOpen,
   PERMISSION_MODES,
   policyRoutes,
   redactSecrets,
@@ -779,11 +778,14 @@ function readRoute(key: string, path: string): Handler | undefined {
   return id === undefined ? undefined : callHandler(id);
 }
 
-/** What an agent sees of the policies it may call, without thresholds or rules. */
+/**
+ * What an agent sees of the policies it may call, without thresholds or rules: those it and the
+ * variant answering for it both open to agents.
+ */
 function agentPolicyList(decider: Decider): unknown[] {
   return [...decider.policies.values()]
+    .filter(({ policy }) => decider.agentOpen(policy.id))
     .map(({ policy }) => policyInfo(policy))
-    .filter((info) => info.mcp)
     .map(({ id, description, inputKeys, questions }) => ({
       id,
       description,
@@ -813,7 +815,7 @@ const policiesHandler: Handler = async (req, res, { decider, engineControl }) =>
         engineControl?.policyChoice(policy.id) ?? DEFAULT_CHOICE,
       ),
       description: policy.description,
-      mcp: mcpOpen(policy),
+      mcp: decider.agentOpen(policy.id),
       questions: policyInfo(policy).questions,
       inputKeys: policy.state.sections.map((s) => s.from).filter((k) => k !== 'facts'),
       routes: policyRoutes(policy),

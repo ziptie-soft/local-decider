@@ -106,8 +106,12 @@ export function deciderBackend(decider: Decider): McpBackend {
   return {
     decide: async (policy, request, signal) =>
       agentProjection(decider, await decider.decide(policy, request, signal)),
+    // Effective eligibility: a policy whose active variant is closed is closed too.
     listPolicies: async () =>
-      [...decider.policies.values()].map(({ policy }) => policyInfo(policy)),
+      [...decider.policies.values()].map(({ policy }) => ({
+        ...policyInfo(policy),
+        mcp: decider.agentOpen(policy.id),
+      })),
   };
 }
 

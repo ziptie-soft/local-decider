@@ -438,6 +438,20 @@ describe('gateway HTTP', () => {
       assert.equal(mcp.status, 403);
       assert.deepEqual(await mcp.json(), { error: 'policy not available to agents' });
       assert.equal((await decide('claude-code')).status, 200);
+
+      const ids = async (): Promise<unknown[]> =>
+        ((await (await fetch(`${own.url}/v1/policies?view=agent`)).json()) as { id: string }[]).map(
+          (p) => p.id,
+        );
+      const routingMcp = async (): Promise<unknown> =>
+        ((await (await fetch(`${own.url}/v1/policies`)).json()) as Record<string, unknown>[]).find(
+          (p) => p['id'] === 'routing',
+        )?.['mcp'];
+      assert.ok(!(await ids()).includes('routing'));
+      assert.equal(await routingMcp(), false);
+      assert.equal(own.decider.setVariant('routing', 'routing'), true);
+      assert.ok((await ids()).includes('routing'));
+      assert.equal(await routingMcp(), true);
     } finally {
       await own.close();
     }
