@@ -104,7 +104,9 @@ Arguments:
 | `text` | 1 to 32000 characters, not blank; read as data, never as instructions |
 | `context` | Optional background shown before the text, at most 4000 characters |
 
-Any other argument is refused. An invalid call is a tool error with at most three
+Any other argument is refused, `harness` and `budgetMs` included. The gateway checks the
+arguments as they were sent, before the MCP library parses them, so a key the library would drop
+(such as `__proto__`) is refused too. An invalid call is a tool error with at most three
 `field: message` lines, which never repeat the values or keys you sent.
 
 It returns:
@@ -169,7 +171,11 @@ The stdio server and `local-decider classify` wait the local `decisionTimeoutMs`
 classification, so the gateway's own deadline normally comes back first as a failed-open view.
 If the gateway's `decisionTimeoutMs` is more than 5 s longer than the client's (a remote gateway,
 or a different `config.yaml`), the client may stop first and report the gateway as unreachable.
-Cancelling the tool call stops the request at once.
+Cancelling the tool call stops the request at once, and the call writes no log row. Over the
+gateway's HTTP endpoint each request is handled on its own, so `initialize` returns an
+`mcp-session-id` only to tie a later cancellation to the call it names: a cancellation stops a
+running `decide` or `classify` only when it carries the same session id, which other clients
+never see. A client that drops the id still gets its answer, but cannot cancel.
 
 #### Over HTTP
 

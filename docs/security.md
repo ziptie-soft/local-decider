@@ -50,9 +50,9 @@ Two boundaries matter for agents:
 
 On both, the text is redacted before the engine sees it, best effort as described below.
 `classify` refuses an option id that looks like a secret, and a question or criterion that is still
-too long once redacted. Classify
-failures are stored and returned as fixed codes (`timeout`, `engine_error`, `no_answer`), never
-engine error text, and invalid requests get fixed messages that do not repeat the values sent.
+too long once redacted. A classify failure is logged as a fixed code (`timeout`, `engine_error`
+or `no_answer`), never engine error text; the caller gets only `failedOpen: true`, with no code
+and no error text. Invalid requests get fixed messages that do not repeat the values sent.
 `classify` bypasses the decision cache, so one call cannot read or seed another's answer.
 
 ## What it protects

@@ -1,9 +1,11 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
+import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
 import {
   LATEST_PROTOCOL_VERSION,
   SUPPORTED_PROTOCOL_VERSIONS,
+  type JSONRPCMessage,
 } from '@modelcontextprotocol/sdk/types.js';
 import {
   classifyToolSchema,
@@ -13,6 +15,7 @@ import {
   type DecideRequest,
   type Policy,
 } from '@ziptie-soft/local-decider-core';
+import { randomUUID } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { z } from 'zod';
 
@@ -110,19 +113,27 @@ export function agentProjection(decision: AgentDecision): AgentView {
   });
 }
 
+export interface DeciderBackendOptions {
+  readonly classify: boolean;
+  /** Aborts every call too: an MCP cancellation sent in a later HTTP request. */
+  readonly cancel?: AbortSignal;
+}
+
 export function deciderBackend(
   decider: Decider,
-  { classify }: { readonly classify: boolean } = { classify: false },
+  { classify, cancel }: DeciderBackendOptions = { classify: false },
 ): McpBackend {
+  const either = (signal: AbortSignal): AbortSignal =>
+    cancel === undefined ? signal : AbortSignal.any([signal, cancel]);
   return {
     ...(classify
       ? {
           classify: async (request: ClassifyRequest, signal: AbortSignal) =>
-            classifyView(await decider.decideAdHoc(request, signal)),
+            classifyView(await decider.decideAdHoc(request, either(signal))),
         }
       : {}),
     decide: async (policy, request, signal) =>
-      agentProjection(await decider.decideForAgent(policy, request, signal)),
+      agentProjection(await decider.decideForAgent(policy, request, either(signal))),
     // Effective eligibility: a policy whose active variant is closed is closed too.
     listPolicies: async () =>
       [...decider.policies.values()].map(({ policy }) => ({
@@ -160,10 +171,81 @@ const LOGGED_TOOL = {
   openWorldHint: false,
 } as const;
 
+/** The arguments an MCP `classify` call may carry; the harness is always `mcp`. */
+const CLASSIFY_ARGUMENTS: readonly string[] = [
+  'question',
+  'options',
+  'criteria',
+  'text',
+  'context',
+];
+
 /**
- * The opt-in `classify` tool. The SDK validates arguments against the loose, type-only schema
- * (extra keys kept); the bounded parser then enforces every limit and refuses extra keys, with
- * diagnostics that never echo the caller's keys or values.
+ * The bounded check of a `classify` call's raw arguments, before the SDK parses them (its parse
+ * drops `__proto__` keys and reports every bad element): an allow-list of fields, then the core
+ * parser's limits. Undefined when they are valid; else at most three fixed `field: message` lines.
+ */
+export function classifyArgumentsError(args: unknown): string | undefined {
+  const value = args ?? {};
+  if (typeof value !== 'object' || Array.isArray(value)) {
+    return 'arguments: must be an object';
+  }
+  if (Object.keys(value).some((key) => !CLASSIFY_ARGUMENTS.includes(key))) {
+    return `arguments: only ${CLASSIFY_ARGUMENTS.join(', ')} are allowed`;
+  }
+  const parsed = parseClassifyRequest({ ...value, harness: 'mcp' });
+  return parsed.ok ? undefined : parsed.error;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/** The tool error for a `classify` call whose raw arguments are invalid, else undefined. */
+function classifyRefusal(message: JSONRPCMessage): JSONRPCMessage | undefined {
+  const m = message as Record<string, unknown>;
+  const params = m['params'];
+  const id = m['id'];
+  if (m['method'] !== 'tools/call' || !isRecord(params) || params['name'] !== 'classify') {
+    return undefined;
+  }
+  const error = classifyArgumentsError(params['arguments']);
+  if (error === undefined || (typeof id !== 'string' && typeof id !== 'number')) {
+    return undefined;
+  }
+  const text = `invalid classify request: ${error}`;
+  return { jsonrpc: '2.0', id, result: { content: [{ type: 'text', text }], isError: true } };
+}
+
+/**
+ * Connect the MCP server for `backend` to `transport`. With `classify` offered, its calls are
+ * checked on the raw JSON-RPC message, before the SDK sees them.
+ */
+export async function connectMcpServer(
+  backend: McpBackend,
+  transport: Transport,
+): Promise<McpServer> {
+  const server = createMcpServer(backend);
+  await server.connect(transport);
+  const deliver = transport.onmessage;
+  if (backend.classify !== undefined && deliver !== undefined) {
+    // The SDK's transports take one message handler, set by connect; wrap it.
+    const onmessage: Transport['onmessage'] = (message, extra) => {
+      const refusal = classifyRefusal(message);
+      if (refusal === undefined) {
+        deliver(message, extra);
+        return;
+      }
+      transport.send(refusal).catch(() => undefined);
+    };
+    Object.assign(transport, { onmessage });
+  }
+  return server;
+}
+
+/**
+ * The opt-in `classify` tool. Its arguments were checked raw by {@link connectMcpServer}; the SDK
+ * then validates them against the loose, type-only schema, and the bounded parser runs again.
  */
 function registerClassify(server: McpServer, classify: NonNullable<McpBackend['classify']>): void {
   server.registerTool(
@@ -268,7 +350,87 @@ function clampProtocolVersionHeader(req: IncomingMessage): void {
   }
 }
 
-/** Stateless streamable HTTP: a fresh server and transport per request. */
+/**
+ * Running HTTP tool calls by `<session> <request id>`, so a `notifications/cancelled` sent in a
+ * later POST can abort them. Entries live only while their POST is open; the map is bounded.
+ */
+const httpCalls = new Map<string, AbortController>();
+const HTTP_CALLS_MAX = 256;
+/** The form of the session ids `initialize` hands out (`randomUUID`). */
+const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+function requestKey(session: string, id: unknown): string | undefined {
+  return typeof id === 'string' || typeof id === 'number'
+    ? `${session} ${JSON.stringify(id)}`
+    : undefined;
+}
+
+/** Abort the calls of this session that a cancellation in `messages` names. */
+function cancelCalls(session: string, messages: readonly Record<string, unknown>[]): void {
+  for (const m of messages) {
+    const params = m['params'];
+    if (m['method'] === 'notifications/cancelled' && isRecord(params)) {
+      const key = requestKey(session, params['requestId']);
+      httpCalls
+        .get(key ?? '')
+        ?.abort(new DOMException('the MCP client cancelled the call', 'AbortError'));
+    }
+  }
+}
+
+/** Track this POST's tool calls under `controller`; returns what removes them. */
+function trackCalls(
+  session: string,
+  messages: readonly Record<string, unknown>[],
+  controller: AbortController,
+): () => void {
+  const keys = messages
+    .filter((m) => m['method'] === 'tools/call')
+    .map((m) => requestKey(session, m['id']))
+    .filter((key): key is string => key !== undefined && !httpCalls.has(key));
+  if (httpCalls.size + keys.length > HTTP_CALLS_MAX) {
+    return () => undefined;
+  }
+  for (const key of keys) {
+    httpCalls.set(key, controller);
+  }
+  return () => {
+    for (const key of keys) {
+      if (httpCalls.get(key) === controller) {
+        httpCalls.delete(key);
+      }
+    }
+  };
+}
+
+/**
+ * The cancellation scope of one POST. The transport is stateless, so `initialize` hands out a
+ * random session id only to correlate cancellations: a later POST carrying it may cancel this
+ * client's running calls by request id, and no other client's.
+ */
+function cancelScope(
+  req: IncomingMessage,
+  res: ServerResponse,
+  body: unknown,
+): { readonly signal: AbortSignal; readonly release: () => void } {
+  const messages = (Array.isArray(body) ? body : [body]).filter(isRecord);
+  const header = req.headers['mcp-session-id'];
+  const session = typeof header === 'string' && SESSION_ID.test(header) ? header : undefined;
+  const controller = new AbortController();
+  if (session === undefined) {
+    if (messages.some((m) => m['method'] === 'initialize')) {
+      res.setHeader('mcp-session-id', randomUUID());
+    }
+    return { signal: controller.signal, release: () => undefined };
+  }
+  cancelCalls(session, messages);
+  return { signal: controller.signal, release: trackCalls(session, messages, controller) };
+}
+
+/**
+ * Stateless streamable HTTP: a fresh server and transport per request. A cancellation in a later
+ * POST of the same session aborts the call (see {@link cancelScope}).
+ */
 export async function handleMcpHttp(
   decider: Decider,
   req: IncomingMessage,
@@ -277,16 +439,24 @@ export async function handleMcpHttp(
   options: { readonly classify: boolean } = { classify: false },
 ): Promise<void> {
   clampProtocolVersionHeader(req);
-  const server = createMcpServer(deciderBackend(decider, options));
+  const scope = cancelScope(req, res, body);
   const transport = new StreamableHTTPServerTransport({ enableJsonResponse: true }); // no sessionIdGenerator = stateless;
+  const server = await connectMcpServer(
+    deciderBackend(decider, { ...options, cancel: scope.signal }),
+    transport,
+  );
   res.on('close', () => {
+    scope.release();
     void transport.close();
     void server.close();
   });
-  await server.connect(transport);
-  await transport.handleRequest(req, res, body);
+  try {
+    await transport.handleRequest(req, res, body);
+  } finally {
+    scope.release();
+  }
 }
 
 export async function serveMcpStdio(backend: McpBackend): Promise<void> {
-  await createMcpServer(backend).connect(new StdioServerTransport());
+  await connectMcpServer(backend, new StdioServerTransport());
 }
