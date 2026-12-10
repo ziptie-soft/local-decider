@@ -1,11 +1,23 @@
-import { parsePolicy, type OutcomeRecord, type UsageRecord } from '@ziptie-soft/local-decider-core';
+import {
+  parsePolicy,
+  type DecideResponse,
+  type OutcomeRecord,
+  type UsageRecord,
+} from '@ziptie-soft/local-decider-core';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
 
 import { Decider } from '../src/decider.ts';
-import { agentView, explainDecision, formatExplain, type ExplainContext } from '../src/explain.ts';
+import {
+  agentView,
+  agentViewOfResponse,
+  classifyView,
+  explainDecision,
+  formatExplain,
+  type ExplainContext,
+} from '../src/explain.ts';
 import { defaultPolicyDir, type LoadedPolicy } from '../src/policies.ts';
 import { FakeEngine, tempLog } from './helpers.ts';
 import { makeShadowRecord } from './records.ts';
@@ -303,5 +315,74 @@ describe('agentView', () => {
     );
     assert.equal(view.failedOpen, true);
     assert.equal(view.truncated, true);
+  });
+});
+
+function liveResponse(extra: Partial<DecideResponse> = {}): DecideResponse {
+  return {
+    decisionId: 'd1',
+    policy: 'p',
+    mode: 'shadow',
+    action: 'log',
+    enforced: false,
+    answers: {
+      label: {
+        type: 'choice',
+        answer: 'positive',
+        confidence: 0.81234,
+        probabilities: { positive: 0.87654, negative: 0.0912, neutral: 0.03226 },
+      },
+    },
+    rule: -1,
+    engine: 'fake',
+    model: 'fake-model',
+    latencyMs: 3,
+    cached: false,
+    ...extra,
+  };
+}
+
+describe('agentViewOfResponse', () => {
+  it('adds the primary distribution, rounded to 3 places, only with the flag', () => {
+    const open = agentViewOfResponse(liveResponse(), undefined, { probabilities: true });
+    assert.deepEqual(open.primary, {
+      question: 'label',
+      answer: 'positive',
+      confidence: 0.81,
+      probabilities: { positive: 0.877, negative: 0.091, neutral: 0.032 },
+    });
+    const closed = agentViewOfResponse(liveResponse(), undefined, { probabilities: false });
+    assert.ok(closed.primary !== undefined);
+    assert.equal('probabilities' in closed.primary, false);
+  });
+
+  it('has no primary, so no probabilities, for a failed open without answers', () => {
+    const view = agentViewOfResponse(
+      liveResponse({ answers: {}, error: 'engine down' }),
+      undefined,
+      { probabilities: true },
+    );
+    assert.equal(view.primary, undefined);
+    assert.equal(view.failedOpen, true);
+  });
+});
+
+describe('classifyView', () => {
+  it('shows the label, its confidence and distribution', () => {
+    assert.deepEqual(classifyView(liveResponse({ truncated: ['Text'] })), {
+      decisionId: 'd1',
+      answer: 'positive',
+      confidence: 0.81,
+      probabilities: { positive: 0.877, negative: 0.091, neutral: 0.032 },
+      failedOpen: false,
+      truncated: true,
+    });
+  });
+
+  it('shows only that it failed open: no answer, confidence, probabilities or error', () => {
+    for (const answers of [{}, liveResponse().answers]) {
+      const view = classifyView(liveResponse({ answers, error: 'engine_error' }));
+      assert.deepEqual(view, { decisionId: 'd1', failedOpen: true, truncated: false });
+    }
   });
 });

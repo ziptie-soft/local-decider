@@ -1,4 +1,5 @@
 import {
+  CLASSIFY_QUESTION_ID,
   rulesHash,
   withThresholds,
   type Action,
@@ -90,7 +91,23 @@ export interface AgentView {
   readonly policy: string;
   readonly action: Action;
   readonly enforced: boolean;
-  readonly primary?: { question: string; answer: string; confidence: number };
+  readonly primary?: {
+    question: string;
+    answer: string;
+    confidence: number;
+    /** Per-option probabilities, only in live views of policies open to agents. */
+    probabilities?: Readonly<Record<string, number>>;
+  };
+  readonly failedOpen: boolean;
+  readonly truncated: boolean;
+}
+
+/** What a classify caller sees: the label and its distribution, or only that it failed open. */
+export interface ClassifyView {
+  readonly decisionId: string;
+  readonly answer?: string;
+  readonly confidence?: number;
+  readonly probabilities?: Readonly<Record<string, number>>;
   readonly failedOpen: boolean;
   readonly truncated: boolean;
 }
@@ -383,14 +400,25 @@ export function agentView(
   };
 }
 
-/** The same projection for a live decision, from the response before it is stored. */
+/** Probabilities rounded to 3 places, in the engine's order. */
+function roundedProbabilities(
+  probabilities: Readonly<Record<string, number>>,
+): Record<string, number> {
+  return Object.fromEntries(Object.entries(probabilities).map(([id, p]) => [id, round(p, 3)]));
+}
+
+/**
+ * The same projection for a live decision, from the response before it is stored. With
+ * `probabilities` (a policy open to agents) the primary answer also carries its distribution.
+ */
 export function agentViewOfResponse(
   response: DecideResponse,
   policy: Policy | undefined,
+  options: { readonly probabilities: boolean },
 ): AgentView {
   const matched = policy?.rules[response.rule];
   const primary = primaryView(response.answers, primaryQuestion(response.answers, matched));
-  return agentView({
+  const view = agentView({
     decisionId: response.decisionId,
     policy: response.policy,
     action: response.action,
@@ -399,6 +427,32 @@ export function agentViewOfResponse(
     error: response.error,
     truncated: response.truncated,
   });
+  const distribution = primary === undefined ? undefined : response.answers[primary.question];
+  if (!options.probabilities || view.primary === undefined || distribution === undefined) {
+    return view;
+  }
+  return {
+    ...view,
+    primary: { ...view.primary, probabilities: roundedProbabilities(distribution.probabilities) },
+  };
+}
+
+/** The classify result: the label's answer and distribution, or none of them when it failed open. */
+export function classifyView(response: DecideResponse): ClassifyView {
+  const label = response.answers[CLASSIFY_QUESTION_ID];
+  const answered = response.error === undefined ? label : undefined;
+  return {
+    decisionId: response.decisionId,
+    ...(answered === undefined
+      ? {}
+      : {
+          answer: answered.answer,
+          confidence: round(answered.confidence, 2),
+          probabilities: roundedProbabilities(answered.probabilities),
+        }),
+    failedOpen: response.error !== undefined,
+    truncated: response.truncated !== undefined,
+  };
 }
 
 const NOT_RECORDED = 'not recorded (before F6)';

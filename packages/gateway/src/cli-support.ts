@@ -98,7 +98,12 @@ const agentViewSchema = z.object({
   action: z.string(),
   enforced: z.boolean(),
   primary: z
-    .object({ question: z.string(), answer: z.string(), confidence: z.number() })
+    .object({
+      question: z.string(),
+      answer: z.string(),
+      confidence: z.number(),
+      probabilities: z.record(z.string(), z.number()).optional(),
+    })
     .optional(),
   failedOpen: z.boolean(),
   truncated: z.boolean(),
@@ -116,7 +121,20 @@ export function parseAgentDecision(body: unknown): AgentView | null {
     return null;
   }
   const { primary, action, ...rest } = parsed.data;
-  return { ...rest, action: action as Action, ...(primary === undefined ? {} : { primary }) };
+  if (primary === undefined) {
+    return { ...rest, action: action as Action };
+  }
+  const { question, answer, confidence, probabilities } = primary;
+  return {
+    ...rest,
+    action: action as Action,
+    primary: {
+      question,
+      answer,
+      confidence,
+      ...(probabilities === undefined ? {} : { probabilities }),
+    },
+  };
 }
 
 /**
