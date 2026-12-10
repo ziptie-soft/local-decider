@@ -6,7 +6,7 @@
  */
 import type { AgentClassifyRequest, ClassifyView } from './decision.ts';
 
-export const CLASSIFY_INVALID = 'invalid classify request';
+const CLASSIFY_INVALID = 'invalid classify request';
 export const CLASSIFY_UNREACHABLE = 'local-decider gateway unreachable or too slow';
 export const CLASSIFY_UNEXPECTED = 'unexpected gateway response';
 
