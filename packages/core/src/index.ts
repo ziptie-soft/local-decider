@@ -1,4 +1,17 @@
 export { turnKeyOfPane } from './turn-key.ts';
+export {
+  CLASSIFY_ERROR_CODES,
+  CLASSIFY_LIMITS,
+  CLASSIFY_POLICY_ID,
+  CLASSIFY_QUESTION_ID,
+  CLASSIFY_SCHEMA_ID,
+  classifyInput,
+  classifyPolicy,
+  classifyToolSchema,
+  parseClassifyRequest,
+  type ClassifyParse,
+  type ClassifyRequest,
+} from './adhoc.ts';
 export { deterministicBlock } from './block.ts';
 export { callFacts, FACT_GROUPS, FACTS_MAX_CHARS, SHIPPED_FACTS, type FactGroup } from './facts.ts';
 export { canonicalJson, sortKeysDeep } from './canonical.ts';
