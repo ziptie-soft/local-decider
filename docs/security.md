@@ -32,6 +32,29 @@ flowchart LR
   gateway.
 - **Trusted:** your `config.yaml`, policy files and env file, and the pinned engine environment.
 
+### Agent-facing surfaces
+
+Two boundaries matter for agents:
+
+- **HTTP.** Anything that can reach the gateway with its bearer token (or any local process, on a
+  loopback gateway without one) can already ask the model anything through `/v1/systemone`. So
+  `POST /v1/decide/:policy`, `/v1/classify` with harness `cli` and the rest of the inference routes
+  give such a caller nothing new.
+- **MCP.** An agent that reaches the gateway only through MCP (the stdio server, `POST /mcp` or a
+  plugin's injected server) sees only what the tools offer: the policies whose base and selected
+  variant are both `mcp: true`, and `classify` only when you turned on `mcp.classify`. Hook-enforced
+  policies are closed, so an agent cannot probe the checks that gate its own tool calls. `classify`
+  lets an agent ask the model a fixed-choice question of its own; it can approximate a closed
+  policy's question that way, but not its thresholds, overrides, facts, precedent or rules. See
+  [mcp.md](mcp.md#classify).
+
+On both, the text is redacted before the engine sees it, best effort as described below.
+`classify` refuses an option id that looks like a secret, and a question or criterion that is still
+too long once redacted. Classify
+failures are stored and returned as fixed codes (`timeout`, `engine_error`, `no_answer`), never
+engine error text, and invalid requests get fixed messages that do not repeat the values sent.
+`classify` bypasses the decision cache, so one call cannot read or seed another's answer.
+
 ## What it protects
 
 | Control | Detail |
@@ -162,7 +185,9 @@ configure, so pick one you trust: a non-loopback host sees decision state. The b
 by `tokenEnv` is sent only over `https` or to a loopback address, and is masked in error text.
 Engine HTTP clients refuse redirects, so a configured URL cannot bounce the state or token
 elsewhere. The gateway does not run anything for these engines: it starts no LM Studio, Ollama or
-llama-server process, and model ids from `/models` are used as data only.
+llama-server process, and model ids from `/models` are used as data only. The text, context and
+question of a `classify` call go to the default engine like any decision state, so with a remote
+default engine they leave your machine (redacted).
 
 Only the name of the token's environment variable is stored in `config.yaml`. Neither the Paseo
 form nor `local-decider engine configure` accepts the token value itself. Setup steps are in
