@@ -114,6 +114,30 @@ describe('serveMcpStdio close', () => {
     await served.close();
   });
 
+  it('leaves no closed session on a reused stdin', async () => {
+    const stdin = new PassThrough();
+    const counts = (): number[] =>
+      ['end', 'close', 'error'].map((name) => stdin.listenerCount(name));
+    const before = counts();
+    const first = await serve(true, stdin);
+    await first.served.close();
+    await first.served.close();
+    assert.equal(first.calls.count, 1);
+    const afterFirst = counts();
+    assert.deepEqual(afterFirst.slice(0, 2), before.slice(0, 2));
+    assert.ok((afterFirst[2] ?? 0) <= (before[2] ?? 0) + 1);
+    const second = await serve(true, stdin);
+    await second.served.close();
+    assert.equal(second.calls.count, 1);
+    assert.deepEqual(counts(), afterFirst);
+    assert.doesNotThrow(() => stdin.emit('error', new Error('late')));
+    stdin.end();
+    stdin.resume();
+    await tick();
+    assert.equal(first.calls.count, 1);
+    assert.equal(second.calls.count, 1);
+  });
+
   it('calls onClose at connect when stdin already ended', async () => {
     const stdin = new PassThrough();
     stdin.destroy();

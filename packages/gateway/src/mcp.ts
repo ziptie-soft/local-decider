@@ -376,14 +376,29 @@ export interface StdioOptions {
   readonly onClose?: () => void;
 }
 
-/** Calls `onClose` once when `stdin` ends, closes or errors, or the transport closes. */
+/** Swallows `stdin` errors after a session closed; one per stream, whatever the sessions. */
+function ignoreStdinError(): void {}
+
+/**
+ * Calls `onClose` once when `stdin` ends, closes or errors, or the transport closes. Once fired it
+ * detaches from `stdin` and drops `onClose`, so a reused stream keeps no closed session; a shared
+ * no-op error listener stays so a later stream error never goes unhandled.
+ */
 function watchStdioClose(stdin: Readable, transport: Transport, onClose: () => void): void {
-  let fired = false;
+  let pending: (() => void) | undefined = onClose;
   const fire = (): void => {
-    if (!fired) {
-      fired = true;
-      onClose();
+    const callback = pending;
+    if (callback === undefined) {
+      return;
     }
+    pending = undefined;
+    stdin.off('end', fire);
+    stdin.off('close', fire);
+    if (!stdin.listeners('error').includes(ignoreStdinError)) {
+      stdin.on('error', ignoreStdinError);
+    }
+    stdin.off('error', fire);
+    callback();
   };
   stdin.on('end', fire);
   stdin.on('close', fire);
