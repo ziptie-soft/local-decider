@@ -145,7 +145,7 @@ export const LLAMA_MODELS: readonly ModelDescriptor<'llama-vulkan'>[] = [
 
 export const LLAMA_MODEL_IDS = LLAMA_MODELS.map((model) => model.id) as [string, ...string[]];
 
-export const ggufDir = (paths: Paths): string => join(paths.data, 'models', 'gguf');
+export const ggufDir = (paths: Paths): string => join(paths.models, 'gguf');
 
 export function ggufPath(paths: Paths, id: string): string | undefined {
   const pinned = GGUF[id];
