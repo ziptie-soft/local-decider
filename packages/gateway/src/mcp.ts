@@ -20,6 +20,8 @@ import { z } from 'zod';
 
 import type { AgentDecision, Decider } from './decider.ts';
 import { agentViewOfResponse, classifyView, type AgentView, type ClassifyView } from './explain.ts';
+import type { McpModels } from './isolated-contract.ts';
+import { registerModelTools } from './mcp-models.ts';
 import { GATEWAY_VERSION } from './version.ts';
 
 /** One question a policy asks, without its criteria text, rules or thresholds. */
@@ -100,6 +102,8 @@ export interface McpBackend {
   listPolicies(): Promise<readonly McpPolicyInfo[]>;
   /** Classify one text; absent unless the user turned `mcp.classify` on, so no tool is offered. */
   readonly classify?: (request: ClassifyRequest, signal: AbortSignal) => Promise<ClassifyView>;
+  /** Isolated stdio sessions only: list and switch this session's model. */
+  readonly models?: McpModels | undefined;
 }
 
 /**
@@ -318,6 +322,7 @@ export function createMcpServer(backend: McpBackend): McpServer {
   if (backend.classify !== undefined) {
     registerClassify(server, backend.classify);
   }
+  if (backend.models !== undefined) registerModelTools(server, backend.models);
   return server;
 }
 
