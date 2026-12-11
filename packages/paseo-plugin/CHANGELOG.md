@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.6.1](https://github.com/ziptie-soft/local-decider/compare/paseo-plugin-v3.6.0...paseo-plugin-v3.6.1) (2026-12-11)
+
+
+### Bug Fixes
+
+* **gateway:** pace classify by measured engine speed instead of a fixed rate limit ([c53bee2](https://github.com/ziptie-soft/local-decider/commit/c53bee245ba23c3c83dbad181b302b32c1f4e5e4))
+
 ## [3.6.0](https://github.com/ziptie-soft/local-decider/compare/paseo-plugin-v3.5.0...paseo-plugin-v3.6.0) (2026-12-10)
 
 

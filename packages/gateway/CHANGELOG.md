@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.7.1](https://github.com/ziptie-soft/local-decider/compare/local-decider-v3.7.0...local-decider-v3.7.1) (2026-12-11)
+
+
+### Bug Fixes
+
+* **gateway:** pace classify by measured engine speed instead of a fixed rate limit ([c53bee2](https://github.com/ziptie-soft/local-decider/commit/c53bee245ba23c3c83dbad181b302b32c1f4e5e4))
+
 ## [3.7.0](https://github.com/ziptie-soft/local-decider/compare/local-decider-v3.6.0...local-decider-v3.7.0) (2026-12-10)
 
 
