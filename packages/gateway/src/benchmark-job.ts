@@ -476,6 +476,8 @@ export interface BenchmarkHost {
     options: { restore: boolean },
   ): Promise<{ ok: boolean; error: string | null }>;
   benchmarkInventory(): Promise<BenchmarkInventory>;
+  /** Throws a `BenchmarkError` when this host runs no benchmark job at all; checked first. */
+  checkBenchmarkJob?(): void;
   checkBenchmarkTarget(target: BenchSelection): Promise<void>;
   refreshStamps(keys: readonly string[], capMs: number): Promise<void>;
   stampFor(engine: string, model: string): RuntimeStamp | undefined;
@@ -705,6 +707,8 @@ export class BenchmarkRunner {
         `a benchmark is already running (${this.#job?.id ?? 'starting'})`,
       );
     }
+    // Before the inventory and the lease: a scoped request has no explicit target to check.
+    this.#host.checkBenchmarkJob?.();
     this.#starting = true;
     try {
       const inventory = await this.#host.benchmarkInventory();
