@@ -69,6 +69,7 @@ import {
 import { hostInfo } from './engines/host.ts';
 import { createEngine } from './engines/index.ts';
 import { ManagedEngine, type LifecycleOptions } from './engines/lazy.ts';
+import { GGUF } from './engines/llama/models.ts';
 import { effectiveLlamaBinary, LLAMA_INSTALL_URL } from './engines/llama/server.ts';
 import {
   allModels,
@@ -488,6 +489,39 @@ export interface EngineControlOptions {
   readonly benchmarkStore?: BenchmarkStore;
   /** Injected in tests: how long a preempting change waits for the benchmark to end. */
   readonly preemptCapMs?: number;
+  /**
+   * Admits or refuses each `select` (throws to refuse). Set, it also freezes the selection mode,
+   * policy selections, config reloads and benchmarks, and skips FastFlowLM validation.
+   */
+  readonly selectGuard?: SelectGuard;
+}
+
+/** What a guard needs to know about a selection before it is applied. */
+export interface SelectionFacts {
+  readonly catalog: ModelDescriptor | undefined;
+  readonly pinned: boolean;
+  readonly installed: boolean;
+  readonly engineAvailable: boolean;
+  readonly engineSupported: boolean;
+  readonly devices: readonly string[];
+  readonly attached: boolean;
+}
+
+export type SelectGuard = (next: EngineSelection, facts: SelectionFacts) => void;
+
+/** Whether every download of a catalogue model is pinned to a fixed revision. */
+function pinnedOf(catalog: ModelDescriptor | undefined): boolean {
+  if (catalog?.engine === 'strands-decider') {
+    const artifacts = catalog.artifacts ?? [];
+    return (
+      artifacts.length > 0 &&
+      artifacts.every((artifact) => catalog.revisions?.[artifact] !== undefined)
+    );
+  }
+  if (catalog?.engine === 'llama-vulkan') {
+    return GGUF[catalog.id] !== undefined;
+  }
+  return false;
 }
 
 function lifecycleFrom(config: GatewayConfig): LifecycleOptions {
@@ -608,6 +642,7 @@ export class EngineControl implements BenchmarkHost {
   /** Engines built for a benchmark: they never feed fallback accounting. */
   readonly #leasedEngines = new WeakSet<ManagedEngine>();
   readonly #preemptCapMs: number;
+  readonly #selectGuard: SelectGuard | undefined;
   #leaseGen = 0;
 
   constructor(options: EngineControlOptions) {
@@ -627,6 +662,7 @@ export class EngineControl implements BenchmarkHost {
       options.capabilities ?? ((strandsDecider) => probeHostCapabilities({ strandsDecider }));
     this.#fallbackNow = options.fallback?.now ?? Date.now;
     this.#preemptCapMs = options.preemptCapMs ?? PREEMPT_CAP_MS;
+    this.#selectGuard = options.selectGuard;
     this.#fallback = new FallbackPolicy(options.fallback);
     this.pathsEditable = options.pathsEditable ?? true;
     this.#tools = toolchain(config, paths, this.#env);
@@ -681,7 +717,7 @@ export class EngineControl implements BenchmarkHost {
     }
     this.#applyPolicyState(decider);
     void this.#queueLanes();
-    if (this.#tools.flm !== undefined) {
+    if (this.#tools.flm !== undefined && this.#selectGuard === undefined) {
       void this.#status.validate('fastflowlm');
     }
   }
@@ -859,6 +895,9 @@ export class EngineControl implements BenchmarkHost {
 
   /** Throws a 409 `<engine> <model>: <reason>` when the target cannot be benchmarked here. */
   async checkBenchmarkTarget(target: BenchSelection): Promise<void> {
+    if (this.#selectGuard !== undefined) {
+      throw new BenchmarkError(409, 'not available on an isolated gateway');
+    }
     const name = `${target.engine} ${target.model}`;
     if (!isSelectableEngine(target.engine)) {
       throw new BenchmarkError(409, `${name}: engine is not selectable`);
@@ -1034,6 +1073,7 @@ export class EngineControl implements BenchmarkHost {
     mode: SelectionModeName,
     requestedFamily?: string,
   ): Promise<SelectionModeName> {
+    this.#refuseUnderGuard();
     validateSelectionFamily(mode, requestedFamily);
     this.#requireSwitchable();
     return this.#preempting('superseded', async (ended) => {
@@ -1078,6 +1118,7 @@ export class EngineControl implements BenchmarkHost {
       model: request.model,
       device: engine === 'strands-decider' ? (request.device ?? current.device ?? 'auto') : null,
     };
+    if (this.#selectGuard !== undefined) this.#selectGuard(next, await this.candidate(next));
     await this.#checkSelectable(next);
     return this.#preempting('superseded', async (ended) => {
       const run = this.#pending.then(() => this.#apply(next, false));
@@ -1092,6 +1133,42 @@ export class EngineControl implements BenchmarkHost {
       this.#leaveAuto();
       return next;
     });
+  }
+
+  /** The facts a select guard judges `next` by; `installed` is strict, even for the current model. */
+  async candidate(next: EngineSelection): Promise<SelectionFacts> {
+    const catalog = catalogModel(next.model, next.engine);
+    const installed =
+      catalog !== undefined && (await this.#installed([catalog])).get(catalog.id) === true;
+    const engineInfo = this.#engines().find((e) => e['id'] === next.engine);
+    const devices = engineInfo?.['devices'];
+    return {
+      catalog,
+      pinned: pinnedOf(catalog),
+      installed,
+      engineAvailable: engineInfo?.['available'] === true,
+      engineSupported: engineInfo?.['supported'] === true,
+      devices: Array.isArray(devices)
+        ? devices.filter((device): device is string => typeof device === 'string')
+        : [],
+      attached: this.#attached(next.engine),
+    };
+  }
+
+  /** Whether `engine` talks to a server it does not run; engines without a known answer count. */
+  #attached(engine: EngineId): boolean {
+    if (engine === 'llama-vulkan') return this.#llamaAvailability().urlConfigured;
+    if (engine === 'strands-decider') {
+      const cfg = this.#engineConfigFor('strands-decider');
+      return cfg.type === 'strands-decider' && cfg.url !== undefined;
+    }
+    return true;
+  }
+
+  #refuseUnderGuard(): void {
+    if (this.#selectGuard !== undefined) {
+      throw new EngineSwitchError(403, 'not available on an isolated gateway');
+    }
   }
 
   // fallow-ignore-next-line unused-class-member -- called through the CONTROL_ROUTES table
@@ -1135,6 +1212,7 @@ export class EngineControl implements BenchmarkHost {
    * verdict from before the transition.
    */
   async setPolicySelection(id: string, selection: PolicySelection): Promise<PolicyChoice> {
+    this.#refuseUnderGuard();
     this.#guardBenchmark();
     return this.#enqueue(async () => {
       this.#guardBenchmark();
@@ -1298,6 +1376,7 @@ export class EngineControl implements BenchmarkHost {
 
   /** Re-read config.yaml after an outside edit and apply it. */
   async reloadConfig(): Promise<{ changed: boolean; notes: string[] }> {
+    this.#refuseUnderGuard();
     let changed: boolean;
     try {
       changed = this.#store.reload?.() ?? false;
