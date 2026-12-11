@@ -338,6 +338,8 @@ function engineControlSeams(seams: IsolatedSeams): Partial<EngineControlOptions>
     ...(seams.create === undefined ? {} : { create: seams.create }),
     ...(seams.installed === undefined ? {} : { installed: seams.installed }),
     ...(seams.capabilities === undefined ? {} : { capabilities: seams.capabilities }),
+    // The controller's own fit check must see the same memory as the isolated budget.
+    ...(seams.totalBytes === undefined ? {} : { totalMemory: seams.totalBytes }),
   };
 }
 
