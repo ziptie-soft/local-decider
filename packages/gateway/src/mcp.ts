@@ -16,6 +16,7 @@ import {
   type Policy,
 } from '@ziptie-soft/local-decider-core';
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import type { Readable, Writable } from 'node:stream';
 import { z } from 'zod';
 
 import type { AgentDecision, Decider } from './decider.ts';
@@ -368,6 +369,118 @@ export async function handleMcpHttp(
   await transport.handleRequest(req, res, body);
 }
 
-export async function serveMcpStdio(backend: McpBackend): Promise<void> {
-  await connectMcpServer(backend, new StdioServerTransport());
+export interface StdioOptions {
+  readonly stdin?: Readable;
+  readonly stdout?: Writable;
+  /** Called at most once when the client goes away. */
+  readonly onClose?: () => void;
+}
+
+/** Calls `onClose` once when `stdin` ends, closes or errors, or the transport closes. */
+function watchStdioClose(stdin: Readable, transport: Transport, onClose: () => void): void {
+  let fired = false;
+  const fire = (): void => {
+    if (!fired) {
+      fired = true;
+      onClose();
+    }
+  };
+  stdin.on('end', fire);
+  stdin.on('close', fire);
+  stdin.on('error', fire);
+  const previous = transport.onclose;
+  // The SDK's transports take one close handler, set by connect; wrap it.
+  const onclose: Transport['onclose'] = () => {
+    previous?.();
+    fire();
+  };
+  Object.assign(transport, { onclose });
+  if (stdin.readableEnded || stdin.destroyed) {
+    fire();
+  }
+}
+
+/** Serve MCP on stdio; connects first, then watches for the client going away. */
+export async function serveMcpStdio(
+  backend: McpBackend,
+  options: StdioOptions = {},
+): Promise<{ close(): Promise<void> }> {
+  const stdin = options.stdin ?? process.stdin;
+  const transport = new StdioServerTransport(stdin, options.stdout ?? process.stdout);
+  const server = await connectMcpServer(backend, transport);
+  if (options.onClose !== undefined) {
+    watchStdioClose(stdin, transport, options.onClose);
+  }
+  return { close: () => server.close() };
+}
+
+const NOT_STARTED = 'the isolated session did not start';
+
+function gatedModels(ready: () => Promise<McpBackend>): McpModels {
+  const models = async (): Promise<McpModels> => {
+    const found = (await ready()).models;
+    if (found === undefined) {
+      throw new Error(NOT_STARTED);
+    }
+    return found;
+  };
+  return {
+    list: async () => (await models()).list(),
+    select: async (request, signal) => (await models()).select(request, signal),
+  };
+}
+
+/**
+ * A backend whose tools are known before `started` settles, so `tools/list` answers at once; each
+ * call waits for the started backend. A failed start gives a fixed error with no detail.
+ */
+export function gatedBackend(
+  started: Promise<McpBackend>,
+  shape: { readonly classify: boolean; readonly models: boolean },
+): McpBackend {
+  started.catch(() => undefined);
+  const ready = async (): Promise<McpBackend> => {
+    try {
+      return await started;
+    } catch {
+      throw new Error(NOT_STARTED);
+    }
+  };
+  const classify = async (request: ClassifyRequest, signal: AbortSignal): Promise<ClassifyView> => {
+    const found = (await ready()).classify;
+    if (found === undefined) {
+      throw new Error(NOT_STARTED);
+    }
+    return found(request, signal);
+  };
+  return {
+    decide: async (policy, request, signal) => (await ready()).decide(policy, request, signal),
+    listPolicies: async () => (await ready()).listPolicies(),
+    ...(shape.classify ? { classify } : {}),
+    ...(shape.models ? { models: gatedModels(ready) } : {}),
+  };
+}
+
+/** `backend` with `signal` joined to every call's own signal, so stopping aborts its work. */
+export function abortableBackend(backend: McpBackend, signal: AbortSignal): McpBackend {
+  const join = (call: AbortSignal): AbortSignal => AbortSignal.any([call, signal]);
+  const { classify, models } = backend;
+  return {
+    decide: async (policy, request, call) => backend.decide(policy, request, join(call)),
+    listPolicies: async () => backend.listPolicies(),
+    ...(classify === undefined
+      ? {}
+      : {
+          classify: async (request: ClassifyRequest, call: AbortSignal) =>
+            classify(request, join(call)),
+        }),
+    ...(models === undefined
+      ? {}
+      : {
+          models: {
+            list: async () => models.list(),
+            select: async (request, call) => models.select(request, join(call)),
+          },
+        }),
+  };
 }
