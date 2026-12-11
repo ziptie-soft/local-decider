@@ -16,7 +16,7 @@ function jsonText(value: unknown): { content: { type: 'text'; text: string }[] }
 }
 
 /** The text an agent sees for a failed switch: a refusal's fixed message, else a generic one. */
-export function switchErrorMessage(error: unknown): string {
+function switchErrorMessage(error: unknown): string {
   return error instanceof IsolatedRefusal ? error.message : GENERIC_SWITCH_ERROR;
 }
 

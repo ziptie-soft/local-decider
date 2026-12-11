@@ -31,7 +31,7 @@ function isIsolatedEngine(engine: unknown): engine is IsolatedEngine {
 }
 
 /** Memory a catalogue model may need on any device, in GB; null when its size is unknown. */
-export function modelNeedGb(model: ModelDescriptor): number | null {
+function modelNeedGb(model: ModelDescriptor): number | null {
   return model.memoryGb === null ? null : Math.max(model.memoryGb, model.gpuMemoryGb ?? 0);
 }
 
