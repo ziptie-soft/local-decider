@@ -2,6 +2,7 @@ import type { ChildProcess } from 'node:child_process';
 
 const children = new Set<ChildProcess>();
 let installed = false;
+let sealed = false;
 
 /** Signals the child's process group (it is a group leader) so grandchildren go too. */
 export function killChild(child: ChildProcess, signal: NodeJS.Signals): void {
@@ -16,14 +17,20 @@ export function killChild(child: ChildProcess, signal: NodeJS.Signals): void {
   }
 }
 
-function killAll(signal: NodeJS.Signals): void {
+/** Signals every tracked child's process group. */
+export function reapChildren(signal: NodeJS.Signals): void {
   for (const child of children) {
     killChild(child, signal);
   }
 }
 
+/** From now on a newly tracked child is killed at once instead of tracked: the owner is ending. */
+export function sealChildren(): void {
+  sealed = true;
+}
+
 function onSignal(signal: NodeJS.Signals): void {
-  killAll('SIGTERM');
+  reapChildren('SIGTERM');
   // Only ours is listening: restore the default so the process still ends.
   if (process.listenerCount(signal) === 1) {
     process.removeListener(signal, onSignal);
@@ -36,7 +43,7 @@ function install(): void {
     return;
   }
   installed = true;
-  process.on('exit', () => killAll('SIGTERM'));
+  process.on('exit', () => reapChildren('SIGTERM'));
   process.on('SIGINT', onSignal);
   process.on('SIGTERM', onSignal);
   // A closed terminal: the engines no longer share its group, so reap them here.
@@ -45,6 +52,10 @@ function install(): void {
 
 /** Tracks a supervised child until it exits; one set of process handlers serves every engine. */
 export function trackChild(child: ChildProcess): void {
+  if (sealed) {
+    killChild(child, 'SIGKILL');
+    return;
+  }
   install();
   children.add(child);
   child.once('exit', () => children.delete(child));
