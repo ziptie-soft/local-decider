@@ -327,7 +327,10 @@ never reach the session.
   install`, or `engine use` on the shared gateway). A GGUF must match its pinned SHA-256 record. A
   Strands model needs a pinned revision and a non-empty Hugging Face snapshot at it. Strands
   snapshots are checked for presence, not hash-verified: an incomplete snapshot fails the load,
-  and decisions fail open.
+  and decisions fail open. Only the model's own snapshot is pinned: the upstream loader can still
+  resolve a dependency (such as a base model) through the cache's default revision, and if the
+  pinned snapshot disappears between admission and launch, the server loads the model by its repo
+  ID from whatever the cache holds.
 - **One model at a time**, loaded on the first decision and unloaded after the shared
   `idleUnloadMinutes`, at most 5 idle minutes. The engine options from `config.yaml`
   (the `engine` block and `engines.<id>`, such as the llama binary or Vulkan device) carry over,

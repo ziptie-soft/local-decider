@@ -35,7 +35,12 @@ import { isolatedBudgetBytes, isolatedModels, isolatedRefusal } from './isolated
 import { catalogModel } from './models.ts';
 import type { Paths } from './paths.ts';
 import { loadPolicies, policyDirs } from './policies.ts';
-import { ensurePrivatePaths, ensureStrictPrivateDirectory, PRIVATE_MODE } from './private-paths.ts';
+import {
+  ensurePrivatePaths,
+  ensureStrictPrivateDirectory,
+  PRIVATE_MODE,
+  withOwnerAccess,
+} from './private-paths.ts';
 import { startEmbedded, type Embedded } from './runtime.ts';
 
 export interface IsolatedFlags {
@@ -222,7 +227,7 @@ export function openStateDir(shared: Paths, env: NodeJS.ProcessEnv): StateDir {
   ];
   for (const parent of parents) {
     try {
-      return createStateDir(parent);
+      return withOwnerAccess(() => createStateDir(parent));
     } catch {
       // Try the next parent.
     }
@@ -366,7 +371,7 @@ export async function startIsolatedEmbedded(
   owner.signal.throwIfAborted();
 
   const paths = isolatedPaths(shared, state.path);
-  ensurePrivatePaths(paths);
+  withOwnerAccess(() => ensurePrivatePaths(paths));
   const config = isolatedConfig(seed, initial, flags);
   const budget = isolatedBudgetBytes(seed, seams.totalBytes ?? totalmem());
   const guard: SelectGuard = (next, facts) => {

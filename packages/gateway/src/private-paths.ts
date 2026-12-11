@@ -32,6 +32,33 @@ function ensurePrivateDirectory(dir: string): void {
   }
 }
 
+function trySetUmask(mask: number): number | undefined {
+  try {
+    return process.umask(mask);
+  } catch {
+    return undefined; // A worker thread cannot set it.
+  }
+}
+
+/**
+ * Run the synchronous `create` with the owner bits cleared from the umask, so directories it
+ * creates keep owner access (a umask of 0777 would leave them mode 0000 and unusable); group and
+ * other bits stay masked. The umask is restored before returning.
+ */
+export function withOwnerAccess<T>(create: () => T): T {
+  // Set a safe mask first: reading the umask alone is deprecated.
+  const previous = trySetUmask(0o077);
+  if (previous === undefined) {
+    return create();
+  }
+  try {
+    process.umask(previous & 0o077);
+    return create();
+  } finally {
+    process.umask(previous);
+  }
+}
+
 /**
  * Create `dir` (and its parents) and check it without repairing it: `dir` itself may not be a
  * symlink, and a directory that is not ours or is group- or world-writable is refused.
