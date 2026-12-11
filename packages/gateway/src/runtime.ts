@@ -82,6 +82,68 @@ export async function startGateway(options: StartOptions): Promise<Gateway> {
   return exposeGateway(state, listeners);
 }
 
+export interface EmbeddedOptions {
+  readonly config: GatewayConfig;
+  readonly paths: Paths;
+  readonly engineControl: EngineControl;
+  readonly policies: ReadonlyMap<string, LoadedPolicy>;
+  readonly logStore?: LogStore;
+  /** Awaited after bind and before the engine starts; a rejection aborts the start. */
+  readonly admit?: (control: EngineControl) => Promise<void>;
+}
+
+/** The gateway core run in-process: no listener, socket, tokens or stats. */
+export interface Embedded {
+  readonly decider: Decider;
+  readonly engineControl: EngineControl;
+  /** Write queued log records now (the synchronous exit hook). */
+  flushLog(): void;
+  /** Stops the engines and closes the log; every call shares one promise. */
+  close(): Promise<void>;
+}
+
+/**
+ * Bind the decider to the engine control, let `admit` refuse the start, then start the engine in
+ * the background. Nothing listens: callers reach the core through `decider` and `engineControl`.
+ */
+export async function startEmbedded(options: EmbeddedOptions): Promise<Embedded> {
+  const { config, paths, engineControl, policies, admit } = options;
+  const log = options.logStore ?? openLogStore(paths);
+  const decider = new Decider({
+    engine: engineControl.engine,
+    policies,
+    log,
+    decisionTimeoutMs: config.decisionTimeoutMs,
+  });
+  decider.rebuildPrecedent();
+  engineControl.bind(decider);
+  if (admit !== undefined) {
+    try {
+      await admit(engineControl);
+    } catch (error) {
+      await engineControl.idle();
+      log.close();
+      throw error;
+    }
+  }
+  startEngine(engineControl.engine, engineControl);
+  let closing: Promise<void> | undefined;
+  return {
+    decider,
+    engineControl,
+    flushLog: () => log.flush(),
+    close: () =>
+      (closing ??= (async () => {
+        try {
+          await engineControl.idle();
+          await decider.stopAll();
+        } finally {
+          log.close();
+        }
+      })()),
+  };
+}
+
 interface GatewayState {
   readonly config: GatewayConfig;
   readonly paths: Paths;
