@@ -24,6 +24,7 @@ export function tempPaths(): Paths {
     venvs: join(data, 'venvs'),
     engines: join(data, 'engines'),
     run: join(data, 'run'),
+    models: join(data, 'models'),
   };
 }
 

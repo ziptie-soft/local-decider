@@ -10,6 +10,8 @@ export interface Paths {
   /** Non-Python engines (FastFlowLM portable builds). */
   readonly engines: string;
   readonly run: string;
+  /** Model files the gateway downloads (GGUF). */
+  readonly models: string;
 }
 
 export function resolvePaths(env: NodeJS.ProcessEnv = process.env): Paths {
@@ -27,5 +29,6 @@ export function resolvePaths(env: NodeJS.ProcessEnv = process.env): Paths {
     venvs: join(data, 'venvs'),
     engines: join(data, 'engines'),
     run: join(data, 'run'),
+    models: join(data, 'models'),
   };
 }
