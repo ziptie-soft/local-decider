@@ -6,6 +6,9 @@ your machine and answers routine coding-agent questions (permission prompts, com
 routing, turn outcomes) for Paseo, Claude Code and Codex. It listens on `127.0.0.1:8765` and
 also serves an MCP server (`local-decider mcp`, or `POST /mcp`); see
 [docs/mcp.md](https://github.com/ziptie-soft/local-decider/blob/master/docs/mcp.md).
+`local-decider mcp --isolated` gives one agent session its own local model, which it can switch
+without touching the shared gateway; see
+[isolated mode](https://github.com/ziptie-soft/local-decider/blob/master/docs/mcp.md#isolated-mode).
 
 ```sh
 npm install --global @ziptie-soft/local-decider

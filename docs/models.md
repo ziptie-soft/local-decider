@@ -321,3 +321,10 @@ when the policy falls below the per-class floors in `policies/fixtures/gate.json
 passes can then be tried as that decision's own model, in `shadow`. The recorded fixtures and
 `mise run eval:record` are not affected by an own model: state building, redaction, truncation, the
 criteria and the questions are the same on every lane.
+
+**Another model for one agent.** To give a single agent session a different model without
+changing the shared gateway or `config.yaml`, configure that agent's MCP server as
+`local-decider mcp --isolated --model <id>`. The session runs its own installed `strands-decider`
+or `llama-vulkan` model in-process, which the agent can switch with the `models` and `select_model`
+tools; hooks and every other harness keep using the shared gateway. See
+[mcp.md](mcp.md#isolated-mode).
