@@ -70,6 +70,40 @@ describe('isolatedBudgetBytes', () => {
     assert.equal(isolatedBudgetBytes(seed, T), 0.8 * T - 0.4 * T - 8e9);
   });
 
+  it('reserves 40 % for a policy selection on an attached local engine', () => {
+    const seed = parseConfig({
+      selection: { engine: 'strands-decider', model: TWOB },
+      engines: { 'llama-vulkan': { url: 'http://127.0.0.1:9000' } },
+      policies: { routing: { selection: { engine: 'llama-vulkan', model: 'd3-flash-q4_k_m' } } },
+    });
+    assert.equal(isolatedBudgetBytes(seed, T), 0.8 * T - 8e9 - 0.4 * T);
+  });
+
+  it('reserves the attached engine block that a saved selection cannot switch away from', () => {
+    const seed = parseConfig({
+      engine: { type: 'strands-decider', model: TWOB, url: 'http://127.0.0.1:9000' },
+      selection: { mode: 'manual', engine: 'llama-vulkan', model: 'd3-mini-q8_0' },
+      policies: { routing: { selection: { engine: 'llama-vulkan', model: 'd3-flash-q4_k_m' } } },
+    });
+    assert.equal(isolatedBudgetBytes(seed, T), 0.8 * T - 0.4 * T - 8e9);
+  });
+
+  it('reserves the engine block when the saved model is not one the engine knows', () => {
+    const seed = parseConfig({
+      engine: { type: 'llama-vulkan', model: 'd3-mini-q8_0' },
+      selection: { mode: 'manual', engine: 'strands-decider', model: 'someone/unknown' },
+    });
+    assert.equal(isolatedBudgetBytes(seed, T), Math.min(0.4 * T, 0.8 * T - 6.5e9));
+  });
+
+  it('reserves nothing for a remote seed, even with automatic selection saved', () => {
+    const seed = parseConfig({
+      engine: { type: 'systemone-remote', url: 'https://example.invalid' },
+      selection: { mode: 'auto' },
+    });
+    assert.equal(isolatedBudgetBytes(seed, T), 0.4 * T);
+  });
+
   it('subtracts the seed and every policy selection', () => {
     const seed = parseConfig({
       selection: { engine: 'llama-vulkan', model: 'd3-mini-q8_0' },

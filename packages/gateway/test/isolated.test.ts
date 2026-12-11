@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {
+import fs, {
   chmodSync,
   existsSync,
   mkdirSync,
@@ -8,11 +8,13 @@ import {
   readFileSync,
   renameSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { describe, it } from 'node:test';
+import { basename, join } from 'node:path';
+import { describe, it, mock } from 'node:test';
 
 import { UsageError } from '../src/cli-support.ts';
 import { ConfigFile } from '../src/config-file.ts';
@@ -64,8 +66,10 @@ function testOwner(): TestOwner {
 /** A fake engine that loads only when started and answers with its model's name. */
 class ModelEngine extends FakeEngine {
   started = 0;
+  readonly built: EngineConfig;
   constructor(config: EngineConfig) {
     super({ allow: 0.97, ask: 0.02, deny: 0.01 });
+    this.built = config;
     this.id = config.type;
     this.model = config.model;
     this.state = 'stopped';
@@ -165,6 +169,66 @@ describe('openStateDir', () => {
     assert.notEqual(a.path, b.path);
     assert.equal(statSync(a.path).mode & 0o777, 0o700);
   });
+
+  it('makes the directory 0700 under a umask that masks the owner', () => {
+    const shared = tempPaths();
+    removeStateDir(openStateDir(shared, {})); // the parent exists before the umask changes
+    const previous = process.umask(0o777);
+    let state: ReturnType<typeof openStateDir>;
+    try {
+      state = openStateDir(shared, {});
+    } finally {
+      process.umask(previous);
+    }
+    assert.equal(join(state.path, '..'), join(shared.data, 'isolated'));
+    assert.equal(statSync(state.path).mode & 0o777, 0o700);
+  });
+
+  it('removes a directory it created but could not identify', () => {
+    const shared = tempPaths();
+    const runtime = mkdtempSync(join(tmpdir(), 'ld-xdg-'));
+    const real = fs.openSync;
+    // mkdtemp succeeds; opening the new directory to identify it fails.
+    const opened = mock.method(fs, 'openSync', (...args: Parameters<typeof fs.openSync>) => {
+      if (basename(String(args[0])).startsWith('isolated-')) throw new Error('EIO');
+      return real(...args);
+    });
+    syncBuiltinESMExports();
+    try {
+      assert.throws(() => openStateDir(shared, { XDG_RUNTIME_DIR: runtime }), {
+        message: 'isolated mode needs a private state directory; none could be created',
+      });
+    } finally {
+      opened.mock.restore();
+      syncBuiltinESMExports();
+    }
+    assert.deepEqual(instances(join(runtime, 'local-decider')), []);
+    assert.deepEqual(instances(join(shared.data, 'isolated')), []);
+  });
+
+  it('refuses a symlinked parent and falls back', () => {
+    const shared = tempPaths();
+    const runtime = mkdtempSync(join(tmpdir(), 'ld-xdg-'));
+    const target = mkdtempSync(join(tmpdir(), 'ld-target-'));
+    symlinkSync(target, join(runtime, 'local-decider'));
+    const state = openStateDir(shared, { XDG_RUNTIME_DIR: runtime });
+    assert.equal(join(state.path, '..'), join(shared.data, 'isolated'));
+    assert.deepEqual(instances(target), []);
+  });
+
+  it('refuses a group- or world-writable parent without repairing it', () => {
+    for (const mode of [0o770, 0o707]) {
+      const shared = tempPaths();
+      const runtime = mkdtempSync(join(tmpdir(), 'ld-xdg-'));
+      const parent = join(runtime, 'local-decider');
+      mkdirSync(parent);
+      chmodSync(parent, mode);
+      const state = openStateDir(shared, { XDG_RUNTIME_DIR: runtime });
+      assert.equal(join(state.path, '..'), join(shared.data, 'isolated'));
+      assert.equal(statSync(parent).mode & 0o777, mode);
+      assert.deepEqual(instances(parent), []);
+    }
+  });
 });
 
 describe('removeStateDir', () => {
@@ -235,6 +299,31 @@ describe('scrubEnvironment', () => {
       TRANSFORMERS_OFFLINE: '1',
     });
   });
+
+  it('drops secret-shaped names and llama-server settings that allowed prefixes let through', () => {
+    const env: NodeJS.ProcessEnv = {
+      NVIDIA_API_KEY: 'k',
+      LLAMA_API_KEY: 'k',
+      HF_API_TOKEN: 't',
+      HF_HUB_PASSWORD: 'p',
+      CUDA_SECRET: 's',
+      ROCM_Credentials: 'c',
+      PYTHONKEYRING: 'k',
+      LLAMA_ARG_MODEL: '/elsewhere.gguf',
+      LLAMA_ARG_HOST: '0.0.0.0',
+      LLAMA_CACHE: '/cache',
+      CUDA_VISIBLE_DEVICES: '0',
+      HF_HUB_CACHE: '/hf/hub',
+    };
+    scrubEnvironment(env, parseConfig({}));
+    assert.deepEqual(env, {
+      LLAMA_CACHE: '/cache',
+      CUDA_VISIBLE_DEVICES: '0',
+      HF_HUB_CACHE: '/hf/hub',
+      HF_HUB_OFFLINE: '1',
+      TRANSFORMERS_OFFLINE: '1',
+    });
+  });
 });
 
 describe('isolatedConfig', () => {
@@ -274,9 +363,44 @@ describe('isolatedConfig', () => {
     assert.equal(config.engine.type, 'llama-vulkan');
     assert.equal(config.engine.type === 'llama-vulkan' && config.engine.binary, '/opt/ls');
     assert.equal('url' in config.engine, false);
-    assert.deepEqual(Object.keys(config.engines ?? {}), ['llama-vulkan']);
+    // strands-decider's options are the seed's top-level block; openai-compatible is dropped.
+    assert.deepEqual(Object.keys(config.engines ?? {}).toSorted(), [
+      'llama-vulkan',
+      'strands-decider',
+    ]);
     assert.equal('url' in (config.engines?.['llama-vulkan'] ?? {}), false);
     assert.equal(config.mcp.classify, true);
+  });
+
+  it('keeps the seed engine block as its engine options when starting on the other engine', () => {
+    const llamaSeed = parseConfig({
+      engine: {
+        type: 'llama-vulkan',
+        model: 'd3-nano-q8_0',
+        binary: '/opt/ls',
+        vulkanDevice: 'Vulkan1',
+        url: 'http://127.0.0.1:9',
+      },
+      engines: { 'llama-vulkan': { binary: '/opt/ignored' } },
+    });
+    const toStrands: IsolatedFlags = { model: TWOB, classify: false };
+    const strands = isolatedConfig(llamaSeed, initialSelection(llamaSeed, toStrands), toStrands);
+    assert.equal(strands.engine.type, 'strands-decider');
+    // The shared gateway builds llama-vulkan from the top-level block, ahead of engines.<id>.
+    const options = strands.engines?.['llama-vulkan'];
+    assert.ok(options !== undefined);
+    assert.equal(options.binary, '/opt/ls');
+    assert.equal(options.vulkanDevice, 'Vulkan1');
+    assert.equal('url' in options, false);
+
+    const strandsSeed = parseConfig({
+      engine: { type: 'strands-decider', model: TWOB, maxBatch: 3, extraArgs: ['--no-warmup'] },
+    });
+    const toLlama: IsolatedFlags = { model: 'd3-nano-q8_0', classify: false };
+    const llama = isolatedConfig(strandsSeed, initialSelection(strandsSeed, toLlama), toLlama);
+    assert.equal(llama.engine.type, 'llama-vulkan');
+    assert.equal(llama.engines?.['strands-decider']?.maxBatch, 3);
+    assert.deepEqual(llama.engines?.['strands-decider']?.extraArgs, ['--no-warmup']);
   });
 
   it('drops policy selections, caps the idle unload and stays a valid config', () => {
@@ -360,6 +484,16 @@ describe('initialSelection', () => {
     );
   });
 
+  it('refuses a device for a model found in the llama-vulkan catalogue', () => {
+    assert.throws(
+      () =>
+        initialSelection(manualLlama, { model: 'd3-nano-q8_0', device: 'cpu', classify: false }),
+      (error: unknown) =>
+        error instanceof UsageError &&
+        error.message === '--device is not supported with llama-vulkan',
+    );
+  });
+
   it('runs strands on auto when no device is given', () => {
     assert.equal(initialSelection(manualLlama, { model: TWOB, classify: false }).device, 'auto');
     const manual = parseConfig({
@@ -429,6 +563,79 @@ describe('startIsolatedEmbedded', () => {
     await owner.run();
     assert.deepEqual(instances(join(runtime, 'local-decider')), []);
     assert.equal(trackedChildCount(), 0);
+  });
+
+  it(
+    'starts on the other engine and switches back with the seed engine block options',
+    { skip: !(process.platform === 'linux' && process.arch === 'x64') },
+    async () => {
+      const { shared, engines, seams } = rig();
+      // The only llama-server: the seed's top-level engine block names it; PATH has none.
+      const binary = join(shared.data, 'opt', 'llama-server');
+      mkdirSync(join(shared.data, 'opt'), { recursive: true });
+      writeFileSync(binary, '#!/bin/sh\n', { mode: 0o755 });
+      const seed = parseConfig({
+        engine: { type: 'llama-vulkan', model: 'd3-nano-q8_0', binary, vulkanDevice: 'Vulkan1' },
+      });
+      const owner = testOwner();
+      const flags: IsolatedFlags = { model: TWOB, classify: false };
+      const session = await startIsolatedEmbedded(shared, seed, flags, owner, seams);
+      try {
+        const signal = new AbortController().signal;
+        const { models } = await session.models.list();
+        assert.ok(models.some((entry) => entry.model === 'd3-nano-q8_0'));
+        await session.models.select({ engine: 'llama-vulkan', model: 'd3-nano-q8_0' }, signal);
+        const built = engines.at(-1)?.built;
+        assert.equal(built?.type, 'llama-vulkan');
+        assert.equal(built.type === 'llama-vulkan' && built.binary, binary);
+        assert.equal(built.type === 'llama-vulkan' && built.vulkanDevice, 'Vulkan1');
+      } finally {
+        await owner.run();
+      }
+    },
+  );
+
+  it('refuses a model id no catalogue has before creating anything', async () => {
+    for (const engine of ['llama-vulkan', 'strands-decider'] as const) {
+      const { shared, runtime, engines, seams } = rig();
+      const owner = testOwner();
+      const flags: IsolatedFlags = { engine, model: 'd3-missing', classify: false };
+      await assert.rejects(
+        startIsolatedEmbedded(shared, parseConfig({}), flags, owner, seams),
+        (error: unknown) =>
+          error instanceof IsolatedRefusal && error.message === `unknown ${engine} model`,
+      );
+      await owner.run();
+      assert.equal(existsSync(join(runtime, 'local-decider')), false);
+      assert.equal(engines.length, 0);
+    }
+  });
+
+  it('starts nothing when stopping begins while the initial model is checked', async () => {
+    const { shared, runtime, engines, seams } = rig();
+    const owner = testOwner();
+    const checking = Promise.withResolvers<void>();
+    const released = Promise.withResolvers<void>();
+    const installed = seams.installed;
+    assert.ok(installed !== undefined);
+    const started = startIsolatedEmbedded(shared, parseConfig({}), NO_FLAGS, owner, {
+      ...seams,
+      installed: async (ids) => {
+        checking.resolve();
+        await released.promise;
+        return installed(ids);
+      },
+    });
+    await checking.promise;
+    owner.abort();
+    released.resolve();
+    await assert.rejects(started, { name: 'AbortError' });
+    assert.equal(
+      engines.reduce((sum, engine) => sum + engine.started, 0),
+      0,
+    );
+    await owner.run();
+    assert.deepEqual(instances(join(runtime, 'local-decider')), []);
   });
 
   it('rejects with an AbortError and leaves nothing when the owner is already stopping', async () => {

@@ -309,7 +309,9 @@ Without `--model`, the session starts with the shared gateway's default model, w
 manual `strands-decider` or `llama-vulkan` selection. Otherwise (automatic selection, another
 engine) it exits with `the shared default model cannot run in isolated mode; pass --engine and
 --model`. Usage errors exit 2 and other startup failures 1, with one line on stderr; stdout
-carries only MCP frames.
+carries only MCP frames. A starting model that is refused exits 1 with the `select_model` error
+text, such as `unknown llama-vulkan model` for an id the catalogue lacks or `not downloaded or
+not verified`; if the client has already closed stdin by then, the session stops cleanly with 0.
 
 The session offers `policies`, `decide`, `models` and `select_model`, plus `classify` when
 `mcp.classify` or `--classify` is on. Every policy answers with the session's one model: per-policy
@@ -328,7 +330,8 @@ never reach the session.
   and decisions fail open.
 - **One model at a time**, loaded on the first decision and unloaded after the shared
   `idleUnloadMinutes`, at most 5 idle minutes. The engine options from `config.yaml`
-  (`engines.<id>`, such as the llama binary or Vulkan device) carry over.
+  (the `engine` block and `engines.<id>`, such as the llama binary or Vulkan device) carry over,
+  for whichever engine the session switches to, without a server `url` or `tokenEnv`.
 
 ### Memory
 
@@ -343,11 +346,12 @@ Other isolated sessions are not counted.
 
 Nothing outside a private state directory, created with mode 0700 as
 `$XDG_RUNTIME_DIR/local-decider/isolated-XXXXXX` when `XDG_RUNTIME_DIR` is an absolute path, else
-`~/.local/share/local-decider/isolated/isolated-XXXXXX` (under `LOCAL_DECIDER_HOME` when set). If
-neither can be created, the session exits 1 with `isolated mode needs a private state directory;
-none could be created`. The session's config, decision log and engine logs live there, so its
-decisions never reach the shared decision log or `local-decider stats`. The directory is removed
-on a clean stop (see [Stopping](#stopping)).
+`~/.local/share/local-decider/isolated/isolated-XXXXXX` (under `LOCAL_DECIDER_HOME` when set). A
+parent `local-decider` or `isolated` directory that is a symlink, is not yours, or is group- or
+world-writable is not used. If neither can be created, the session exits 1 with `isolated mode
+needs a private state directory; none could be created`. The session's config, decision log and
+engine logs live there, so its decisions never reach the shared decision log or `local-decider
+stats`. The directory is removed on a clean stop (see [Stopping](#stopping)).
 
 Shared settings, policies, venvs, engines and models (`~/.local/share/local-decider/models/gguf`)
 are read only; the session installs and downloads nothing. A legacy `state.json` is not migrated.
@@ -360,7 +364,9 @@ At startup the MCP process reduces its own environment, which its engine inherit
   variables) and `MISE_DATA_DIR` are kept;
 - `LOCAL_DECIDER_TOKEN`, `LM_API_TOKEN`, every `tokenEnv` named in `config.yaml`, `HF_TOKEN`,
   `HUGGING_FACE_HUB_TOKEN` and the proxy variables (`HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`,
-  `NO_PROXY` and their lowercase forms) are removed;
+  `NO_PROXY` and their lowercase forms) are removed, as is any kept name containing `TOKEN`,
+  `KEY`, `SECRET`, `PASSWORD` or `CREDENTIAL` (such as `NVIDIA_API_KEY`), and llama-server's
+  `LLAMA_ARG_*` settings;
 - `HF_HUB_OFFLINE=1` and `TRANSFORMERS_OFFLINE=1` are set, so Strands loads only what is already
   in the Hugging Face cache (`HF_HOME` and `HF_HUB_CACHE` are kept) and never downloads.
 

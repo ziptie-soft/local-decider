@@ -11,7 +11,7 @@ import { after, describe, it } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 
-import { llamaModelRefusal, parseIsolatedMcpArgs } from '../src/cli-isolated.ts';
+import { parseIsolatedMcpArgs } from '../src/cli-isolated.ts';
 import { UsageError } from '../src/cli-support.ts';
 import { GGUF, ggufPath } from '../src/engines/llama/models.ts';
 import { writeRecord } from '../src/engines/llama/verified.ts';
@@ -90,14 +90,20 @@ describe('parseIsolatedMcpArgs', () => {
     assert.match(refusal(['--isolated', 'extra']), /Unexpected argument 'extra'/);
   });
 
-  it('refuses a llama-vulkan model the catalogue lacks, never echoing a non-id', () => {
+  it('refuses a device for a model the llama-vulkan catalogue has, without --engine', () => {
     assert.equal(
-      refusal(['--isolated', '--engine', 'llama-vulkan', '--model', 'd3-missing']),
-      'unknown llama-vulkan model "d3-missing"',
+      refusal(['--isolated', '--model', NANO, '--device', 'cpu']),
+      '--device is not supported with llama-vulkan',
     );
-    assert.equal(llamaModelRefusal(NANO), null);
-    assert.equal(llamaModelRefusal('d3-missing'), 'unknown llama-vulkan model "d3-missing"');
-    assert.equal(llamaModelRefusal('bad\nid "x"'), 'invalid model');
+    assert.equal(parseIsolatedMcpArgs(['--isolated', '--model', NANO]).model, NANO);
+  });
+
+  it('leaves a model id no catalogue has to the startup admission', () => {
+    assert.deepEqual(
+      parseIsolatedMcpArgs(['--isolated', '--engine', 'llama-vulkan', '--model', 'd3-missing']),
+      { engine: 'llama-vulkan', model: 'd3-missing', device: undefined, classify: false },
+    );
+    assert.equal(refusal(['--isolated', '--model', 'bad\nid "x"']), '--model is not a model id');
   });
 });
 
@@ -301,16 +307,19 @@ async function initialize(session: RawSession): Promise<void> {
 
 async function refused(
   args: readonly string[],
+  expected = 2,
+  options: { readonly closeStdin?: boolean } = {},
 ): Promise<{ stderr: string; stdout: string; s: Setup }> {
   const s = setup();
   const child = rawSpawn(s, ['--conditions=source', CLI, 'mcp', '--isolated', ...args]);
+  if (options.closeStdin === true) child.stdin?.end();
   let stdout = '';
   child.stdout?.setEncoding('utf8');
   child.stdout?.on('data', (chunk: string) => {
     stdout += chunk;
   });
   const { code } = await exitWithin(child, 15_000);
-  assert.equal(code, 2, child.stderrText());
+  assert.equal(code, expected, child.stderrText());
   return { stderr: child.stderrText(), stdout, s };
 }
 
@@ -327,13 +336,40 @@ describe(
     });
 
     it(
-      'a llama-vulkan model the catalogue lacks, without config validation text',
+      'a model the catalogue lacks, as an admission refusal with exit 1 and fixed text',
       { timeout: 30_000 },
       async () => {
-        const { stderr, s } = await refused(['--engine', 'llama-vulkan', '--model', 'd3-missing']);
-        assert.equal(stderr, 'local-decider: unknown llama-vulkan model "d3-missing"\n');
-        assert.doesNotMatch(stderr, /invalid config/);
-        assert.deepEqual(isolatedEntries(s.xdg), []);
+        for (const engine of ['llama-vulkan', 'strands-decider']) {
+          const { stderr, s } = await refused(['--engine', engine, '--model', 'd3-missing'], 1);
+          assert.equal(stderr.split('\n', 1)[0], `local-decider: unknown ${engine} model`);
+          assert.doesNotMatch(stderr, /invalid config/);
+          assert.deepEqual(isolatedEntries(s.xdg), []);
+          assert.deepEqual(fakeRecords(s.fakeDir), []);
+        }
+      },
+    );
+
+    it(
+      'a device for an inferred llama-vulkan model, with exit 2',
+      { timeout: 30_000 },
+      async () => {
+        const { stderr } = await refused(['--model', NANO, '--device', 'cpu']);
+        assert.equal(stderr, 'local-decider: --device is not supported with llama-vulkan\n');
+      },
+    );
+
+    it(
+      'a refused model stops cleanly when stdin has already ended',
+      { timeout: 30_000 },
+      async () => {
+        // d3-mini-q8_0 is in the catalogue but not installed in the setup.
+        const args = ['--engine', 'llama-vulkan', '--model', 'd3-mini-q8_0'];
+        const open = await refused(args, 1);
+        assert.match(open.stderr, /^local-decider: /);
+        const closed = await refused(args, 0, { closeStdin: true });
+        assert.equal(closed.stdout, '');
+        assert.deepEqual(isolatedEntries(closed.s.xdg), []);
+        assert.deepEqual(fakeRecords(closed.s.fakeDir), []);
       },
     );
   },
