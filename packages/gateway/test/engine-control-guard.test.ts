@@ -47,6 +47,9 @@ function binDir(paths: Paths): string {
   return join(paths.data, 'bin');
 }
 
+/** The fake `flm`'s log of every invocation. */
+const flmCalls = (paths: Paths): string => join(paths.data, 'flm-calls.log');
+
 /** A fake `flm` on the test PATH that records each `flm validate` in `marker`. */
 function fakeFlm(paths: Paths, marker: string): void {
   const dir = binDir(paths);
@@ -56,6 +59,7 @@ function fakeFlm(paths: Paths, marker: string): void {
     file,
     [
       `#!${process.execPath}`,
+      `require('node:fs').appendFileSync(${JSON.stringify(flmCalls(paths))}, process.argv.slice(2).join(' ') + '\\n');`,
       `if (process.argv[2] === 'validate') require('node:fs').appendFileSync(${JSON.stringify(marker)}, 'validate\\n');`,
       "console.log('FLM v1.0.12');",
       '',
@@ -269,6 +273,18 @@ describe('EngineControl select guard', () => {
     );
   });
 
+  it('refuses model downloads', () => {
+    const { control } = setup({ selectGuard: () => undefined, downloaded: () => false });
+    assert.throws(() => control.download('strands-decider', HOBSON), forbidden);
+  });
+
+  it('refuses model removals and keeps the files', async () => {
+    const { control, paths } = setup({ realPresence: true, selectGuard: () => undefined });
+    const cached = cacheStrandsModel(paths, HOBSON);
+    await assert.rejects(control.removeModel('strands-decider', HOBSON), forbidden);
+    for (const dir of cached) assert.ok(existsSync(dir), dir);
+  });
+
   it('never runs flm validate on bind under a guard', async () => {
     const unguarded = setup();
     assert.ok(await waitFor(() => existsSync(unguarded.marker), 5000), 'the fixture records it');
@@ -327,6 +343,30 @@ describe('admission facts', () => {
     );
     await sleep(500);
     assert.equal(readMarker(llamaMarker), '');
+  });
+
+  it('refuse a FastFlowLM model without asking flm whether it is installed', async () => {
+    const flmModel: EngineSelection = { engine: 'fastflowlm', model: 'd3:mini', device: null };
+    const unguarded = setup({ realPresence: true, bind: false });
+    await unguarded.control.candidate(flmModel);
+    assert.match(readMarker(flmCalls(unguarded.paths)), /^list$/m, 'the fixture records a probe');
+
+    const refusal = new Error('not downloaded');
+    const { control, paths } = setup({
+      realPresence: true,
+      selectGuard: (_next, facts) => {
+        if (!facts.installed) throw refusal;
+      },
+    });
+    assert.equal((await control.candidate(flmModel)).installed, false);
+    const before = control.current();
+    await assert.rejects(
+      control.select({ engine: 'fastflowlm', model: 'd3:mini' }),
+      (error) => error === refusal,
+    );
+    assert.deepEqual(control.current(), before);
+    await sleep(500);
+    assert.equal(readMarker(flmCalls(paths)), '');
   });
 
   it('see a shared model removed after a listing', async () => {
