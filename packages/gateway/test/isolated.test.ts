@@ -171,17 +171,21 @@ describe('openStateDir', () => {
   });
 
   it('makes the directory 0700 under a umask that masks the owner', () => {
-    const shared = tempPaths();
-    removeStateDir(openStateDir(shared, {})); // the parent exists before the umask changes
-    const previous = process.umask(0o777);
-    let state: ReturnType<typeof openStateDir>;
-    try {
-      state = openStateDir(shared, {});
-    } finally {
-      process.umask(previous);
+    for (const fresh of [false, true]) {
+      const shared = tempPaths();
+      if (!fresh) removeStateDir(openStateDir(shared, {})); // the parent exists already
+      const previous = process.umask(0o777);
+      let state: ReturnType<typeof openStateDir>;
+      try {
+        state = openStateDir(shared, {});
+      } finally {
+        assert.equal(process.umask(previous), 0o777);
+      }
+      assert.equal(join(state.path, '..'), join(shared.data, 'isolated'));
+      for (const dir of [join(shared.data, 'isolated'), state.path]) {
+        assert.equal(statSync(dir).mode & 0o777, 0o700, dir);
+      }
     }
-    assert.equal(join(state.path, '..'), join(shared.data, 'isolated'));
-    assert.equal(statSync(state.path).mode & 0o777, 0o700);
   });
 
   it('removes a directory it created but could not identify', () => {
@@ -540,6 +544,33 @@ describe('startIsolatedEmbedded', () => {
     assert.equal(statSync(file).mtimeMs, mtimeMs);
     assert.deepEqual(entries(shared.run), runBefore);
     assert.equal(existsSync(session.stateDir), false);
+  });
+
+  it('starts fresh under a umask that masks the owner', async () => {
+    const { shared, runtime, seams } = rig();
+    ConfigFile.open(shared).update([
+      { path: ['engine'], value: { type: 'strands-decider', model: TWOB } },
+    ]);
+    const seed = loadConfig(shared);
+    const owner = testOwner();
+    // Neither $XDG_RUNTIME_DIR/local-decider nor the state dir exist yet.
+    const previous = process.umask(0o777);
+    let session: Awaited<ReturnType<typeof startIsolatedEmbedded>>;
+    try {
+      session = await startIsolatedEmbedded(shared, seed, NO_FLAGS, owner, seams);
+    } finally {
+      process.umask(previous);
+    }
+    for (const dir of [join(runtime, 'local-decider'), session.stateDir]) {
+      assert.equal(statSync(dir).mode & 0o777, 0o700, dir);
+    }
+    const signal = new AbortController().signal;
+    const decision = await session.embedded.decider.decide('permission', REQUEST, signal);
+    assert.equal(decision.error, undefined);
+    await owner.run();
+    assert.equal(existsSync(session.stateDir), false);
+    // The parent is still usable once the umask is back.
+    removeStateDir(openStateDir(shared, seams.env));
   });
 
   it('refuses a model that is not downloaded before any engine starts', async () => {

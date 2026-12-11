@@ -372,6 +372,34 @@ describe(
         assert.deepEqual(fakeRecords(closed.s.fakeDir), []);
       },
     );
+
+    it(
+      'a refused model keeps exit 1 when the client closes on hearing of the failure',
+      { timeout: 30_000 },
+      async () => {
+        const s = setup();
+        const child = rawSpawn(s, [
+          '--conditions=source',
+          CLI,
+          'mcp',
+          '--isolated',
+          '--engine',
+          'llama-vulkan',
+          '--model',
+          'd3-mini-q8_0',
+        ]);
+        const session = rawSession(child);
+        await initialize(session);
+        // The answer (or the session ending first) is the failure; the client leaves at once.
+        const exited = once(child, 'exit');
+        await Promise.race([session.request(2, 'tools/call', { name: 'models' }), exited]);
+        child.stdin?.end();
+        const { code } = await exitWithin(child, 15_000);
+        assert.equal(code, 1, child.stderrText());
+        assert.match(child.stderrText(), /^local-decider: /);
+        assert.deepEqual(isolatedEntries(s.xdg), []);
+      },
+    );
   },
 );
 

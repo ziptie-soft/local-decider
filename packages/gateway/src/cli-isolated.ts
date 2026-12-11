@@ -114,28 +114,37 @@ function firstLine(error: unknown): string {
   return message.split('\n', 1)[0] ?? '';
 }
 
+/** Settles once the transport has connected and had a moment to see a stdin that already ended. */
+async function settleInput(connected: Promise<unknown>): Promise<void> {
+  await connected.catch(() => undefined);
+  await sleep(CLOSE_GRACE_MS);
+}
+
 /**
  * Stops the session when its startup fails, unless stopping already began (the client left, so
  * the abort is a clean stop). A refusal can settle before the transport has read stdin, so it
- * waits for the connection and a moment more: a client that already left is seen leaving first.
+ * waits for `inputChecked` (the connection and a moment more): a client that already left is seen
+ * leaving first. Resolves once the failure is handled, so the stop starts before the client can
+ * hear of the failure and leave in answer to it.
  */
-function stopOnStartupFailure(
+async function stopOnStartupFailure(
   startup: Promise<unknown>,
-  connected: Promise<unknown>,
+  inputChecked: Promise<unknown>,
   lifecycle: IsolatedLifecycle,
-): void {
-  startup.catch(async (error: unknown) => {
+): Promise<void> {
+  try {
+    await startup;
+  } catch (error) {
     const usage = error instanceof UsageError;
     if (!usage) {
-      await connected.catch(() => undefined);
-      await sleep(CLOSE_GRACE_MS);
+      await inputChecked;
     }
     if (lifecycle.stopping) {
       return;
     }
     logLine(`local-decider: ${firstLine(error)}`);
     void lifecycle.stop('startup failed', usage ? 2 : 1);
-  });
+  }
 }
 
 /**
@@ -162,20 +171,24 @@ export async function runIsolatedMcp(ctx: IsolatedMcpContext): Promise<void> {
   const startup = startIsolatedEmbedded(ctx.paths, ctx.config, flags, lifecycle, {
     env: process.env,
   });
-  const backend = startup.then((session) =>
-    abortableBackend(
+  const inputChecked = Promise.withResolvers<void>();
+  const handled = stopOnStartupFailure(startup, inputChecked.promise, lifecycle);
+  // A failure reaches the client only once it is handled.
+  const backend = handled.then(async () => {
+    const session = await startup;
+    return abortableBackend(
       {
         ...deciderBackend(session.embedded.decider, { classify: session.classify }),
         models: session.models,
       },
       lifecycle.signal,
-    ),
-  );
+    );
+  });
   const connected = serveMcpStdio(
     gatedBackend(backend, { classify: ctx.config.mcp.classify || flags.classify, models: true }),
     { onClose: () => void lifecycle.stop('client closed', 0) },
   );
-  stopOnStartupFailure(startup, connected, lifecycle);
+  void settleInput(connected).then(inputChecked.resolve);
   try {
     const server = await connected;
     lifecycle.own(() => server.close());
