@@ -15,7 +15,8 @@ export function ensurePrivatePaths(paths: Paths, includeGateway = false): void {
   for (const dir of dirs) ensurePrivateDirectory(dir);
 }
 
-function ensurePrivateDirectory(dir: string): void {
+/** Create `dir` (and its parents) and make sure it is ours and not group- or world-writable. */
+export function ensurePrivateDirectory(dir: string): void {
   mkdirSync(dir, { recursive: true, mode: PRIVATE_MODE });
   let fd: number | undefined;
   try {
