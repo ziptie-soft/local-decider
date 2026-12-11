@@ -13,7 +13,7 @@ function valueAfter(flag) {
 }
 
 function answers(request, alias) {
-  const out = {};
+  const out = new Map();
   for (const [id, question] of Object.entries(request?.questions ?? {})) {
     if (question?.type !== 'choice') continue;
     const options = Object.keys(question.criteria ?? {});
@@ -22,9 +22,9 @@ function answers(request, alias) {
     const probabilities = Object.fromEntries(
       options.map((option) => [option, option === choice ? 0.9 : rest]),
     );
-    out[id] = { type: 'choice', choice, probabilities };
+    out.set(id, { type: 'choice', choice, probabilities });
   }
-  return out;
+  return Object.fromEntries(out);
 }
 
 function send(res, status, body) {

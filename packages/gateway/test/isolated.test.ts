@@ -136,6 +136,16 @@ const REQUEST = {
   },
 };
 
+/** Reads a file's bytes and mtime through one descriptor. */
+function snapshotFile(file: string): { bytes: Buffer; mtimeMs: number } {
+  const fd = fs.openSync(file, 'r');
+  try {
+    return { bytes: readFileSync(fd), mtimeMs: fs.fstatSync(fd).mtimeMs };
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
 describe('openStateDir', () => {
   it('prefers $XDG_RUNTIME_DIR/local-decider', () => {
     const shared = tempPaths();
@@ -515,8 +525,7 @@ describe('startIsolatedEmbedded', () => {
       { path: ['engine'], value: { type: 'strands-decider', model: TWOB } },
     ]);
     const file = configFile(shared);
-    const bytes = readFileSync(file);
-    const { mtimeMs } = statSync(file);
+    const before = snapshotFile(file);
     const runBefore = entries(shared.run);
     const owner = testOwner();
     const session = await startIsolatedEmbedded(shared, loadConfig(shared), NO_FLAGS, owner, seams);
@@ -540,8 +549,7 @@ describe('startIsolatedEmbedded', () => {
       [TWOB, HOBSON],
     );
     await owner.run();
-    assert.deepEqual(readFileSync(file), bytes);
-    assert.equal(statSync(file).mtimeMs, mtimeMs);
+    assert.deepEqual(snapshotFile(file), before);
     assert.deepEqual(entries(shared.run), runBefore);
     assert.equal(existsSync(session.stateDir), false);
   });
