@@ -103,8 +103,9 @@ export interface Embedded {
 }
 
 /**
- * Bind the decider to the engine control, let `admit` refuse the start, then start the engine in
- * the background. Nothing listens: callers reach the core through `decider` and `engineControl`.
+ * Attach the decider to the engine control, let `admit` refuse the start, then queue the control's
+ * engine work and start the engine in the background. Nothing listens: callers reach the core
+ * through `decider` and `engineControl`.
  */
 export async function startEmbedded(options: EmbeddedOptions): Promise<Embedded> {
   const { config, paths, engineControl, policies, admit } = options;
@@ -116,7 +117,8 @@ export async function startEmbedded(options: EmbeddedOptions): Promise<Embedded>
     decisionTimeoutMs: config.decisionTimeoutMs,
   });
   decider.rebuildPrecedent();
-  engineControl.bind(decider);
+  // No reconcile, lane or validation runs before admission: a refused start leaves nothing running.
+  engineControl.attach(decider);
   if (admit !== undefined) {
     try {
       await admit(engineControl);
@@ -126,6 +128,7 @@ export async function startEmbedded(options: EmbeddedOptions): Promise<Embedded>
       throw error;
     }
   }
+  engineControl.activate();
   startEngine(engineControl.engine, engineControl);
   let closing: Promise<void> | undefined;
   return {

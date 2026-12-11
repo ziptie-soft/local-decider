@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
 
-import { BenchmarkError } from '../src/benchmark-job.ts';
+import { BenchmarkError, parseBenchmarkRequest } from '../src/benchmark-job.ts';
 import { MemoryConfigStore } from '../src/config-file.ts';
 import { parseConfig, type EngineConfig } from '../src/config.ts';
 import { Decider } from '../src/decider.ts';
@@ -16,6 +16,7 @@ import {
 } from '../src/engine-control.ts';
 import { LLAMA_MODELS } from '../src/engines/llama/models.ts';
 import type { Engine, EngineHealth } from '../src/engines/types.ts';
+import { catalogModel } from '../src/models.ts';
 import type { Paths } from '../src/paths.ts';
 import { loadPolicies, policyDirs } from '../src/policies.ts';
 import { stubCapabilities, tempLog, tempPaths } from './helpers.ts';
@@ -63,6 +64,36 @@ function fakeFlm(paths: Paths, marker: string): void {
   chmodSync(file, 0o755);
 }
 
+/** A fake `llama-server` on the test PATH that records every invocation in `marker`. */
+function fakeLlama(paths: Paths, marker: string): void {
+  const file = join(binDir(paths), 'llama-server');
+  writeFileSync(
+    file,
+    [
+      `#!${process.execPath}`,
+      `require('node:fs').appendFileSync(${JSON.stringify(marker)}, process.argv.slice(2).join(' ') + '\\n');`,
+      "console.error('version: 1 (fake)');",
+      '',
+    ].join('\n'),
+  );
+  chmodSync(file, 0o755);
+}
+
+/** Puts every artifact of a strands catalogue model into the test's Hugging Face cache. */
+function cacheStrandsModel(paths: Paths, model: string): string[] {
+  const descriptor = catalogModel(model, 'strands-decider');
+  const dirs: string[] = [];
+  for (const artifact of descriptor?.artifacts ?? []) {
+    const repo = join(paths.data, 'hf', `models--${artifact.replace('/', '--')}`);
+    const snapshot = join(repo, 'snapshots', descriptor?.revisions?.[artifact] ?? 'main');
+    mkdirSync(snapshot, { recursive: true });
+    writeFileSync(join(snapshot, 'config.json'), '{}');
+    dirs.push(repo);
+  }
+  assert.ok(dirs.length > 0, `${model} has artifacts`);
+  return dirs;
+}
+
 function fakeStrands(paths: Paths): void {
   const dir = join(paths.venvs, 'strands-decider', 'bin');
   mkdirSync(dir, { recursive: true });
@@ -74,19 +105,28 @@ interface GuardSetupOptions {
   readonly selectGuard?: SelectGuard;
   readonly engines?: Record<string, unknown>;
   readonly downloaded?: (id: string) => boolean;
+  /** Ask the engines' own presence checks (the Hugging Face cache) instead of a fake. */
+  readonly realPresence?: boolean;
+  /** Put a recording `llama-server` on PATH. */
+  readonly llamaServer?: boolean;
   readonly bind?: boolean;
 }
 
 interface GuardSetup {
   readonly control: EngineControl;
   readonly decider: Decider;
+  readonly paths: Paths;
   readonly marker: string;
+  /** Where the fake `llama-server` records its invocations. */
+  readonly llamaMarker: string;
 }
 
 function setup(options: GuardSetupOptions = {}): GuardSetup {
   const paths = tempPaths();
   const marker = join(paths.data, 'flm-validate.log');
+  const llamaMarker = join(paths.data, 'llama-server.log');
   fakeFlm(paths, marker);
+  if (options.llamaServer === true) fakeLlama(paths, llamaMarker);
   fakeStrands(paths);
   const store = new MemoryConfigStore(parseConfig({ engine: { type: 'strands-decider' } }));
   if (options.engines !== undefined) {
@@ -101,7 +141,12 @@ function setup(options: GuardSetupOptions = {}): GuardSetup {
     env: { PATH: binDir(paths), HF_HUB_CACHE: join(paths.data, 'hf') },
     capabilities: stubCapabilities,
     totalMemory: 1e12,
-    installed: async (ids) => new Map(ids.map((id) => [id, options.downloaded?.(id) ?? true])),
+    ...(options.realPresence === true
+      ? {}
+      : {
+          installed: async (ids: readonly string[]) =>
+            new Map(ids.map((id) => [id, options.downloaded?.(id) ?? true])),
+        }),
     create: (c) => new StubEngine(c),
     ...(options.selectGuard === undefined ? {} : { selectGuard: options.selectGuard }),
   });
@@ -112,8 +157,10 @@ function setup(options: GuardSetupOptions = {}): GuardSetup {
     decisionTimeoutMs: 1000,
   });
   if (options.bind !== false) control.bind(decider);
-  return { control, decider, marker };
+  return { control, decider, paths, marker, llamaMarker };
 }
+
+const readMarker = (file: string): string => (existsSync(file) ? readFileSync(file, 'utf8') : '');
 
 const strands = (model: string): EngineSelection => ({
   engine: 'strands-decider',
@@ -229,5 +276,73 @@ describe('EngineControl select guard', () => {
     const { marker } = setup({ selectGuard: () => undefined });
     await sleep(500);
     assert.equal(existsSync(marker) ? readFileSync(marker, 'utf8') : '', '');
+  });
+});
+
+const refusedBenchmark = (error: unknown): boolean =>
+  error instanceof BenchmarkError && error.status === 409;
+
+describe('benchmark jobs under a guard', () => {
+  it('refuses scoped and explicit jobs before the inventory or a lease', async (t) => {
+    const { control } = setup({ selectGuard: () => undefined });
+    const inventory = t.mock.method(control, 'benchmarkInventory');
+    const requests = [
+      parseBenchmarkRequest({ scope: 'active' }),
+      parseBenchmarkRequest({}),
+      parseBenchmarkRequest({
+        targets: [{ engine: 'strands-decider', model: TWOB, device: 'cpu' }],
+      }),
+    ];
+    assert.equal(requests[1]?.scope, 'installed');
+    for (const request of requests) {
+      await assert.rejects(control.benchmark.start(request), refusedBenchmark);
+    }
+    assert.equal(inventory.mock.callCount(), 0);
+    assert.equal(control.benchmark.progress(), null);
+    assert.throws(() => control.beginBenchmark(), refusedBenchmark);
+  });
+});
+
+describe('admission facts', () => {
+  it('start no engine version probe, unlike the status listing', async () => {
+    const unguarded = setup({ llamaServer: true });
+    await unguarded.control.status();
+    assert.ok(
+      await waitFor(() => readMarker(unguarded.llamaMarker).includes('--version'), 5000),
+      'the fixture records a version probe',
+    );
+
+    const { control, llamaMarker } = setup({
+      llamaServer: true,
+      selectGuard: () => undefined,
+      downloaded: (id) => id !== HOBSON,
+    });
+    await control.candidate(strands(HOBSON));
+    const llama = LLAMA_MODELS[0]?.id ?? 'd3-lite-q8_0';
+    await control.candidate({ engine: 'llama-vulkan', model: llama, device: null });
+    // The guard lets it through to the selectable check, which refuses the missing download.
+    await assert.rejects(
+      control.select({ model: HOBSON }),
+      (error) => error instanceof EngineSwitchError && /not downloaded/.test(error.message),
+    );
+    await sleep(500);
+    assert.equal(readMarker(llamaMarker), '');
+  });
+
+  it('see a shared model removed after a listing', async () => {
+    const refusal = new Error('not downloaded');
+    const { control, paths } = setup({
+      realPresence: true,
+      selectGuard: (_next, facts) => {
+        if (!facts.installed) throw refusal;
+      },
+    });
+    const cached = cacheStrandsModel(paths, HOBSON);
+    assert.equal((await control.candidate(strands(HOBSON))).installed, true);
+    for (const dir of cached) rmSync(dir, { recursive: true, force: true });
+    assert.equal((await control.candidate(strands(HOBSON))).installed, false);
+    const before = control.current();
+    await assert.rejects(control.select({ model: HOBSON }), (error) => error === refusal);
+    assert.deepEqual(control.current(), before);
   });
 });

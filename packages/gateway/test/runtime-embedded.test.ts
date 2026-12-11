@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, it, type TestContext } from 'node:test';
 
@@ -10,7 +10,7 @@ import type { LogStore } from '../src/log-store.ts';
 import type { Paths } from '../src/paths.ts';
 import { loadPolicies, policyDirs } from '../src/policies.ts';
 import { startEmbedded, type EmbeddedOptions } from '../src/runtime.ts';
-import { FakeEngine, stubCapabilities, tempLog, tempPaths } from './helpers.ts';
+import { FakeEngine, NO_CAPABILITIES, stubCapabilities, tempLog, tempPaths } from './helpers.ts';
 
 /** A fake engine that loads only when started, and counts its starts. */
 class CountingEngine extends FakeEngine {
@@ -33,13 +33,31 @@ interface Rig {
   readonly closes: () => number;
 }
 
+interface RigOptions {
+  /** Automatic selection with a guarded control and an installed strands-decider to pick. */
+  readonly auto?: boolean;
+}
+
+/** An installed strands-decider, so automatic selection has a candidate to start. */
+function fakeStrands(paths: Paths): void {
+  const dir = join(paths.venvs, 'strands-decider', 'bin');
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'strands-decider'), `#!${process.execPath}\n`);
+  chmodSync(join(dir, 'strands-decider'), 0o755);
+}
+
 /** An eager engine control built like `test/engine-control.test.ts` does, with a spied log. */
-function rig(t: TestContext, admit?: EmbeddedOptions['admit']): Rig {
+function rig(t: TestContext, admit?: EmbeddedOptions['admit'], options: RigOptions = {}): Rig {
   const paths = tempPaths();
   const bin = join(paths.data, 'bin');
   mkdirSync(bin, { recursive: true });
+  if (options.auto === true) fakeStrands(paths);
   const store = new MemoryConfigStore(
-    parseConfig({ engine: { type: 'strands-decider' }, lifecycle: { mode: 'eager' } }),
+    parseConfig({
+      engine: { type: 'strands-decider' },
+      lifecycle: { mode: 'eager' },
+      ...(options.auto === true ? { selection: { mode: 'auto' } } : {}),
+    }),
   );
   const config = store.current;
   const engines: CountingEngine[] = [];
@@ -47,7 +65,14 @@ function rig(t: TestContext, admit?: EmbeddedOptions['admit']): Rig {
     store,
     paths,
     env: { PATH: bin, HF_HUB_CACHE: join(paths.data, 'hf') },
-    capabilities: stubCapabilities,
+    capabilities:
+      options.auto === true
+        ? () =>
+            Promise.resolve({
+              ...NO_CAPABILITIES,
+              nvidia: { status: 'available', evidence: 'NVIDIA test GPU' },
+            })
+        : stubCapabilities,
     totalMemory: 1e12,
     installed: async (ids) => new Map(ids.map((id) => [id, true])),
     create: () => {
@@ -55,6 +80,7 @@ function rig(t: TestContext, admit?: EmbeddedOptions['admit']): Rig {
       engines.push(engine);
       return engine;
     },
+    ...(options.auto === true ? { selectGuard: () => undefined } : {}),
   });
   const logStore: LogStore = tempLog();
   const close = t.mock.method(logStore, 'close');
@@ -117,6 +143,27 @@ describe('startEmbedded', () => {
     await assert.rejects(startEmbedded(options), refused);
     assert.equal(startCount(engines), 0);
     assert.equal(closes(), 1);
+  });
+
+  it('starts nothing automatic selection would pick when admit rejects', async (t) => {
+    const refused = new Error('refused');
+    const { engines, options, closes } = rig(t, () => Promise.reject(refused), { auto: true });
+    await assert.rejects(startEmbedded(options), refused);
+    await options.engineControl.idle();
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    assert.equal(startCount(engines), 0);
+    assert.equal(closes(), 1);
+  });
+
+  it('lets automatic selection start its pick once admitted', async (t) => {
+    const { engines, options } = rig(t, () => Promise.resolve(), { auto: true });
+    const embedded = await startEmbedded(options);
+    try {
+      await options.engineControl.idle();
+      assert.equal(startCount(engines), 1);
+    } finally {
+      await embedded.close();
+    }
   });
 
   it('shares one close between calls', async (t) => {
