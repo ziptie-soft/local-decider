@@ -25,6 +25,7 @@ import {
   planInstall,
   wantsFlavorProbe,
 } from './cli-engine.ts';
+import { runIsolatedMcp } from './cli-isolated.ts';
 import { labelCommand } from './cli-label.ts';
 import { logsCommand } from './cli-logs.ts';
 import { parseUseCommand, runPolicyUse } from './cli-policy-model.ts';
@@ -146,6 +147,8 @@ to policy files as they happen.
   local-decider bench [--installed | --family ID | --engines ENGINE:MODEL[@DEVICE],...] [--missing] [--sizes 256,1024,3800] [--runs N] [--json]
                                                     time models on this machine (the running one by default)
   local-decider mcp                                 MCP over stdio (proxies to the gateway)
+  local-decider mcp --isolated [--classify] [--engine E --model M [--device D]]
+                                                    MCP with its own in-process gateway (no listener); adds the models and select_model tools
 
 Environment: LOCAL_DECIDER_URL (default http://127.0.0.1:${String(DEFAULT_PORT)}), LOCAL_DECIDER_TOKEN
 (bearer for a remote gateway, sent only over https or to loopback; never logged),
@@ -857,6 +860,10 @@ async function benchCmd(ctx: Context): Promise<void> {
 }
 
 async function mcp(ctx: Context): Promise<void> {
+  if (ctx.args.includes('--isolated')) {
+    await runIsolatedMcp(ctx);
+    return;
+  }
   process.title = 'local-decider mcp';
   await serveMcpStdio(
     stdioBackend({

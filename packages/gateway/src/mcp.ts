@@ -16,10 +16,13 @@ import {
   type Policy,
 } from '@ziptie-soft/local-decider-core';
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import type { Readable, Writable } from 'node:stream';
 import { z } from 'zod';
 
 import type { AgentDecision, Decider } from './decider.ts';
 import { agentViewOfResponse, classifyView, type AgentView, type ClassifyView } from './explain.ts';
+import type { McpModels } from './isolated-contract.ts';
+import { registerModelTools } from './mcp-models.ts';
 import { GATEWAY_VERSION } from './version.ts';
 
 /** One question a policy asks, without its criteria text, rules or thresholds. */
@@ -100,6 +103,8 @@ export interface McpBackend {
   listPolicies(): Promise<readonly McpPolicyInfo[]>;
   /** Classify one text; absent unless the user turned `mcp.classify` on, so no tool is offered. */
   readonly classify?: (request: ClassifyRequest, signal: AbortSignal) => Promise<ClassifyView>;
+  /** Isolated stdio sessions only: list and switch this session's model. */
+  readonly models?: McpModels | undefined;
 }
 
 /**
@@ -318,6 +323,7 @@ export function createMcpServer(backend: McpBackend): McpServer {
   if (backend.classify !== undefined) {
     registerClassify(server, backend.classify);
   }
+  if (backend.models !== undefined) registerModelTools(server, backend.models);
   return server;
 }
 
@@ -363,6 +369,133 @@ export async function handleMcpHttp(
   await transport.handleRequest(req, res, body);
 }
 
-export async function serveMcpStdio(backend: McpBackend): Promise<void> {
-  await connectMcpServer(backend, new StdioServerTransport());
+export interface StdioOptions {
+  readonly stdin?: Readable;
+  readonly stdout?: Writable;
+  /** Called at most once when the client goes away. */
+  readonly onClose?: () => void;
+}
+
+/** Swallows `stdin` errors after a session closed; one per stream, whatever the sessions. */
+function ignoreStdinError(): void {}
+
+/**
+ * Calls `onClose` once when `stdin` ends, closes or errors, or the transport closes. Once fired it
+ * detaches from `stdin` and drops `onClose`, so a reused stream keeps no closed session; a shared
+ * no-op error listener stays so a later stream error never goes unhandled.
+ */
+function watchStdioClose(stdin: Readable, transport: Transport, onClose: () => void): void {
+  let pending: (() => void) | undefined = onClose;
+  const fire = (): void => {
+    const callback = pending;
+    if (callback === undefined) {
+      return;
+    }
+    pending = undefined;
+    stdin.off('end', fire);
+    stdin.off('close', fire);
+    if (!stdin.listeners('error').includes(ignoreStdinError)) {
+      stdin.on('error', ignoreStdinError);
+    }
+    stdin.off('error', fire);
+    callback();
+  };
+  stdin.on('end', fire);
+  stdin.on('close', fire);
+  stdin.on('error', fire);
+  const previous = transport.onclose;
+  // The SDK's transports take one close handler, set by connect; wrap it.
+  const onclose: Transport['onclose'] = () => {
+    previous?.();
+    fire();
+  };
+  Object.assign(transport, { onclose });
+  if (stdin.readableEnded || stdin.destroyed) {
+    fire();
+  }
+}
+
+/** Serve MCP on stdio; connects first, then watches for the client going away. */
+export async function serveMcpStdio(
+  backend: McpBackend,
+  options: StdioOptions = {},
+): Promise<{ close(): Promise<void> }> {
+  const stdin = options.stdin ?? process.stdin;
+  const transport = new StdioServerTransport(stdin, options.stdout ?? process.stdout);
+  const server = await connectMcpServer(backend, transport);
+  if (options.onClose !== undefined) {
+    watchStdioClose(stdin, transport, options.onClose);
+  }
+  return { close: () => server.close() };
+}
+
+const NOT_STARTED = 'the isolated session did not start';
+
+function gatedModels(ready: () => Promise<McpBackend>): McpModels {
+  const models = async (): Promise<McpModels> => {
+    const found = (await ready()).models;
+    if (found === undefined) {
+      throw new Error(NOT_STARTED);
+    }
+    return found;
+  };
+  return {
+    list: async () => (await models()).list(),
+    select: async (request, signal) => (await models()).select(request, signal),
+  };
+}
+
+/**
+ * A backend whose tools are known before `started` settles, so `tools/list` answers at once; each
+ * call waits for the started backend. A failed start gives a fixed error with no detail.
+ */
+export function gatedBackend(
+  started: Promise<McpBackend>,
+  shape: { readonly classify: boolean; readonly models: boolean },
+): McpBackend {
+  started.catch(() => undefined);
+  const ready = async (): Promise<McpBackend> => {
+    try {
+      return await started;
+    } catch {
+      throw new Error(NOT_STARTED);
+    }
+  };
+  const classify = async (request: ClassifyRequest, signal: AbortSignal): Promise<ClassifyView> => {
+    const found = (await ready()).classify;
+    if (found === undefined) {
+      throw new Error(NOT_STARTED);
+    }
+    return found(request, signal);
+  };
+  return {
+    decide: async (policy, request, signal) => (await ready()).decide(policy, request, signal),
+    listPolicies: async () => (await ready()).listPolicies(),
+    ...(shape.classify ? { classify } : {}),
+    ...(shape.models ? { models: gatedModels(ready) } : {}),
+  };
+}
+
+/** `backend` with `signal` joined to every call's own signal, so stopping aborts its work. */
+export function abortableBackend(backend: McpBackend, signal: AbortSignal): McpBackend {
+  const join = (call: AbortSignal): AbortSignal => AbortSignal.any([call, signal]);
+  const { classify, models } = backend;
+  return {
+    decide: async (policy, request, call) => backend.decide(policy, request, join(call)),
+    listPolicies: async () => backend.listPolicies(),
+    ...(classify === undefined
+      ? {}
+      : {
+          classify: async (request: ClassifyRequest, call: AbortSignal) =>
+            classify(request, join(call)),
+        }),
+    ...(models === undefined
+      ? {}
+      : {
+          models: {
+            list: async () => models.list(),
+            select: async (request, call) => models.select(request, join(call)),
+          },
+        }),
+  };
 }

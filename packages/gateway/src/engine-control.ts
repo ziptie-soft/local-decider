@@ -69,6 +69,7 @@ import {
 import { hostInfo } from './engines/host.ts';
 import { createEngine } from './engines/index.ts';
 import { ManagedEngine, type LifecycleOptions } from './engines/lazy.ts';
+import { GGUF } from './engines/llama/models.ts';
 import { effectiveLlamaBinary, LLAMA_INSTALL_URL } from './engines/llama/server.ts';
 import {
   allModels,
@@ -124,6 +125,12 @@ import {
 } from './toolchain.ts';
 
 const SWITCHABLE_ENGINES: readonly EngineId[] = SELECTABLE_IDS;
+
+/** Engines whose model presence is read from disk; the others ask a tool (`flm list`). */
+const ON_DISK_PRESENCE: ReadonlySet<string> = new Set<EngineId>([
+  'strands-decider',
+  'llama-vulkan',
+]);
 
 /** Why an override cannot run on a gateway whose default model is fixed by config.yaml. */
 const NOT_SWITCHABLE_REASON = 'the default model cannot switch';
@@ -488,6 +495,47 @@ export interface EngineControlOptions {
   readonly benchmarkStore?: BenchmarkStore;
   /** Injected in tests: how long a preempting change waits for the benchmark to end. */
   readonly preemptCapMs?: number;
+  /**
+   * Admits or refuses each `select` (throws to refuse). Set, it also freezes the selection mode,
+   * policy selections, config reloads and benchmarks, and skips FastFlowLM validation.
+   */
+  readonly selectGuard?: SelectGuard;
+}
+
+/** What a guard needs to know about a selection before it is applied. */
+export interface SelectionFacts {
+  readonly catalog: ModelDescriptor | undefined;
+  readonly pinned: boolean;
+  readonly installed: boolean;
+  readonly engineAvailable: boolean;
+  readonly engineSupported: boolean;
+  readonly devices: readonly string[];
+  readonly attached: boolean;
+}
+
+export type SelectGuard = (next: EngineSelection, facts: SelectionFacts) => void;
+
+/** Whether an engine can run here, without its status display fields. */
+interface EngineFacts {
+  readonly available: boolean;
+  readonly detail: unknown;
+  readonly supported: boolean;
+  readonly devices: readonly string[];
+}
+
+/** Whether every download of a catalogue model is pinned to a fixed revision. */
+function pinnedOf(catalog: ModelDescriptor | undefined): boolean {
+  if (catalog?.engine === 'strands-decider') {
+    const artifacts = catalog.artifacts ?? [];
+    return (
+      artifacts.length > 0 &&
+      artifacts.every((artifact) => catalog.revisions?.[artifact] !== undefined)
+    );
+  }
+  if (catalog?.engine === 'llama-vulkan') {
+    return GGUF[catalog.id] !== undefined;
+  }
+  return false;
 }
 
 function lifecycleFrom(config: GatewayConfig): LifecycleOptions {
@@ -608,6 +656,7 @@ export class EngineControl implements BenchmarkHost {
   /** Engines built for a benchmark: they never feed fallback accounting. */
   readonly #leasedEngines = new WeakSet<ManagedEngine>();
   readonly #preemptCapMs: number;
+  readonly #selectGuard: SelectGuard | undefined;
   #leaseGen = 0;
 
   constructor(options: EngineControlOptions) {
@@ -627,6 +676,7 @@ export class EngineControl implements BenchmarkHost {
       options.capabilities ?? ((strandsDecider) => probeHostCapabilities({ strandsDecider }));
     this.#fallbackNow = options.fallback?.now ?? Date.now;
     this.#preemptCapMs = options.preemptCapMs ?? PREEMPT_CAP_MS;
+    this.#selectGuard = options.selectGuard;
     this.#fallback = new FallbackPolicy(options.fallback);
     this.pathsEditable = options.pathsEditable ?? true;
     this.#tools = toolchain(config, paths, this.#env);
@@ -668,7 +718,17 @@ export class EngineControl implements BenchmarkHost {
     return this.switchable && this.#config.selection?.mode === 'auto';
   }
 
+  /** Wire `decider` to this control, then queue its background engine work (`activate`). */
   bind(decider: Decider): void {
+    this.attach(decider);
+    this.activate();
+  }
+
+  /**
+   * Wire `decider` to this control and apply the policy settings to it, without queuing any engine
+   * work: an embedded gateway admits its configuration first, then calls `activate`.
+   */
+  attach(decider: Decider): void {
     this.#decider = decider;
     decider.onEngineFailure((engine) => {
       if (engine instanceof ManagedEngine) this.#engineFailed(engine);
@@ -676,12 +736,16 @@ export class EngineControl implements BenchmarkHost {
     decider.onEngineSuccess((engine) => {
       if (engine instanceof ManagedEngine) this.#engineSucceeded(engine);
     });
+    this.#applyPolicyState(decider);
+  }
+
+  /** Queue the first automatic reconcile, the policy lanes and FastFlowLM's validation. */
+  activate(): void {
     if (this.#auto) {
       void this.#queueReconcile();
     }
-    this.#applyPolicyState(decider);
     void this.#queueLanes();
-    if (this.#tools.flm !== undefined) {
+    if (this.#tools.flm !== undefined && this.#selectGuard === undefined) {
       void this.#status.validate('fastflowlm');
     }
   }
@@ -702,6 +766,8 @@ export class EngineControl implements BenchmarkHost {
   }
 
   beginBenchmark(): BenchmarkLease {
+    // A lease lets benchmarkSwap install any target, past the select guard.
+    this.checkBenchmarkJob();
     const selection = this.#requireSwitchable();
     if (this.#lease !== null) {
       throw new EngineSwitchError(409, 'a benchmark is already running');
@@ -857,8 +923,16 @@ export class EngineControl implements BenchmarkHost {
     });
   }
 
+  /** Throws a 409 when this control runs no benchmark job: a guarded (isolated) control. */
+  checkBenchmarkJob(): void {
+    if (this.#selectGuard !== undefined) {
+      throw new BenchmarkError(409, 'not available on an isolated gateway');
+    }
+  }
+
   /** Throws a 409 `<engine> <model>: <reason>` when the target cannot be benchmarked here. */
   async checkBenchmarkTarget(target: BenchSelection): Promise<void> {
+    this.checkBenchmarkJob();
     const name = `${target.engine} ${target.model}`;
     if (!isSelectableEngine(target.engine)) {
       throw new BenchmarkError(409, `${name}: engine is not selectable`);
@@ -1034,6 +1108,7 @@ export class EngineControl implements BenchmarkHost {
     mode: SelectionModeName,
     requestedFamily?: string,
   ): Promise<SelectionModeName> {
+    this.#refuseUnderGuard();
     validateSelectionFamily(mode, requestedFamily);
     this.#requireSwitchable();
     return this.#preempting('superseded', async (ended) => {
@@ -1078,6 +1153,7 @@ export class EngineControl implements BenchmarkHost {
       model: request.model,
       device: engine === 'strands-decider' ? (request.device ?? current.device ?? 'auto') : null,
     };
+    if (this.#selectGuard !== undefined) this.#selectGuard(next, await this.candidate(next));
     await this.#checkSelectable(next);
     return this.#preempting('superseded', async (ended) => {
       const run = this.#pending.then(() => this.#apply(next, false));
@@ -1092,6 +1168,67 @@ export class EngineControl implements BenchmarkHost {
       this.#leaveAuto();
       return next;
     });
+  }
+
+  /**
+   * The facts a select guard judges `next` by. `installed` is strict, even for the current model,
+   * and read from disk now rather than from the listing cache. Reading them starts no process.
+   */
+  async candidate(next: EngineSelection): Promise<SelectionFacts> {
+    const catalog = catalogModel(next.model, next.engine);
+    const installed = catalog !== undefined && (await this.#presentNow(catalog));
+    const engine = this.#engineFacts(next.engine);
+    return {
+      catalog,
+      pinned: pinnedOf(catalog),
+      installed,
+      engineAvailable: engine.available,
+      engineSupported: engine.supported,
+      devices: engine.devices,
+      attached: this.#attached(next.engine),
+    };
+  }
+
+  /** Whether `model` is downloaded right now, bypassing the presence cache the listings share. */
+  async #presentNow(model: ModelDescriptor): Promise<boolean> {
+    // A guarded control starts no process to admit a model: one whose presence only a tool
+    // knows counts as not downloaded, so the guard refuses it.
+    if (this.#selectGuard !== undefined && !ON_DISK_PRESENCE.has(model.engine)) return false;
+    if (this.#installedOverride !== undefined) {
+      return (await this.#installedOverride([model.id])).get(model.id) === true;
+    }
+    // The same answers as the cached listing check (catalog-status `checkModels`), uncached.
+    const descriptor = engineDescriptor(model.engine);
+    if (descriptor === undefined) return false;
+    const check = descriptor.modelsPresent as
+      | ((
+          this: void,
+          models: readonly ModelDescriptor[],
+          ctx: EngineContext,
+        ) => Promise<ReadonlyMap<string, boolean>>)
+      | undefined;
+    if (check === undefined) return true;
+    try {
+      return (await check([model], this.#context())).get(model.id) === true;
+    } catch {
+      return false;
+    }
+  }
+
+  /** Whether `engine` talks to a server it does not run; engines without a known answer count. */
+  #attached(engine: EngineId): boolean {
+    if (engine === 'llama-vulkan') return this.#llamaAvailability().urlConfigured;
+    if (engine === 'strands-decider') {
+      const cfg = this.#engineConfigFor('strands-decider');
+      return cfg.type === 'strands-decider' && cfg.url !== undefined;
+    }
+    return true;
+  }
+
+  #refuseUnderGuard(): void {
+    if (this.#selectGuard !== undefined) {
+      throw new EngineSwitchError(403, 'not available on an isolated gateway');
+    }
   }
 
   // fallow-ignore-next-line unused-class-member -- called through the CONTROL_ROUTES table
@@ -1135,6 +1272,7 @@ export class EngineControl implements BenchmarkHost {
    * verdict from before the transition.
    */
   async setPolicySelection(id: string, selection: PolicySelection): Promise<PolicyChoice> {
+    this.#refuseUnderGuard();
     this.#guardBenchmark();
     return this.#enqueue(async () => {
       this.#guardBenchmark();
@@ -1298,6 +1436,7 @@ export class EngineControl implements BenchmarkHost {
 
   /** Re-read config.yaml after an outside edit and apply it. */
   async reloadConfig(): Promise<{ changed: boolean; notes: string[] }> {
+    this.#refuseUnderGuard();
     let changed: boolean;
     try {
       changed = this.#store.reload?.() ?? false;
@@ -1544,6 +1683,7 @@ export class EngineControl implements BenchmarkHost {
   }
 
   download(engine: string, model: string): Download {
+    this.#refuseUnderGuard();
     const entry = catalogModel(model, engine as EngineId);
     if (entry === undefined) {
       throw new DownloadError(400, `unknown ${engine} model "${model}"`);
@@ -1553,6 +1693,7 @@ export class EngineControl implements BenchmarkHost {
 
   /** Deletes a downloaded model's files; refused while it is in use or downloading. */
   async removeModel(engine: string, model: string): Promise<void> {
+    this.#refuseUnderGuard();
     const entry = catalogModel(model, engine as EngineId);
     const provider: RemoveProvider | undefined = engineDescriptor(engine);
     const remove = provider?.removeModel;
@@ -1813,12 +1954,54 @@ export class EngineControl implements BenchmarkHost {
       : null;
   }
 
+  /** The selectable engines as the status shows them; reading a version refreshes its stamp. */
   #engines(): Record<string, unknown>[] {
+    const details = this.#engineDetails();
+    return ENGINES.filter((engine) => engine.selectable).map((engine) => {
+      const support = engine.supports(this.#host);
+      const existing = details.find((entry) => entry['id'] === engine.id);
+      return {
+        id: engine.id,
+        label: engine.label,
+        description: engine.description,
+        tag: this.#tag(engine.id),
+        version: this.#engineVersion(engine.id),
+        calibrated: engine.calibrated,
+        capabilities: { validate: engine.validation !== undefined },
+        installed: existing?.['installed'] ?? false,
+        available: existing?.['available'] ?? false,
+        detail: existing?.['detail'] ?? null,
+        devices: [...(engine.devices?.(this.#host) ?? [])],
+        validation: existing?.['validation'] ?? null,
+        ...optionalFields(existing, ['installUrl', 'connection']),
+        supported: support.ok,
+        ...(support.ok ? {} : { unsupportedReason: support.reason }),
+      };
+    });
+  }
+
+  /**
+   * Whether `id` can run here, from cached and on-disk state only: unlike `#engines`, it reads no
+   * runtime stamp, so it starts no version probe of an engine binary.
+   */
+  #engineFacts(id: EngineId): EngineFacts {
+    const engine = ENGINES.find((entry) => entry.selectable && entry.id === id);
+    const existing = this.#engineDetails().find((entry) => entry['id'] === id);
+    return {
+      available: engine !== undefined && existing?.['available'] === true,
+      detail: engine === undefined ? undefined : (existing?.['detail'] ?? null),
+      supported: engine?.supports(this.#host).ok === true,
+      devices: [...(engine?.devices?.(this.#host) ?? [])],
+    };
+  }
+
+  /** Install state, availability and detail of the engines that have them. */
+  #engineDetails(): Record<string, unknown>[] {
     const validation = this.#status.validation ?? null;
     const flmInstalled = this.#tools.flm !== undefined;
     const strandsInstalled = this.#tools.strandsDecider !== undefined;
     const llama = this.#llamaAvailability();
-    const details: Record<string, unknown>[] = [
+    return [
       {
         id: 'strands-decider',
         installed: strandsInstalled,
@@ -1844,27 +2027,6 @@ export class EngineControl implements BenchmarkHost {
       llamaEngineDetails(llama),
       ...OPENAI_LIKE_ENGINES.map((id) => this.#openAIDetails(id)),
     ];
-    return ENGINES.filter((engine) => engine.selectable).map((engine) => {
-      const support = engine.supports(this.#host);
-      const existing = details.find((entry) => entry['id'] === engine.id);
-      return {
-        id: engine.id,
-        label: engine.label,
-        description: engine.description,
-        tag: this.#tag(engine.id),
-        version: this.#engineVersion(engine.id),
-        calibrated: engine.calibrated,
-        capabilities: { validate: engine.validation !== undefined },
-        installed: existing?.['installed'] ?? false,
-        available: existing?.['available'] ?? false,
-        detail: existing?.['detail'] ?? null,
-        devices: [...(engine.devices?.(this.#host) ?? [])],
-        validation: existing?.['validation'] ?? null,
-        ...optionalFields(existing, ['installUrl', 'connection']),
-        supported: support.ok,
-        ...(support.ok ? {} : { unsupportedReason: support.reason }),
-      };
-    });
   }
 
   #initialSelection(): EngineSelection {
@@ -2086,19 +2248,14 @@ export class EngineControl implements BenchmarkHost {
       throw new EngineSwitchError(400, `unknown ${next.engine} model "${next.model}"`);
     }
     this.#checkFits(next);
-    const engineInfo = this.#engines().find((e) => e['id'] === next.engine);
-    if (engineInfo?.['available'] !== true) {
-      throw new EngineSwitchError(
-        409,
-        `${next.engine} is not available: ${String(engineInfo?.['detail'])}`,
-      );
+    const engine = this.#engineFacts(next.engine);
+    if (!engine.available) {
+      throw new EngineSwitchError(409, `${next.engine} is not available: ${String(engine.detail)}`);
     }
     const unchanged = this.#same(next);
     const model = catalogModel(next.model, next.engine);
     const attached = next.engine === 'llama-vulkan' && this.#llamaAvailability().urlConfigured;
-    const installed =
-      attached ||
-      (model !== undefined && ((await this.#installed([model])).get(model.id) ?? false));
+    const installed = attached || (model !== undefined && (await this.#selectableInstalled(model)));
     if (!unchanged && model !== undefined && !installed) {
       throw new EngineSwitchError(400, `${next.model} is not downloaded yet`);
     }
@@ -2536,6 +2693,12 @@ export class EngineControl implements BenchmarkHost {
       return this.#installedOverride(models.map((model) => model.id));
     }
     return this.#status.installed(models);
+  }
+
+  /** A guarded control admits only what is on disk now; otherwise the listing cache answers. */
+  async #selectableInstalled(model: ModelDescriptor): Promise<boolean> {
+    if (this.#selectGuard !== undefined) return this.#presentNow(model);
+    return (await this.#installed([model])).get(model.id) ?? false;
   }
 
   #fingerprint(capabilities: HostCapabilities | undefined): string | undefined {

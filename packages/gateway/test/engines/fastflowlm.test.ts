@@ -38,6 +38,7 @@ function context(data: string, flm?: string): EngineContext {
       venvs: join(data, 'venvs'),
       engines: join(data, 'engines'),
       run: join(data, 'run'),
+      models: join(data, 'models'),
     },
     tools: { flm, strandsDecider: undefined, uv: undefined, env: {} },
     host: { platform: 'linux', arch: 'x64', totalMemoryBytes: 64e9 },
