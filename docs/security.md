@@ -55,6 +55,30 @@ or `no_answer`), never engine error text; the caller gets only `failedOpen: true
 and no error text. Invalid requests get fixed messages that do not repeat the values sent.
 `classify` bypasses the decision cache, so one call cannot read or seed another's answer.
 
+### Isolated MCP sessions
+
+`local-decider mcp --isolated` runs its own in-process gateway with one local model and adds the
+`models` and `select_model` tools ([mcp.md](mcp.md#isolated-mode)):
+
+- **Never on the shared gateway.** The model tools exist only in isolated stdio sessions, never
+  over HTTP, `POST /mcp`, the stdio proxy or a plugin's server. The shared gateway's model, which
+  gates hook decisions, cannot be changed by an agent.
+- **Local, verified catalogue models only.** `strands-decider` or `llama-vulkan`, installed,
+  within a memory estimate. GGUF files match their pinned SHA-256; Strands snapshots are checked
+  for presence at a pinned revision, not hashed. Benchmarks, config reloads and selection changes
+  are refused inside the session, and switches never write `config.yaml`.
+- **Fixed errors.** A refused switch returns one of a fixed set of texts; any other failure reads
+  `could not switch the model`, never engine output or a path.
+- **Reduced environment.** The process keeps only the engine allow-list and `MISE_DATA_DIR`,
+  drops the gateway tokens, every `tokenEnv`, `HF_TOKEN`, `HUGGING_FACE_HUB_TOKEN` and all proxy
+  variables, and sets `HF_HUB_OFFLINE=1` and `TRANSFORMERS_OFFLINE=1`, so a switch cannot trigger
+  a download with your token.
+- **Private state.** Its config, log and engine logs live in a fresh 0700 directory under
+  `$XDG_RUNTIME_DIR/local-decider/` or `<data dir>/isolated/`, removed on a clean stop only if it
+  is still the directory it created. No port, socket, token or pidfile.
+
+Isolation assumes the agent cannot write local-decider's data directory or `XDG_RUNTIME_DIR`.
+
 ## What it protects
 
 | Control | Detail |
@@ -264,5 +288,10 @@ installed anyway.
   agent title.
 - **Claude Code mod redirects.** Its `$.http.fetch` API cannot refuse redirects, so the mod cannot
   apply the redirect protection used by the other clients.
+- **Isolated MCP hard kill.** If an `mcp --isolated` process is killed with SIGKILL, by the OOM
+  killer or a crash, its engine keeps running and its `isolated-*` state directory stays until you
+  kill and delete them by hand. Its engine port is released before the engine binds it, so a
+  local process could take it in between; the session's answers are advisory, so this cannot
+  gate a tool call.
 - **Remote MCP injection.** Injection is skipped for remote or token-mode gateways until follow-up
   F1 adds a daemon-side tool channel.

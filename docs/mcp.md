@@ -10,8 +10,10 @@ plugin authors who want to offer it to the agents their host launches.
 | --- | --- | --- |
 | stdio | `local-decider mcp` | Proxies to the running gateway. Use this in agent configs when the CLI is on `PATH`. |
 | Streamable HTTP | `POST http://127.0.0.1:8765/mcp` | Stateless; a fresh server per request. Served by the gateway itself. |
+| stdio, isolated | `local-decider mcp --isolated` | Runs its own in-process gateway with one local model; no listener. See [Isolated mode](#isolated-mode). |
 
-Both transports expose the same two tools, plus [`classify`](#classify) when you turn it on.
+Both shared transports expose the same two tools, plus [`classify`](#classify) when you turn it
+on. An isolated session adds [`models`](#models) and [`select_model`](#select_model).
 The stdio server reaches the gateway the way the CLI does: the URL comes from `config.yaml` or
 `LOCAL_DECIDER_URL`. `decide` and `classify` send only the bearer token (`LOCAL_DECIDER_TOKEN`,
 when set), never the control token. A `decide` call waits at most `decisionTimeoutMs`, and a
@@ -208,6 +210,240 @@ Example input for the shipped policies:
 | `routing`, `routing-budget`, `routing-task-kind` | `project`, `prompt` |
 
 Call `policies` for the authoritative list; your own policies may read other keys.
+
+### `models`
+
+Only in an [isolated session](#isolated-mode). Read-only, no arguments. It returns the session's
+active model and the catalogue models it may switch to, recommended first:
+
+```json
+{
+  "active": {
+    "engine": "llama-vulkan",
+    "model": "d3-lite-q8_0",
+    "device": null,
+    "state": "stopped"
+  },
+  "models": [
+    {
+      "engine": "llama-vulkan",
+      "model": "d3-mini-q4_k_m",
+      "label": "D3 Mini Q4_K_M",
+      "memoryGb": 5,
+      "recommended": true
+    }
+  ]
+}
+```
+
+`state` is the engine's state: `stopped`, `starting`, `ready` or `failed`. A model loads on the
+first decision, so a fresh session reads `stopped`. A model is listed when its engine is
+`strands-decider` or `llama-vulkan` and available on this platform, it is installed (see
+[Which models](#which-models)), and it fits the session's [memory budget](#memory). `memoryGb`
+is the larger of its RAM and GPU memory need. The list is not hardware-probed: a listed CUDA or
+Vulkan model can still fail to load on a machine without that device. A failure gives the tool error
+`could not list the models`.
+
+### `select_model`
+
+Only in an isolated session. Switches the session's model. Arguments:
+
+- `engine`: `strands-decider` or `llama-vulkan`;
+- `model`: a model id from `models`;
+- `device`: `strands-decider` only, one of `auto`, `cpu`, `mlx`, `mps`, `cuda`; default `auto`.
+
+It returns the new selection:
+
+```json
+{ "selected": { "engine": "llama-vulkan", "model": "d3-mini-q4_k_m", "device": null }, "state": "selected" }
+```
+
+- **When it takes effect.** The old model stops and the new one loads on the next decision.
+  Decisions already running finish on the old model; decisions that arrive during the switch may
+  fail open.
+- **Rate.** One switch at a time, and at most one successful switch every 5 seconds.
+- **Scope.** Only this session changes. The shared gateway, its `config.yaml` and other sessions
+  are untouched, and nothing is saved: the next session starts from its flags again.
+
+A refused switch is a tool error and leaves the model as it was. The error text is one of a fixed
+set, never engine output or a path:
+
+| Error | Why |
+| --- | --- |
+| `unknown engine`, `<engine> is not available in isolated mode` | The engine is not `strands-decider` or `llama-vulkan` |
+| `unknown model`, `unknown <engine> model` | The id is malformed or not in that engine's catalogue |
+| `device not supported` | A device with `llama-vulkan`, or a device the model cannot use |
+| `this model cannot run on mlx` | `mlx` with a transformers (v2) Strands model |
+| `<engine> is not available` | The engine is not supported or not installed on this machine |
+| `<engine> is attached to a server; isolated mode runs its own` | The engine's config names a server `url` |
+| `memory need unknown` | The catalogue has no size for the model |
+| `needs ~N GB; isolated mode allows ~M GB` | The model does not fit the [memory budget](#memory) |
+| `not downloaded or not verified` | The model is not installed, or a Strands model has no pinned revision |
+| `a model switch is already running` | Another `select_model` call has not finished |
+| `switched less than 5 s ago; retry later` | The cooldown |
+| `shutting down` | The session is stopping |
+| `could not switch the model` | Anything else |
+
+Before the session has finished starting, `models` and `select_model` wait for it; if it fails to
+start, every tool answers `the isolated session did not start`.
+
+## Isolated mode
+
+`local-decider mcp --isolated` gives one agent session a different decision model without
+writing any config or touching the shared gateway. It runs a gateway core inside the MCP process,
+with no TCP port, socket, tokens, pidfile or launch lock, and stops it when the client goes
+away. It does not need a running gateway. Linux and macOS only.
+
+```text
+local-decider mcp --isolated [--classify] [--engine E --model M [--device D]]
+```
+
+| Flag | Meaning |
+| --- | --- |
+| `--model M` | Start with catalogue model `M`. Without `--engine`, the engine is the one that has `M` in its catalogue |
+| `--engine E` | `strands-decider` or `llama-vulkan`; needs `--model` |
+| `--device D` | `strands-decider` only: `auto` (default), `cpu`, `mlx`, `mps` or `cuda`; needs `--model` |
+| `--classify` | Offer [`classify`](#classify) in this session even when `mcp.classify` is off |
+
+Without `--model`, the session starts with the shared gateway's default model, when that is a
+manual `strands-decider` or `llama-vulkan` selection. Otherwise (automatic selection, another
+engine) it exits with `the shared default model cannot run in isolated mode; pass --engine and
+--model`. Usage errors exit 2 and other startup failures 1, with one line on stderr; stdout
+carries only MCP frames.
+
+The session offers `policies`, `decide`, `models` and `select_model`, plus `classify` when
+`mcp.classify` or `--classify` is on. Every policy answers with the session's one model: per-policy
+models from `config.yaml` are dropped. Decisions are advisory as on the shared server, and hooks
+never reach the session.
+
+### Which models
+
+- **Engines:** `strands-decider` and `llama-vulkan` only. `llama-vulkan` runs on Linux x86_64
+  only. FastFlowLM, `openai-compatible`, `lmstudio`, `systemone-remote` and engines attached to a
+  server `url` are refused.
+- **Catalogue models only**, installed through the shared gateway first (`local-decider engine
+  install`, or `engine use` on the shared gateway). A GGUF must match its pinned SHA-256 record. A
+  Strands model needs a pinned revision and a non-empty Hugging Face snapshot at it. Strands
+  snapshots are checked for presence, not hash-verified: an incomplete snapshot fails the load,
+  and decisions fail open.
+- **One model at a time**, loaded on the first decision and unloaded after the shared
+  `idleUnloadMinutes`, at most 5 idle minutes. The engine options from `config.yaml`
+  (`engines.<id>`, such as the llama binary or Vulkan device) carry over.
+
+### Memory
+
+Admission uses an estimate from the catalogue: a session may load a model needing at most
+`min(40% of RAM, 80% of RAM minus the shared gateway's models)`. The shared gateway's models are
+counted from its config, not from what is loaded: its default model and every per-policy model at
+their catalogue size, 40% of RAM for automatic selection, a model of unknown size or a local
+engine attached to a server, and nothing for remote engines. A model of unknown size is refused.
+Other isolated sessions are not counted.
+
+### What it writes
+
+Nothing outside a private state directory, created with mode 0700 as
+`$XDG_RUNTIME_DIR/local-decider/isolated-XXXXXX` when `XDG_RUNTIME_DIR` is an absolute path, else
+`~/.local/share/local-decider/isolated/isolated-XXXXXX` (under `LOCAL_DECIDER_HOME` when set). If
+neither can be created, the session exits 1 with `isolated mode needs a private state directory;
+none could be created`. The session's config, decision log and engine logs live there, so its
+decisions never reach the shared decision log or `local-decider stats`. The directory is removed
+on a clean stop (see [Stopping](#stopping)).
+
+Shared settings, policies, venvs, engines and models (`~/.local/share/local-decider/models/gguf`)
+are read only; the session installs and downloads nothing. A legacy `state.json` is not migrated.
+
+### Environment
+
+At startup the MCP process reduces its own environment, which its engine inherits:
+
+- only the engine allow-list (path, locale, Python, Hugging Face, accelerator and linker
+  variables) and `MISE_DATA_DIR` are kept;
+- `LOCAL_DECIDER_TOKEN`, `LM_API_TOKEN`, every `tokenEnv` named in `config.yaml`, `HF_TOKEN`,
+  `HUGGING_FACE_HUB_TOKEN` and the proxy variables (`HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`,
+  `NO_PROXY` and their lowercase forms) are removed;
+- `HF_HUB_OFFLINE=1` and `TRANSFORMERS_OFFLINE=1` are set, so Strands loads only what is already
+  in the Hugging Face cache (`HF_HOME` and `HF_HUB_CACHE` are kept) and never downloads.
+
+### Stopping
+
+The session stops when the client closes stdin, ends the connection or exits, and on SIGINT,
+SIGTERM or SIGHUP. Running calls are aborted and the engine is stopped within 1.5 s; any engine
+process group still running then is killed with SIGKILL, the decision log is flushed and the state
+directory removed.
+
+### Adding it to an agent
+
+Claude Code, a session-only Strands model on CPU:
+
+```fish
+claude mcp add local-decider-cpu -- local-decider mcp --isolated --engine strands-decider --model StrandsAgents/strands-decider-2B-hobson-v21 --device cpu
+```
+
+Codex, in `~/.codex/config.toml`, a small GGUF on the GPU:
+
+```toml
+[mcp_servers.local-decider-lite]
+command = "local-decider"
+args = ["mcp", "--isolated", "--engine", "llama-vulkan", "--model", "d3-lite-q8_0"]
+```
+
+Any client with a JSON MCP config:
+
+```json
+{ "mcpServers": { "local-decider-lite": { "command": "local-decider", "args": ["mcp", "--isolated", "--model", "d3-lite-q8_0"] } } }
+```
+
+The agent can then call `models` and `select_model` to change its own session's model.
+
+### Why the shared server has no model tools
+
+`models` and `select_model` exist only in isolated stdio sessions, never on `local-decider mcp`
+without `--isolated`, `POST /mcp` or a plugin's server. The shared gateway's model gates hook
+decisions for every harness, so an agent must not be able to change it, or swap the model that
+judges its own tool calls. An isolated session's model answers only that session's advisory
+`decide` and `classify` calls. It is chosen from local, verified catalogue models, its
+switches never write `config.yaml`, and benchmarks, config reloads and selection changes are
+refused inside it.
+
+### Limits
+
+- Each session loads its own copy of its model; two sessions with the same model use twice the
+  memory.
+- No memory accounting across sessions: several isolated sessions can together overflow the
+  machine.
+- No hardware probe at admission: a model whose GPU is missing fails to load, and decisions fail
+  open.
+- A hard kill (SIGKILL, OOM, a crash) of the MCP process leaves its engine running and its state
+  directory in place. Kill the engine by hand and delete the stale `isolated-*` directory.
+- The engine port is chosen and released before the engine binds it, so another local process
+  could take it in between. Isolated answers are advisory, so this can mislead a session but never
+  gate a tool call.
+- No FastFlowLM, remote, attached or per-policy models.
+- Not on Windows: it exits 2 with `isolated mode is not supported on Windows`.
+
+### Another HTTP gateway
+
+`gateway run --isolated` does not exist. For a second gateway with its own model over HTTP, run
+one with its own data and config directories and port:
+
+```sh
+mkdir -p ~/ld-second/config
+cp ~/.config/local-decider/config.yaml ~/ld-second/config/
+LOCAL_DECIDER_HOME=~/ld-second/data LOCAL_DECIDER_CONFIG_DIR=~/ld-second/config \
+  local-decider gateway run --port 8766
+```
+
+Point clients at it with `LOCAL_DECIDER_URL=http://127.0.0.1:8766`, or the MCP endpoint
+`http://127.0.0.1:8766/mcp`. It has its own venvs, engines and GGUF files, so install its engine
+and model there; Strands weights come from the shared Hugging Face cache. Its memory is not
+counted against the first gateway's.
+
+### Several models at once
+
+The shared gateway already runs several models: its default model plus up to 3 per-policy models
+([models.md](models.md#6-switching-the-model-for-one-decision)), within 80% of RAM. Beyond that,
+more models means more isolated sessions, one model each, with no shared memory accounting
+between them.
 
 ## What MCP callers can and cannot do
 

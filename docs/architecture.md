@@ -55,6 +55,14 @@ flowchart LR
 | Paseo plugin | `packages/paseo-plugin` | Hooks, decision rows, settings and status screens; never runs a model in-process |
 | Policies | `policies/` | Default policies and eval fixtures |
 
+**Isolated sessions.** `local-decider mcp --isolated` runs the gateway core (decider, policies,
+engine control and decision store) inside the MCP process, with no HTTP listener, socket, tokens
+or pidfile, and one `strands-decider` or `llama-vulkan` model that the agent can switch with the
+`models` and `select_model` tools. Its config and decision store live in a private state directory
+under `$XDG_RUNTIME_DIR/local-decider/` or `<data>/isolated/`, removed on stop. It reads the
+shared `config.yaml`, policies, venvs, engines and GGUF files (`<data>/models/gguf`) and writes
+none of them; the shared gateway never sees it. See [mcp.md](mcp.md#isolated-mode).
+
 ### Repository layout
 
 | Path | What it is |
