@@ -52,9 +52,10 @@ function fakeProcess(): FakeProcess {
   return new EventEmitter() as FakeProcess;
 }
 
-function fixture(name: string): string {
-  return fileURLToPath(new URL(`fixtures/${name}`, import.meta.url));
-}
+const FIXTURES = {
+  naturalExit: fileURLToPath(new URL('./fixtures/lifecycle-natural-exit.mjs', import.meta.url)),
+  signals: fileURLToPath(new URL('./fixtures/lifecycle-signals.mjs', import.meta.url)),
+} as const;
 
 interface Run {
   readonly proc: ChildProcess;
@@ -63,8 +64,8 @@ interface Run {
   readonly exit: Promise<[number | null, NodeJS.Signals | null]>;
 }
 
-function runFixture(name: string): Run {
-  const proc = spawn(process.execPath, [fixture(name)], { stdio: ['ignore', 'pipe', 'pipe'] });
+function runFixture(script: string): Run {
+  const proc = spawn(process.execPath, [script], { stdio: ['ignore', 'pipe', 'pipe'] });
   const out = { text: '' };
   const err = { text: '' };
   proc.stdout?.setEncoding('utf8').on('data', (chunk: string) => (out.text += chunk));
@@ -222,7 +223,7 @@ describe('isolated lifecycle', () => {
   });
 
   it('keeps the stop code when the process exits on its own', async () => {
-    const run = runFixture('lifecycle-natural-exit.mjs');
+    const run = runFixture(FIXTURES.naturalExit);
     const [code, signal] = await within(run.exit, 5000);
     assert.equal(signal, null);
     assert.equal(code, 1);
@@ -233,7 +234,7 @@ describe('isolated lifecycle', () => {
     'stops once on repeated signals during a hanging closer and kills the child',
     { skip: process.platform === 'win32' },
     async () => {
-      const run = runFixture('lifecycle-signals.mjs');
+      const run = runFixture(FIXTURES.signals);
       let pid: number | undefined;
       try {
         pid = await waitFor(() => {
