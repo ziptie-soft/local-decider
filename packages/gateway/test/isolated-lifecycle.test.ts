@@ -3,6 +3,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { EventEmitter, once } from 'node:events';
 import { describe, it } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
 
 import { reapChildren, sealChildren, trackChild } from '../src/engines/child-reaper.ts';
 import { IsolatedLifecycle, type LifecycleOptions } from '../src/isolated-lifecycle.ts';
@@ -45,8 +46,58 @@ async function within<T>(promise: Promise<T>, ms: number): Promise<T> {
   }
 }
 
-function fakeProcess(): EventEmitter & Pick<NodeJS.Process, 'on'> {
-  return new EventEmitter() as EventEmitter & Pick<NodeJS.Process, 'on'>;
+type FakeProcess = EventEmitter & Pick<NodeJS.Process, 'on' | 'exitCode'>;
+
+function fakeProcess(): FakeProcess {
+  return new EventEmitter() as FakeProcess;
+}
+
+function fixture(name: string): string {
+  return fileURLToPath(new URL(`fixtures/${name}`, import.meta.url));
+}
+
+interface Run {
+  readonly proc: ChildProcess;
+  readonly out: { text: string };
+  readonly err: { text: string };
+  readonly exit: Promise<[number | null, NodeJS.Signals | null]>;
+}
+
+function runFixture(name: string): Run {
+  const proc = spawn(process.execPath, [fixture(name)], { stdio: ['ignore', 'pipe', 'pipe'] });
+  const out = { text: '' };
+  const err = { text: '' };
+  proc.stdout?.setEncoding('utf8').on('data', (chunk: string) => (out.text += chunk));
+  proc.stderr?.setEncoding('utf8').on('data', (chunk: string) => (err.text += chunk));
+  const exit = once(proc, 'exit') as Promise<[number | null, NodeJS.Signals | null]>;
+  return { proc, out, err, exit };
+}
+
+async function waitFor<T>(probe: () => T | undefined, ms: number): Promise<T> {
+  const deadline = performance.now() + ms;
+  for (;;) {
+    const found = probe();
+    if (found !== undefined) {
+      return found;
+    }
+    if (performance.now() > deadline) {
+      throw new Error(`not seen within ${ms} ms`);
+    }
+    await delay(10);
+  }
+}
+
+function alive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function count(text: string, line: string): number {
+  return text.split('\n').filter((found) => found === line).length;
 }
 
 /** A group leader that ignores SIGTERM, so only SIGKILL ends it. */
@@ -73,6 +124,7 @@ describe('isolated lifecycle', () => {
     await within(lifecycle.stop('x', 1), 1000);
     assert.equal(closed, 1);
     assert.deepEqual(codes, [0]);
+    assert.equal(proc.exitCode, 0);
     assert.deepEqual(
       lines.filter((line) => line.includes('stopping')),
       ['local-decider: stopping (SIGTERM)'],
@@ -168,6 +220,46 @@ describe('isolated lifecycle', () => {
     closing.resolve();
     await within(stopped, 1000);
   });
+
+  it('keeps the stop code when the process exits on its own', async () => {
+    const run = runFixture('lifecycle-natural-exit.mjs');
+    const [code, signal] = await within(run.exit, 5000);
+    assert.equal(signal, null);
+    assert.equal(code, 1);
+    assert.equal(count(run.out.text, 'final'), 1);
+  });
+
+  it(
+    'stops once on repeated signals during a hanging closer and kills the child',
+    { skip: process.platform === 'win32' },
+    async () => {
+      const run = runFixture('lifecycle-signals.mjs');
+      let pid: number | undefined;
+      try {
+        pid = await waitFor(() => {
+          const match = /^ready (\d+)$/m.exec(run.out.text);
+          return match === null ? undefined : Number(match[1]);
+        }, 5000);
+        run.proc.kill('SIGTERM');
+        await delay(50);
+        run.proc.kill('SIGTERM');
+        run.proc.kill('SIGINT');
+        const [code, signal] = await within(run.exit, 3000);
+        assert.equal(signal, null);
+        assert.equal(code, 0);
+        assert.equal(count(run.out.text, 'final'), 1);
+        assert.equal(count(run.err.text, 'local-decider: stopping (SIGTERM)'), 1);
+        assert.ok(run.err.text.includes('local-decider: stop budget reached'));
+        const child = pid;
+        await waitFor(() => (alive(child) ? undefined : true), 2000);
+      } finally {
+        run.proc.kill('SIGKILL');
+        if (pid !== undefined && alive(pid)) {
+          process.kill(-pid, 'SIGKILL');
+        }
+      }
+    },
+  );
 
   // Sealing is process-wide: keep this case last.
   it(

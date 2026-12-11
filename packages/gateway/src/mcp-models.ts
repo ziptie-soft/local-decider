@@ -69,8 +69,9 @@ export function registerModelTools(server: McpServer, models: McpModels): void {
         );
         return jsonText(result);
       } catch (error) {
-        // The SDK sends only the message; the cause stays in-process.
-        throw new Error(switchErrorMessage(error), { cause: error });
+        // No cause: the backend error may name private paths and must not leave the process.
+        // oxlint-disable-next-line eslint/preserve-caught-error
+        throw new Error(switchErrorMessage(error));
       }
     },
   );

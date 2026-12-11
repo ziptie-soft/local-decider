@@ -10,6 +10,7 @@ export interface LifecycleOptions {
 
 type Closer = () => Promise<void>;
 type Final = () => void;
+type LifecycleProcess = Pick<NodeJS.Process, 'on' | 'exitCode'>;
 
 const STOP_SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const;
 
@@ -27,6 +28,7 @@ export class IsolatedLifecycle {
   readonly #closers: Closer[] = [];
   readonly #finals: Final[] = [];
   #stopped: Promise<void> | undefined;
+  #proc: LifecycleProcess | undefined;
   #finalsRan = false;
 
   constructor(options: LifecycleOptions) {
@@ -66,6 +68,11 @@ export class IsolatedLifecycle {
       const done = Promise.withResolvers<void>();
       // Set before aborting, so an abort listener that calls stop or own sees the stop.
       this.#stopped = done.promise;
+      // A natural exit (pending closers, no handles left, the budget timer unref'd) still
+      // reports the first stop's code.
+      if (this.#proc !== undefined) {
+        this.#proc.exitCode = code;
+      }
       this.#controller.abort();
       this.#options.log(`local-decider: stopping (${reason})`);
       void this.#run(code).finally(done.resolve);
@@ -87,9 +94,10 @@ export class IsolatedLifecycle {
   /**
    * Persistent signal listeners (never `once`), so a second signal still finds a listener
    * besides the child reaper's and never falls through to its re-raise; the exit listener
-   * runs the finals when the process ends without a stop.
+   * runs the finals when the process ends without a stop. A stop sets `proc.exitCode`.
    */
-  install(proc: Pick<NodeJS.Process, 'on'>): void {
+  install(proc: LifecycleProcess): void {
+    this.#proc = proc;
     for (const name of STOP_SIGNALS) {
       proc.on(name, () => void this.stop(name, 0));
     }

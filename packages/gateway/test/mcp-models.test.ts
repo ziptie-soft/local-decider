@@ -1,5 +1,6 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
@@ -11,6 +12,7 @@ import {
   type McpModelsView,
   type McpSelectResult,
 } from '../src/isolated-contract.ts';
+import { registerModelTools } from '../src/mcp-models.ts';
 import { connectMcpServer, deciderBackend, type McpBackend } from '../src/mcp.ts';
 import { FakeEngine, tempLog } from './helpers.ts';
 
@@ -166,6 +168,29 @@ describe('MCP model tools', () => {
     assert.equal(result['isError'], true);
     assert.equal(text(result), 'could not switch the model');
     assert.equal(text(result).includes('/home'), false);
+  });
+
+  it('throws a message-only error that keeps no cause', async () => {
+    type Handler = (args: unknown, extra: { signal: AbortSignal }) => Promise<unknown>;
+    const handlers = new Map<string, Handler>();
+    const server = {
+      registerTool: (name: string, _config: unknown, handler: Handler) => {
+        handlers.set(name, handler);
+      },
+    } as unknown as McpServer;
+    registerModelTools(server, fakeModels(new Error('ENOENT: /home/u/secret')));
+    const select = handlers.get('select_model');
+    assert.ok(select !== undefined);
+    const error = await select(
+      { engine: 'llama-vulkan', model: 'big' },
+      { signal: new AbortController().signal },
+    ).then(
+      () => assert.fail('select did not fail'),
+      (caught: unknown) => caught,
+    );
+    assert.ok(error instanceof Error);
+    assert.equal(error.message, 'could not switch the model');
+    assert.equal(error.cause, undefined);
   });
 
   it('are never offered by the decider backend', () => {
