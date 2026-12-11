@@ -126,6 +126,12 @@ import {
 
 const SWITCHABLE_ENGINES: readonly EngineId[] = SELECTABLE_IDS;
 
+/** Engines whose model presence is read from disk; the others ask a tool (`flm list`). */
+const ON_DISK_PRESENCE: ReadonlySet<string> = new Set<EngineId>([
+  'strands-decider',
+  'llama-vulkan',
+]);
+
 /** Why an override cannot run on a gateway whose default model is fixed by config.yaml. */
 const NOT_SWITCHABLE_REASON = 'the default model cannot switch';
 
@@ -1185,6 +1191,9 @@ export class EngineControl implements BenchmarkHost {
 
   /** Whether `model` is downloaded right now, bypassing the presence cache the listings share. */
   async #presentNow(model: ModelDescriptor): Promise<boolean> {
+    // A guarded control starts no process to admit a model: one whose presence only a tool
+    // knows counts as not downloaded, so the guard refuses it.
+    if (this.#selectGuard !== undefined && !ON_DISK_PRESENCE.has(model.engine)) return false;
     if (this.#installedOverride !== undefined) {
       return (await this.#installedOverride([model.id])).get(model.id) === true;
     }
@@ -1674,6 +1683,7 @@ export class EngineControl implements BenchmarkHost {
   }
 
   download(engine: string, model: string): Download {
+    this.#refuseUnderGuard();
     const entry = catalogModel(model, engine as EngineId);
     if (entry === undefined) {
       throw new DownloadError(400, `unknown ${engine} model "${model}"`);
@@ -1683,6 +1693,7 @@ export class EngineControl implements BenchmarkHost {
 
   /** Deletes a downloaded model's files; refused while it is in use or downloading. */
   async removeModel(engine: string, model: string): Promise<void> {
+    this.#refuseUnderGuard();
     const entry = catalogModel(model, engine as EngineId);
     const provider: RemoveProvider | undefined = engineDescriptor(engine);
     const remove = provider?.removeModel;
