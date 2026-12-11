@@ -1,4 +1,13 @@
-import { closeSync, constants, fstatSync, mkdtempSync, openSync, rmSync } from 'node:fs';
+import {
+  chmodSync,
+  closeSync,
+  constants,
+  fstatSync,
+  mkdtempSync,
+  openSync,
+  rmdirSync,
+  rmSync,
+} from 'node:fs';
 import { totalmem } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 
@@ -23,9 +32,10 @@ import {
   type McpModels,
 } from './isolated-contract.ts';
 import { isolatedBudgetBytes, isolatedModels, isolatedRefusal } from './isolated-models.ts';
+import { catalogModel } from './models.ts';
 import type { Paths } from './paths.ts';
 import { loadPolicies, policyDirs } from './policies.ts';
-import { ensurePrivateDirectory, ensurePrivatePaths } from './private-paths.ts';
+import { ensurePrivatePaths, ensureStrictPrivateDirectory, PRIVATE_MODE } from './private-paths.ts';
 import { startEmbedded, type Embedded } from './runtime.ts';
 
 export interface IsolatedFlags {
@@ -70,6 +80,8 @@ export interface IsolatedSession {
 const SHARED_DEFAULT_REFUSED =
   'the shared default model cannot run in isolated mode; pass --engine and --model';
 
+export const LLAMA_DEVICE_REFUSED = '--device is not supported with llama-vulkan';
+
 /** Secrets and network settings an isolated gateway and its engines never see. */
 const WITHHELD = [
   'LOCAL_DECIDER_TOKEN',
@@ -86,6 +98,15 @@ const WITHHELD = [
   'no_proxy',
 ];
 
+/**
+ * Allowed prefixes still pass names like `NVIDIA_API_KEY` or `HF_*_TOKEN`: drop anything shaped
+ * like a secret, and llama-server's `LLAMA_ARG_*` settings, which could override its launch.
+ */
+const WITHHELD_PATTERNS: readonly RegExp[] = [
+  /TOKEN|KEY|SECRET|PASSWORD|CREDENTIAL/i,
+  /^LLAMA_ARG_/,
+];
+
 /** Engine config keys that point at a server the isolated gateway does not run. */
 const REMOTE_KEYS: ReadonlySet<string> = new Set(['url', 'tokenEnv']);
 
@@ -99,12 +120,24 @@ function withoutKeys(block: object, keys: ReadonlySet<string>): Record<string, u
   return Object.fromEntries(Object.entries(block).filter(([key]) => !keys.has(key)));
 }
 
-/** The selection named by `--model` (and `--engine`, `--device`). */
+/** The isolated engine whose catalogue has `model`, if any. */
+export function catalogEngineOf(model: string): IsolatedEngine | undefined {
+  const engine = allModels().find(
+    (entry) => entry.id === model && isIsolatedEngine(entry.engine),
+  )?.engine;
+  return isIsolatedEngine(engine) ? engine : undefined;
+}
+
+/**
+ * The selection named by `--model` (and `--engine`, `--device`). A device is checked against the
+ * engine, given or found in the catalogue.
+ */
 function flaggedSelection(model: string, flags: IsolatedFlags): EngineSelection {
-  const engine =
-    flags.engine ??
-    allModels().find((entry) => entry.id === model && isIsolatedEngine(entry.engine))?.engine;
+  const engine = flags.engine ?? catalogEngineOf(model);
   if (engine === undefined) throw new UsageError(`unknown model ${model}; pass --engine`);
+  if (engine === 'llama-vulkan' && flags.device !== undefined) {
+    throw new UsageError(LLAMA_DEVICE_REFUSED);
+  }
   return {
     engine,
     model,
@@ -145,21 +178,38 @@ export function scrubEnvironment(env: NodeJS.ProcessEnv, seed: GatewayConfig): v
   for (const name of Object.keys(env)) {
     const allowed =
       name === 'MISE_DATA_DIR' || ENGINE_ENV_ALLOW.some((pattern) => pattern.test(name));
-    if (!allowed || withheld.has(name)) delete env[name];
+    const dropped = withheld.has(name) || WITHHELD_PATTERNS.some((pattern) => pattern.test(name));
+    if (!allowed || dropped) delete env[name];
   }
   env['HF_HUB_OFFLINE'] = '1';
   env['TRANSFORMERS_OFFLINE'] = '1';
 }
 
-function createStateDir(parent: string): StateDir {
-  ensurePrivateDirectory(parent);
-  const path = mkdtempSync(join(parent, 'isolated-'));
+function identifyStateDir(path: string): StateDir {
   const fd = openSync(path, DIRECTORY_FLAGS);
   try {
     const { dev, ino } = fstatSync(fd);
     return { path, dev, ino };
   } finally {
     closeSync(fd);
+  }
+}
+
+/** A new instance dir under `parent`, which must be (or be created as) our private real directory. */
+function createStateDir(parent: string): StateDir {
+  ensureStrictPrivateDirectory(parent);
+  const path = mkdtempSync(join(parent, 'isolated-'));
+  try {
+    // mkdtemp's 0700 is narrowed by the umask; a 0000 dir could not even be opened.
+    chmodSync(path, PRIVATE_MODE);
+    return identifyStateDir(path);
+  } catch (error) {
+    try {
+      rmdirSync(path); // Still empty: nothing else knows the path yet.
+    } catch {
+      // Left behind; the startup error is what matters.
+    }
+    throw error;
   }
 }
 
@@ -226,11 +276,21 @@ function isolatedEngineBlock(
   };
 }
 
-/** The isolated engines' option blocks, without a remote server; undefined when none is set. */
-function isolatedEngineOptions(seed: GatewayConfig): Record<string, unknown> | undefined {
+/**
+ * The isolated engines' option blocks, without a remote server; undefined when none is set. When
+ * the session starts on another engine than the seed's `engine` block, that block becomes its
+ * engine's options: the shared gateway builds that engine from it, ahead of `engines.<id>`.
+ */
+function isolatedEngineOptions(
+  seed: GatewayConfig,
+  initial: EngineSelection,
+): Record<string, unknown> | undefined {
   const out: Record<string, unknown> = {};
   for (const id of ISOLATED_ENGINES) {
-    const block = seed.engines?.[id];
+    const block =
+      seed.engine.type === id && id !== initial.engine
+        ? withoutKeys(seed.engine, new Set(['type']))
+        : seed.engines?.[id];
     if (block !== undefined) out[id] = withoutKeys(block, REMOTE_KEYS);
   }
   return Object.keys(out).length > 0 ? out : undefined;
@@ -242,7 +302,7 @@ export function isolatedConfig(
   initial: EngineSelection,
   flags: IsolatedFlags,
 ): GatewayConfig {
-  const engines = isolatedEngineOptions(seed);
+  const engines = isolatedEngineOptions(seed, initial);
   const policies = Object.fromEntries(
     Object.entries(seed.policies).map(([id, settings]) => [
       id,
@@ -289,6 +349,11 @@ export async function startIsolatedEmbedded(
   seams: IsolatedSeams,
 ): Promise<IsolatedSession> {
   const initial = initialSelection(seed, flags);
+  // Before the config schema sees it (llama-vulkan's is strict about model ids), and with the
+  // admission's own fixed text.
+  if (catalogModel(initial.model, initial.engine) === undefined) {
+    throw new IsolatedRefusal(`unknown ${initial.engine} model`);
+  }
   scrubEnvironment(seams.env, seed);
   owner.final(() => {
     sealChildren();
@@ -325,7 +390,10 @@ export async function startIsolatedEmbedded(
     policies,
     admit: async (control) => {
       owner.signal.throwIfAborted();
-      guard(initial, await control.candidate(initial));
+      const facts = await control.candidate(initial);
+      // Stopping may have begun while the facts were read: start nothing then.
+      owner.signal.throwIfAborted();
+      guard(initial, facts);
     },
   });
   flush = () => embedded.flushLog();

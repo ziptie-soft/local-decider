@@ -1,5 +1,6 @@
 import type { GatewayConfig } from './config.ts';
 import type { EngineControl, EngineSelection, SelectionFacts } from './engine-control.ts';
+import { isOpenAILike } from './engine-discovery.ts';
 import { DEVICES, type ModelDescriptor } from './engines/descriptor.ts';
 import { allModels, engineDescriptor, type EngineId } from './engines/registry.ts';
 import {
@@ -35,33 +36,65 @@ function modelNeedGb(model: ModelDescriptor): number | null {
   return model.memoryGb === null ? null : Math.max(model.memoryGb, model.gpuMemoryGb ?? 0);
 }
 
-/** What the shared gateway may hold for one selection, in bytes. */
-function selectionReserve(engine: EngineId, model: string, totalBytes: number): number {
-  if (REMOTE_ENGINES.has(engine)) return 0;
-  const catalog = catalogModel(model, engine);
-  const need = catalog === undefined ? null : modelNeedGb(catalog);
-  return need === null ? ISOLATED_SHARE * totalBytes : need * 1e9;
-}
-
-/** Whether the seed's block for `engine` points at a server the shared gateway does not run. */
+/**
+ * Whether the seed's block for `engine` points at a server the shared gateway does not run: the
+ * `engine` block for its own type, else `engines.<engine>`, as the shared gateway builds engines.
+ */
 function seedAttached(seed: GatewayConfig, engine: EngineId): boolean {
   const block: { readonly url?: unknown } | undefined =
     seed.engine.type === engine ? seed.engine : seed.engines?.[engine];
   return block?.url !== undefined;
 }
 
-/** What the shared gateway may hold for its default model, in bytes. */
-function defaultReserve(seed: GatewayConfig, totalBytes: number): number {
-  const selection = seed.selection;
-  if (selection?.mode === 'auto') return ISOLATED_SHARE * totalBytes;
-  const { engine, model } =
-    selection?.engine !== undefined && selection.model !== undefined
-      ? { engine: selection.engine, model: selection.model }
-      : { engine: seed.engine.type, model: seed.engine.model };
-  if (!REMOTE_ENGINES.has(engine) && seedAttached(seed, engine)) {
-    return ISOLATED_SHARE * totalBytes;
-  }
-  return selectionReserve(engine, model, totalBytes);
+/**
+ * What the shared gateway may hold for one selection, in bytes: nothing for a remote engine,
+ * 40 % for a local engine attached to a server or a model of unknown size, else its need.
+ */
+function selectionReserve(
+  seed: GatewayConfig,
+  engine: EngineId,
+  model: string,
+  totalBytes: number,
+): number {
+  if (REMOTE_ENGINES.has(engine)) return 0;
+  if (seedAttached(seed, engine)) return ISOLATED_SHARE * totalBytes;
+  const catalog = catalogModel(model, engine);
+  const need = catalog === undefined ? null : modelNeedGb(catalog);
+  return need === null ? ISOLATED_SHARE * totalBytes : need * 1e9;
+}
+
+interface SharedSelection {
+  readonly engine: EngineId;
+  readonly model: string;
+}
+
+/**
+ * The saved manual selection the shared gateway starts with, or null when it keeps its `engine`
+ * block: as its EngineControl does, a local engine's model must be one it knows.
+ */
+function savedSelection(seed: GatewayConfig): SharedSelection | null {
+  const { selection, engine: block } = seed;
+  if (selection?.engine === undefined || selection.model === undefined) return null;
+  const { engine, model } = selection;
+  const known =
+    isOpenAILike(engine) ||
+    catalogModel(model, engine) !== undefined ||
+    (engine === block.type && model === block.model);
+  return known ? { engine, model } : null;
+}
+
+/**
+ * The shared gateway's default model as its EngineControl resolves it; null for automatic
+ * selection. A gateway whose `engine` block is remote or attached never switches away from it.
+ */
+function sharedDefault(seed: GatewayConfig): SharedSelection | null {
+  const block = seed.engine;
+  const fixed = { engine: block.type, model: block.model };
+  const switchable =
+    block.type !== 'systemone-remote' && (isOpenAILike(block.type) || block.url === undefined);
+  if (!switchable) return fixed;
+  if (seed.selection?.mode === 'auto') return null;
+  return savedSelection(seed) ?? fixed;
 }
 
 /**
@@ -69,10 +102,14 @@ function defaultReserve(seed: GatewayConfig, totalBytes: number): number {
  * left of 80 % once the shared gateway's default and per-policy models are counted. An estimate.
  */
 export function isolatedBudgetBytes(seed: GatewayConfig, totalBytes: number): number {
-  let reserve = defaultReserve(seed, totalBytes);
+  const primary = sharedDefault(seed);
+  let reserve =
+    primary === null
+      ? ISOLATED_SHARE * totalBytes
+      : selectionReserve(seed, primary.engine, primary.model, totalBytes);
   for (const { selection } of Object.values(seed.policies)) {
     if (selection !== undefined) {
-      reserve += selectionReserve(selection.engine, selection.model, totalBytes);
+      reserve += selectionReserve(seed, selection.engine, selection.model, totalBytes);
     }
   }
   const budget = Math.min(ISOLATED_SHARE * totalBytes, TOTAL_SHARE * totalBytes - reserve);
