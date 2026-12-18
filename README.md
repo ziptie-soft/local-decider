@@ -218,7 +218,9 @@ a terminal that cannot be read, drops the turn without a notification.
 
 The plugin offers the gateway's MCP server to the agents Orca launches. Agents get two tools:
 `decide` asks the local model a fixed-choice question through a policy (the answer is advisory),
-and `policies` lists the policies an agent can call.
+and `policies` lists the policies an agent can call. A third, `classify`, asks the model one
+question about one text with options the agent supplies, without a policy. It is off by default:
+run `local-decider config mcp-classify on` to offer it, and agents get it on their next call.
 
 <details>
 <summary>Details</summary>
