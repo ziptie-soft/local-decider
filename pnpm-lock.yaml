@@ -232,7 +232,11 @@ importers:
 
   packages/launcher: {}
 
-  packages/orca-plugin: {}
+  packages/orca-plugin:
+    devDependencies:
+      '@ziptie-soft/local-decider':
+        specifier: workspace:*
+        version: link:../gateway
 
   packages/paseo-plugin:
     devDependencies:
@@ -251,6 +255,9 @@ importers:
       '@types/react':
         specifier: ~19.3.3
         version: 19.3.3
+      '@ziptie-soft/local-decider':
+        specifier: workspace:*
+        version: link:../gateway
       '@ziptie-soft/local-decider-core':
         specifier: workspace:*
         version: link:../core
@@ -266,11 +273,18 @@ importers:
 
   packages/pi-plugin:
     devDependencies:
+      '@ziptie-soft/local-decider':
+        specifier: workspace:*
+        version: link:../gateway
       '@ziptie-soft/local-decider-core':
         specifier: workspace:*
         version: link:../core
 
-  plugins/local-decider: {}
+  plugins/local-decider:
+    devDependencies:
+      '@ziptie-soft/local-decider':
+        specifier: workspace:*
+        version: link:../../packages/gateway
 
 packages:
 

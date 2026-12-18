@@ -38,12 +38,18 @@
     "LICENSE",
     "NOTICE"
   ],
+  "type": "module",
   "publishConfig": {
     "access": "public",
     "provenance": true
   },
   "scripts": {
-    "prepublishOnly": "test -s dist/local-decider-hook.mjs && test -s hooks/local-decider-auto-mode.mjs"
+    "prepublishOnly": "test -s dist/local-decider-hook.mjs && test -s hooks/local-decider-auto-mode.mjs",
+    "test": "node --test --import ../../scripts/test-tmpdir.mjs --conditions=source 'test/**/*.test.ts'",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "devDependencies": {
+    "@ziptie-soft/local-decider": "workspace:*"
   },
   "localDecider": {
     "gateway": "3.7.1"

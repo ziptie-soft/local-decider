@@ -37,6 +37,7 @@
     "typecheck": "tsc -p tsconfig.json"
   },
   "devDependencies": {
+    "@ziptie-soft/local-decider": "workspace:*",
     "@ziptie-soft/local-decider-core": "workspace:*"
   },
   "engines": {

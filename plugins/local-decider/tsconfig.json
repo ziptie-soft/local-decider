@@ -1,0 +1,11 @@
+{
+  // The plugin ships the hook bundle built from packages/hooks; this only typechecks the tests.
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "declaration": false,
+    "declarationMap": false,
+    "sourceMap": false
+  },
+  "include": ["test/**/*"]
+}

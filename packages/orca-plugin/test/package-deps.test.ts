@@ -37,14 +37,17 @@ describe('plugin sources', () => {
     assert.deepEqual([...bare], []);
   });
 
-  it('declare no dependencies to install', () => {
+  // The one devDependency is the gateway the contract test runs (test/gateway-contract.test.ts):
+  // through it, release-please's node-workspace plugin releases this plugin with each gateway pin.
+  it('declare no dependencies to install, and only the gateway as a devDependency', () => {
     const manifest = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as Record<
       string,
       unknown
     >;
-    for (const key of ['dependencies', 'devDependencies', 'peerDependencies']) {
+    for (const key of ['dependencies', 'peerDependencies', 'optionalDependencies']) {
       assert.equal(manifest[key], undefined, key);
     }
+    assert.deepEqual(manifest['devDependencies'], { '@ziptie-soft/local-decider': 'workspace:*' });
   });
 
   it('keep the plugin and package versions in step', () => {

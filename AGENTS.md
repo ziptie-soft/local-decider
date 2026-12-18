@@ -60,6 +60,10 @@ run with `--conditions=source`, builds resolve `dist/`.
   line. GitHub enforces it; release-please derives versions from it.
   A commit touching only `policies/` does not reach the changelog (release-please has no
   `additional-paths`): also touch a `packages/gateway` file, or release by hand.
+- Every host plugin devDepends on `@ziptie-soft/local-decider` (`workspace:*`) and runs a
+  contract test against it (`@ziptie-soft/local-decider/testing`), so release-please's
+  node-workspace plugin releases each plugin with the new gateway pin on every gateway release;
+  keep both.
 - Keep functions under the `cccc.toml` ceilings by splitting them; don't raise the ceilings.
 - Workflows: pin every `uses:` to a full commit SHA with a `# vX.Y.Z` comment, keep
   `permissions` minimal per job and set `timeout-minutes`.
