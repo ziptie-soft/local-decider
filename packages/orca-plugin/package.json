@@ -35,8 +35,11 @@
   "type": "module",
   "scripts": {
     "build": "pnpm run typecheck",
-    "test": "node --test --import ../../scripts/test-tmpdir.mjs 'test/**/*.test.ts'",
+    "test": "node --test --import ../../scripts/test-tmpdir.mjs --conditions=source 'test/**/*.test.ts'",
     "typecheck": "tsc -p tsconfig.json"
+  },
+  "devDependencies": {
+    "@ziptie-soft/local-decider": "workspace:*"
   },
   "engines": {
     "node": ">=24.15"

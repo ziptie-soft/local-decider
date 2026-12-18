@@ -17,8 +17,8 @@ for want in dist/local-decider-hook.mjs hooks/local-decider-auto-mode.mjs hooks/
     status=1
   fi
 done
-if printf '%s\n' "$listing" | grep -q '"path": "tests/'; then
-  echo "::error::npm pack includes tests/" >&2
+if printf '%s\n' "$listing" | grep -q '"path": "tests\{0,1\}/'; then
+  echo "::error::npm pack includes test/ or tests/" >&2
   status=1
 fi
 [ "$status" -eq 0 ] || exit "$status"
