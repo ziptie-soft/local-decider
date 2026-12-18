@@ -124,7 +124,8 @@ export function strandsSpec(
         device.resolved,
         pinnedCheckpoint(hfCacheDir(tools?.env, process.env), config.model),
         // Only the managed venv's version is known; a binary on PATH keeps upstream defaults.
-        tools?.strandsDecider === undefined &&
+        // `tools.strandsDecider` also resolves to the managed binary, so compare paths.
+        binary === strandsBinary(paths) &&
           strandsAtLeast(strandsVenvPackages(paths)?.strands, 0, 5),
       );
       return managedLauncher() === undefined
