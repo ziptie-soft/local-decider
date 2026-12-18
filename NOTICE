@@ -11,7 +11,7 @@ their `instructions` and `criteria` fields) implemented in `packages/core/src/sy
 the training row format that `local-decider labels export --format strands` writes
 (`docs/fine-tuning.md`), follow the Strands Decider project:
 
-- Strands Decider, https://github.com/strands-labs/strands-decider (tag v0.4.0), Apache License 2.0.
+- Strands Decider, https://github.com/strands-labs/strands-decider (tag v0.5.0), Apache License 2.0.
   Its LICENSE file names no copyright holder and the repository ships no NOTICE file, so there is
   no upstream notice text to reproduce under Apache-2.0 section 4(d). Copyright remains with the
   Strands Decider authors.

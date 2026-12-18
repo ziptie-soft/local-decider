@@ -46,6 +46,15 @@ places beyond the slots. Callers that send `budgetMs` fail open at once when the
 is longer (see [architecture](architecture.md)). A cold managed engine's load time is not
 budgeted, so the first request after a load is admitted and may time out (fail-open).
 
+From strands-decider 0.5.0, `serve` merges concurrent requests for a v1 checkpoint (the 2B and
+the gemma4 v1 models) into shared forwards on `cuda`, ROCm included; it never does on CPU, MLX or
+MPS. That only matters with `maxConcurrency` above 1: on a Radeon 880M, 8 concurrent 2B requests
+took 3.5 s instead of 3.8 s. Upstream also profiles batch sizes at every start, which kept the
+engine from ready for 206 s instead of 16 s there with no faster answers, so the gateway passes
+`--no-batch-tune` when the managed venv has 0.5.0 or newer. `extraArgs` can opt back in
+(`--batch-tune`), turn batching off (`--no-batching`) or let a forward wait for more requests
+(`--batch-wait-ms=5`).
+
 The llama Vulkan engine uses llama.cpp's native `/v1/systemone` endpoint with calibrated d3
 decision GGUFs. It needs a Vulkan-enabled `llama-server` installed separately; the engine-specific
 `engines.llama-vulkan.binary` override takes precedence over `tools.llamaServer`, which takes

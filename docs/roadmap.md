@@ -1156,6 +1156,38 @@ other models. Verify cited lines before implementing; they come from a read-only
 - **Direction:** benchmark Kev-0.8B/4B and pplx-flash GGUF on `llama-vulkan`, add the winners to
   its catalogue with sha256 pins, and check calibration with `local-decider calibrate`.
 
+## Review 2026-12-18: strands-decider v0.5.0
+
+[strands-decider v0.5.0](https://github.com/strands-labs/strands-decider/releases/tag/v0.5.0)
+(2026-12-16). Measured on this repo's Radeon 880M (ROCm 7.2) and Ryzen AI 9 365 CPU with the 2B v1.
+
+### Shipped with this review
+
+- Pinned `0.5.0`; the relock also moves FastAPI from 0.162.2 to 0.141.1. Upstream now caps it
+  below 0.142, because 0.142 through 0.165.1 call OpenTelemetry's `get_logger` in a way it rejects.
+- Upstream fixes we pick up: the v1 prefix cache on transformers 5.25 (we lock 5.22.2, so this
+  only matters on a later relock), a LoRA adapter that loads on the CPU whatever accelerator torch
+  reports, and a clear refusal for missing decoder weights.
+- Cross-request batching for v1 checkpoints, on by default for `cuda` (ROCm too). 8 concurrent
+  requests: 3.5 s batched, 3.8 s unbatched on the GPU; no gain on the CPU (7.3 s vs 7.2 s for 4).
+- The startup batch profiling that comes with it (`--batch-tune`) took 206 s instead of 16 s to
+  ready on the GPU and served no faster than untuned batching, so `serveArgs` passes
+  `--no-batch-tune` when the managed venv has 0.5.0 or newer and the device can be `cuda`.
+- The live eval passes on 0.5.0 (ROCm, `--no-batch-tune`).
+
+### U2 Follow-ups from v0.5.0
+
+- **Priority:** P3. **Size:** S each.
+- **Quantized v2 on small NVIDIA GPUs:** `serve --quantization 4bit|8bit` loads a v2 checkpoint's
+  linear layers with bitsandbytes (CUDA only, the `quantization` extra). Adding the extra to the
+  `cuda` flavour and a `quantization` config field could fit E2B v2 on an 8 GB card. bitsandbytes
+  on ROCm is untested; measure memory and calibration drift (`local-decider calibrate`) first.
+- **Default `maxConcurrency` on GPUs:** batching helps only when the gateway sends requests
+  concurrently. The gain here was about 9% at 8 requests; measure on a CUDA card before changing
+  the default.
+- **Not for us:** `serve-vllm` (H100-class GPU, text-only E2B v2), `--device-map` across GPUs,
+  and the SageMaker, Lambda and EKS deploy recipes.
+
 ## Where it could be useful
 
 - **Solo developers on Claude Code or Codex.** Decision: permission prompts and command risk.

@@ -7,6 +7,7 @@ import { describe, it } from 'node:test';
 import { engineProjectDir } from '../src/engine-install.ts';
 import {
   pinnedStrandsVersion,
+  strandsAtLeast,
   strandsDeviceProblem,
   strandsPinMismatch,
 } from '../src/engines/strands/venv.ts';
@@ -108,6 +109,15 @@ describe('Strands venv pin check', () => {
       assert.equal(strandsDeviceProblem(tempPaths(), 'cuda', 'linux'), null);
       assert.equal(strandsDeviceProblem(venvWithTorch(null), 'cuda', 'linux'), null);
     });
+  });
+
+  it('compares versions by major and minor', () => {
+    assert.ok(strandsAtLeast('0.5.0', 0, 5));
+    assert.ok(strandsAtLeast('0.5.1.dev2+g846b69e', 0, 5));
+    assert.ok(strandsAtLeast('1.0.0', 0, 5));
+    assert.ok(!strandsAtLeast('0.4.0', 0, 5));
+    assert.ok(!strandsAtLeast(null, 0, 5));
+    assert.ok(!strandsAtLeast('unknown', 0, 5));
   });
 
   it('reads the bundled pin', () => {
