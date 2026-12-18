@@ -11,6 +11,7 @@ import { SupervisedEngine, type ServerSpec } from '../supervised.ts';
 import { hfCacheDir, pinnedCheckpoint } from './hf-cache.ts';
 import { resolveStrandsDevice, type DeviceResolution } from './mlx.ts';
 import { isTransformersModel } from './models.ts';
+import { strandsAtLeast, strandsVenvPackages } from './venv.ts';
 
 const STRANDS_VENV = 'strands-decider';
 
@@ -28,6 +29,8 @@ export function serveArgs(
     : config.device,
   /** A pinned HF snapshot directory to serve instead of the repo id (see `pinnedCheckpoint`). */
   checkpoint?: string,
+  /** The binary knows `--no-batch-tune` (strands-decider >= 0.5.0). */
+  batchTune = false,
 ): string[] {
   const args = ['serve', checkpoint ?? config.model, '--host', '127.0.0.1', '--port', String(port)];
   if (checkpoint !== undefined) {
@@ -52,8 +55,23 @@ export function serveArgs(
   if (device === 'cpu' && !config.extraArgs.some((a) => a === '--warmup' || a === '--no-warmup')) {
     args.push('--no-warmup');
   }
+  if (batchTune && skipBatchTune(config, device)) {
+    args.push('--no-batch-tune');
+  }
   args.push(...config.extraArgs);
   return args;
+}
+
+/**
+ * strands-decider 0.5.0 batches concurrent v1 requests on `cuda` (ROCm too) by default and then
+ * profiles batch sizes at every start. On a Radeon 880M (ROCm 7.2, 2B v1, 2026-12-18) that took
+ * the engine 206 s to ready instead of 16 s, and untuned batching served 8 concurrent requests as
+ * fast (3.5 s vs 3.8 s unbatched). Batching stays on; the profiling is opt-in with `--batch-tune`.
+ * Not passed on devices that never batch, or when extraArgs already picks either way.
+ */
+function skipBatchTune(config: StrandsEngineConfig, device: Device | undefined): boolean {
+  if (device === 'cpu' || device === 'mlx' || device === 'mps') return false;
+  return !config.extraArgs.some((a) => a === '--batch-tune' || a === '--no-batch-tune');
 }
 
 export function strandsSpec(
@@ -105,6 +123,9 @@ export function strandsSpec(
         port,
         device.resolved,
         pinnedCheckpoint(hfCacheDir(tools?.env, process.env), config.model),
+        // Only the managed venv's version is known; a binary on PATH keeps upstream defaults.
+        tools?.strandsDecider === undefined &&
+          strandsAtLeast(strandsVenvPackages(paths)?.strands, 0, 5),
       );
       return managedLauncher() === undefined
         ? serve

@@ -98,6 +98,18 @@ export function strandsDeviceProblem(
   return null;
 }
 
+/** Whether a strands-decider version such as `0.5.0` or `0.5.1.dev2+g846b69e` is at least `major.minor`. */
+export function strandsAtLeast(
+  version: string | null | undefined,
+  major: number,
+  minor: number,
+): boolean {
+  const match = /^(\d+)\.(\d+)/.exec(version ?? '');
+  if (match === null) return false;
+  const [have, haveMinor] = [Number(match[1]), Number(match[2])];
+  return have > major || (have === major && haveMinor >= minor);
+}
+
 /** PEP 440: a pin without a local label (`+...`) also matches an installed local version. */
 function samePin(installed: string, pinned: string): boolean {
   return installed === pinned || (!pinned.includes('+') && installed.split('+')[0] === pinned);

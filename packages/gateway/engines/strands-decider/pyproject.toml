@@ -8,15 +8,15 @@ version = "0.0.0"
 requires-python = ">=3.11,<3.14"
 dependencies = [
   # https://github.com/strands-labs/strands-decider (Apache-2.0); bump with `uv lock`.
-  "strands-decider==0.4.0",
+  "strands-decider==0.5.0",
   "setproctitle==1.3.8",
 ]
 
 [project.optional-dependencies]
 cpu = ["torch>=2.7", "torchvision>=0.22"]
-mlx = ["strands-decider[mlx]==0.4.0"]
+mlx = ["strands-decider[mlx]==0.5.0"]
 # NVIDIA: upstream's cuda extra adds flash-linear-attention kernels.
-cuda = ["torch>=2.7", "strands-decider[cuda]==0.4.0"]
+cuda = ["torch>=2.7", "strands-decider[cuda]==0.5.0"]
 # AMD GPUs through ROCm torch. ROCm torch reports the GPU as `cuda`, so `serve --device cuda`.
 rocm = [
   "torch>=2.14; sys_platform == 'linux'",

@@ -3,7 +3,7 @@
  * and its normalisation into one answer shape with a calibrated confidence for every type.
  *
  * Wire types follow strands-labs/strands-decider (Apache-2.0), reimplemented here, not copied:
- * https://github.com/strands-labs/strands-decider/tree/v0.4.0
+ * https://github.com/strands-labs/strands-decider/tree/v0.5.0
  */
 
 export type QuestionType = 'noul' | 'choice' | 'score';

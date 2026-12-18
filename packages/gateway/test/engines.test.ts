@@ -134,6 +134,14 @@ require('node:http').createServer((req, res) => {
   chmodSync(path, 0o755);
 }
 
+function tunedArgs(
+  device: 'cpu' | 'cuda' | undefined,
+  extraArgs: string[] = [],
+  tune = true,
+): string[] {
+  return serveArgs(strandsConfig({ extraArgs }), 1, device, undefined, tune);
+}
+
 describe('StrandsDeciderEngine', () => {
   it('builds serve args from config only', () => {
     assert.deepEqual(
@@ -165,6 +173,21 @@ describe('StrandsDeciderEngine', () => {
     const capped = serveArgs(strandsConfig({ maxConcurrency: 4 }), 1);
     assert.equal(capped[capped.indexOf('--max-concurrency') + 1], '4');
     assert.throws(() => strandsConfig({ maxConcurrency: 0 }), /invalid config/);
+  });
+
+  it('skips the 0.5.0 startup batch profiling on GPUs it knows the binary supports', () => {
+    assert.ok(tunedArgs('cuda').includes('--no-batch-tune'));
+    assert.ok(
+      tunedArgs(undefined).includes('--no-batch-tune'),
+      'auto may resolve to cuda upstream',
+    );
+    assert.ok(!tunedArgs('cpu').includes('--no-batch-tune'), 'cpu never batches by default');
+    assert.ok(!tunedArgs('cuda', [], false).includes('--no-batch-tune'), 'older or unknown binary');
+    assert.deepEqual(
+      tunedArgs('cuda', ['--batch-tune']).filter((a) => a.endsWith('batch-tune')),
+      ['--batch-tune'],
+      'extraArgs opts back in',
+    );
   });
 
   it('fails clearly when the engine is not installed', async () => {
