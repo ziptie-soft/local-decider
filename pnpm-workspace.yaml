@@ -13,3 +13,11 @@ registries:
   http://tuxbox.local:7677/npm/:
     serverType: pnpr
 lockfileIncludeTarballUrl: false
+# Lift transitive dependencies of the pinned @getpaseo/* dev packages past known advisories
+# (osv-scanner: GHSA-6jcc-5g8w-32mx, GHSA-rfgr-cjwv-66j6, GHSA-37g9-w4hg-h9qr, GHSA-58qx-3vcg-4xpx,
+# GHSA-96hv-2xvq-fx4p, GHSA-mrhx-c7xc-m3w5). Drop each once upstream pins a fixed version.
+overrides:
+  i18next@<26.3.4: ^26.3.4
+  semver@>=7 <7.8.6: ^7.8.6
+  ws@>=8 <8.23.0: ^8.23.0
+  zod@>=4 <4.6.6: ^4.6.6
