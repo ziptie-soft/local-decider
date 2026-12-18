@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.3.0](https://github.com/ziptie-soft/local-decider/compare/orca-plugin-v1.2.2...orca-plugin-v1.3.0) (2026-12-18)
+
+
+### Features
+
+* **gateway:** release host plugins with every gateway release via contract-tested devDependencies ([8bb5489](https://github.com/ziptie-soft/local-decider/commit/8bb5489108ee07eb27b0dde1537a099dd8680488))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * devDependencies
+    * @ziptie-soft/local-decider bumped to 3.8.0
+
 ## [1.2.2](https://github.com/ziptie-soft/local-decider/compare/orca-plugin-v1.2.1...orca-plugin-v1.2.2) (2026-12-09)
 
 

@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.6.0](https://github.com/ziptie-soft/local-decider/compare/core-v3.5.0...core-v3.6.0) (2026-12-18)
+
+
+### Features
+
+* **gateway:** upgrade strands-decider to 0.5.0 and skip its startup batch tuning ([4a5b4c6](https://github.com/ziptie-soft/local-decider/commit/4a5b4c6b145f15aee7902bd7ac21d0064055de2a))
+
 ## [3.5.0](https://github.com/ziptie-soft/local-decider/compare/core-v3.4.0...core-v3.5.0) (2026-12-10)
 
 
