@@ -1,5 +1,41 @@
 # Changelog
 
+## [3.8.0](https://github.com/ziptie-soft/local-decider/compare/local-decider-v3.7.1...local-decider-v3.8.0) (2026-12-18)
+
+
+### Features
+
+* **gateway:** add --isolated to mcp ([f4c1029](https://github.com/ziptie-soft/local-decider/commit/f4c1029be25581f2b5a16ba2af4b06301d66eee1))
+* **gateway:** add a bounded, idempotent stop path for isolated gateways ([3b27b34](https://github.com/ziptie-soft/local-decider/commit/3b27b34ebbce1e720e7badc1eb0bc328f9b693f7))
+* **gateway:** add MCP tools to list and switch the model of an isolated session ([fa6cc6c](https://github.com/ziptie-soft/local-decider/commit/fa6cc6cb3ac316afb88710a3efe47afd0d0ea5d1))
+* **gateway:** declare the isolated model contract ([9441f30](https://github.com/ziptie-soft/local-decider/commit/9441f30bc0eb24e2bb612f0f5e74667221229b60))
+* **gateway:** define which models an isolated gateway may load ([812618f](https://github.com/ziptie-soft/local-decider/commit/812618f1b43128e8b6e26fc28f56471a7683db7a))
+* **gateway:** expose a selection's facts and accept a selection guard ([58903a2](https://github.com/ziptie-soft/local-decider/commit/58903a223649e2d42d81b47eb3462dd0faa1b8f5))
+* **gateway:** reap owned engine groups on demand ([44f78d5](https://github.com/ziptie-soft/local-decider/commit/44f78d5efbf15ea1dfc11f4d91473c6203001e48))
+* **gateway:** release host plugins with every gateway release via contract-tested devDependencies ([8bb5489](https://github.com/ziptie-soft/local-decider/commit/8bb5489108ee07eb27b0dde1537a099dd8680488))
+* **gateway:** report when the stdio MCP client goes away ([3ec8265](https://github.com/ziptie-soft/local-decider/commit/3ec82653d348da55fbc26bbb533edc91edb0b817))
+* **gateway:** run the gateway core without listeners ([48f3c87](https://github.com/ziptie-soft/local-decider/commit/48f3c87b0725948780ada782c7b8ed30bc9b71e2))
+* **gateway:** start isolated gateways with private state and a filtered environment ([53265c1](https://github.com/ziptie-soft/local-decider/commit/53265c1205c7a26a8cee7521d4bfc7a5a68d1f07))
+* **gateway:** upgrade strands-decider to 0.5.0 and skip its startup batch tuning ([4a5b4c6](https://github.com/ziptie-soft/local-decider/commit/4a5b4c6b145f15aee7902bd7ac21d0064055de2a))
+
+
+### Bug Fixes
+
+* **gateway:** give the isolated controller the same memory figure as its budget ([f244df2](https://github.com/ziptie-soft/local-decider/commit/f244df24fe83f80b4c1a1033331133858e1822a9))
+* **gateway:** keep engine options and attached reserves in isolated sessions ([687918c](https://github.com/ziptie-soft/local-decider/commit/687918cc5095632f098ef233fce5dd36d49820a2))
+* **gateway:** keep guarded engine control and embedded admission free of side effects ([80e4a98](https://github.com/ziptie-soft/local-decider/commit/80e4a98b54f37dec132e1cc8f61a77159daa4221))
+* **gateway:** keep isolated startup failures and first-run state setup reliable ([d084492](https://github.com/ziptie-soft/local-decider/commit/d084492f020ed9859329055054fe155a29119751))
+* **gateway:** keep the isolated stop code and release stdio listeners on close ([f56efde](https://github.com/ziptie-soft/local-decider/commit/f56efde6f0041fb71b6af243b4c6fdd4f6cd4274))
+* **gateway:** pass --no-batch-tune when the toolchain resolves to the managed venv ([72d3edb](https://github.com/ziptie-soft/local-decider/commit/72d3edb0dd1d3008e0bb9db2ea2f67eddc26af17))
+* **gateway:** refuse probes, downloads and removals under a selection guard ([9179489](https://github.com/ziptie-soft/local-decider/commit/9179489abc7aab4b2688235de2b86d491b3a25e3))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @ziptie-soft/local-decider-core bumped to 3.6.0
+
 ## [3.7.1](https://github.com/ziptie-soft/local-decider/compare/local-decider-v3.7.0...local-decider-v3.7.1) (2026-12-11)
 
 

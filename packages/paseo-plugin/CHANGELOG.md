@@ -1,5 +1,20 @@
 # Changelog
 
+## [3.7.0](https://github.com/ziptie-soft/local-decider/compare/paseo-plugin-v3.6.1...paseo-plugin-v3.7.0) (2026-12-18)
+
+
+### Features
+
+* **gateway:** release host plugins with every gateway release via contract-tested devDependencies ([8bb5489](https://github.com/ziptie-soft/local-decider/commit/8bb5489108ee07eb27b0dde1537a099dd8680488))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * devDependencies
+    * @ziptie-soft/local-decider bumped to 3.8.0
+    * @ziptie-soft/local-decider-core bumped to 3.6.0
+
 ## [3.6.1](https://github.com/ziptie-soft/local-decider/compare/paseo-plugin-v3.6.0...paseo-plugin-v3.6.1) (2026-12-11)
 
 

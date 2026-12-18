@@ -1,5 +1,24 @@
 # Changelog
 
+## [3.3.0](https://github.com/ziptie-soft/local-decider/compare/agent-plugin-v3.2.0...agent-plugin-v3.3.0) (2026-12-18)
+
+
+### Features
+
+* **gateway:** release host plugins with every gateway release via contract-tested devDependencies ([8bb5489](https://github.com/ziptie-soft/local-decider/commit/8bb5489108ee07eb27b0dde1537a099dd8680488))
+
+
+### Bug Fixes
+
+* **gateway:** keep the hook contract test out of claude plugin test and run test:mod in check ([6f2790a](https://github.com/ziptie-soft/local-decider/commit/6f2790a68c979a41e158bf22b720f40bd9a9eb9d))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * devDependencies
+    * @ziptie-soft/local-decider bumped to 3.8.0
+
 ## [3.2.0](https://github.com/ziptie-soft/local-decider/compare/agent-plugin-v3.1.0...agent-plugin-v3.2.0) (2026-12-02)
 
 
