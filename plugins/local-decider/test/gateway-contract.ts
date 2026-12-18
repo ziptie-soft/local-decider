@@ -1,3 +1,5 @@
+// Not named *.test.ts: in this mod folder `claude plugin test` runs every *.test.ts as a mod test
+// (tests/), in a sandbox that allows only relative and 'claude-code' imports. Node runs test/**/*.ts.
 // The plugin's hook runner, as Claude Code runs it, against a real gateway of the version it pins
 // (@ziptie-soft/local-decider/testing, a devDependency). It runs the entry the plugin's bundle
 // (dist/local-decider-hook.mjs) is built from, with the same `source` condition, so it needs no

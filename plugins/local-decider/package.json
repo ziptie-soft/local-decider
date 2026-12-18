@@ -45,7 +45,7 @@
   },
   "scripts": {
     "prepublishOnly": "test -s dist/local-decider-hook.mjs && test -s hooks/local-decider-auto-mode.mjs",
-    "test": "node --test --import ../../scripts/test-tmpdir.mjs --conditions=source 'test/**/*.test.ts'",
+    "test": "node --test --import ../../scripts/test-tmpdir.mjs --conditions=source 'test/**/*.ts'",
     "typecheck": "tsc -p tsconfig.json"
   },
   "devDependencies": {

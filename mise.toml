@@ -119,6 +119,7 @@ depends = [
   "lint:complexity",
   "lint:fallow",
   "lint:uvlock",
+  "test:mod",
 ]
 run = ["pnpm -r build", "pnpm -r test"]
 
