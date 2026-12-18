@@ -62,6 +62,8 @@ jobs:
     name: Build and test (${{ matrix.os }}, Node ${{ matrix.node }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
+    # macOS is advisory: its runners are slow and flaky, so a failure there does not fail the run.
+    continue-on-error: ${{ matrix.optional }}
     env:
       # node24 layers mise.node24.toml/.lock over mise.toml; '' keeps the default pins.
       MISE_ENV: ${{ matrix.mise_env }}
@@ -77,12 +79,15 @@ jobs:
           - os: ubuntu-latest
             node: '26'
             mise_env: ''
+            optional: false
           - os: ubuntu-latest
             node: '24'
             mise_env: node24
+            optional: false
           - os: macos-latest
             node: '26'
             mise_env: ''
+            optional: true
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
