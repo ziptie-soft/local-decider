@@ -15,6 +15,7 @@ import {
   StrandsDeciderEngine,
   SystemOneRemoteEngine,
 } from '../src/engines/index.ts';
+import { strandsSpec } from '../src/engines/strands/server.ts';
 import { tempPaths } from './helpers.ts';
 
 const REQUEST = { state: 's', questions: { q: { type: 'noul' as const, instructions: 'i' } } };
@@ -134,6 +135,15 @@ require('node:http').createServer((req, res) => {
   chmodSync(path, 0o755);
 }
 
+/** `serve` argv from `strandsSpec` when the toolchain resolves to a managed venv with `version`. */
+function managedArgs(version: string): string[] {
+  const paths = tempPaths();
+  const site = join(paths.venvs, 'strands-decider', 'lib', 'python3.12', 'site-packages');
+  mkdirSync(join(site, `strands_decider-${version}.dist-info`), { recursive: true });
+  const tools = { flm: undefined, strandsDecider: strandsBinary(paths), uv: undefined, env: {} };
+  return strandsSpec(strandsConfig({ device: 'cuda' }), paths, tools).args(1);
+}
+
 function tunedArgs(
   device: 'cpu' | 'cuda' | undefined,
   extraArgs: string[] = [],
@@ -173,6 +183,11 @@ describe('StrandsDeciderEngine', () => {
     const capped = serveArgs(strandsConfig({ maxConcurrency: 4 }), 1);
     assert.equal(capped[capped.indexOf('--max-concurrency') + 1], '4');
     assert.throws(() => strandsConfig({ maxConcurrency: 0 }), /invalid config/);
+  });
+
+  it('passes --no-batch-tune when the toolchain resolves to a managed 0.5.0 venv', () => {
+    assert.ok(managedArgs('0.5.0').includes('--no-batch-tune'));
+    assert.ok(!managedArgs('0.4.0').includes('--no-batch-tune'));
   });
 
   it('skips the 0.5.0 startup batch profiling on GPUs it knows the binary supports', () => {
