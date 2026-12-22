@@ -1,5 +1,22 @@
 # Changelog
 
+## [1.4.0](https://github.com/ziptie-soft/local-decider/compare/pi-plugin-v1.3.0...pi-plugin-v1.4.0) (2026-12-22)
+
+
+### Features
+
+* **core:** parse the gateway's offered engine fixes and doctor report ([d60b3d3](https://github.com/ziptie-soft/local-decider/commit/d60b3d3148c7c5ac10b8757a3d77158e4caaa535))
+* **pi-plugin:** add /local-decider doctor and fix commands ([8e3960a](https://github.com/ziptie-soft/local-decider/commit/8e3960aeb631050e237662f3f37fe1238633ac82))
+* **pi-plugin:** show the engine failure and its fix ([a2704c0](https://github.com/ziptie-soft/local-decider/commit/a2704c0e642b0f7846550f0d2355fc9bc786161d))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * devDependencies
+    * @ziptie-soft/local-decider bumped to 3.9.0
+    * @ziptie-soft/local-decider-core bumped to 3.7.0
+
 ## [1.3.0](https://github.com/ziptie-soft/local-decider/compare/pi-plugin-v1.2.1...pi-plugin-v1.3.0) (2026-12-18)
 
 

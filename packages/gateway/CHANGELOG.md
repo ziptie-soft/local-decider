@@ -1,5 +1,20 @@
 # Changelog
 
+## [3.9.0](https://github.com/ziptie-soft/local-decider/compare/local-decider-v3.8.0...local-decider-v3.9.0) (2026-12-22)
+
+
+### Features
+
+* **gateway:** explain engine start failures and upgrade the managed engine atomically ([3a7d41b](https://github.com/ziptie-soft/local-decider/commit/3a7d41bbb1178932d40bf9c16d53e69d43f7e9a1))
+* **gateway:** offer one-click engine fixes and a doctor route ([8aa5a96](https://github.com/ziptie-soft/local-decider/commit/8aa5a968de19911056b770910702115818ce8963))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @ziptie-soft/local-decider-core bumped to 3.7.0
+
 ## [3.8.0](https://github.com/ziptie-soft/local-decider/compare/local-decider-v3.7.1...local-decider-v3.8.0) (2026-12-18)
 
 
