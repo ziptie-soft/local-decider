@@ -13,7 +13,14 @@ import {
   type TokenSource,
   type TokenStorage,
 } from '../panel-protocol.ts';
-import { modeMeaning, outdatedHint, statusView, type Tone } from '../status.ts';
+import {
+  modeMeaning,
+  outdatedHint,
+  polledNote,
+  statusView,
+  upgradeLine,
+  type Tone,
+} from '../status.ts';
 
 export interface Row {
   readonly label: string;
@@ -316,5 +323,67 @@ export function tokenView(state: PanelState): TokenView {
     ...(note === undefined ? {} : { note }),
     canSave: state.token.storage !== 'unavailable',
     canClear: state.token.source === 'secret',
+  };
+}
+
+/** The Upgrade engine button: offered for `outdated-engine`, disabled while an upgrade runs. */
+export interface UpgradeAction {
+  readonly label: string;
+  readonly disabled: boolean;
+  /** Why it is disabled, when it is not because of a running upgrade. */
+  readonly reason?: string;
+}
+
+/** The Gateway card's engine callout: why the engine is not running (or what to watch) and the fix. */
+export interface EngineNotice {
+  readonly tone: Tone;
+  readonly title: string;
+  readonly reason: string;
+  readonly hint?: string;
+  readonly command?: string;
+  /** The last upgrade job, `Engine upgrade: running (0.3.1 -> 0.5.0)`. */
+  readonly upgradeStatus?: string;
+  readonly upgrade?: UpgradeAction;
+}
+
+const OUTDATED_ENGINE = 'outdated-engine';
+
+function outdatedEngine(state: PanelState, kind: string | null): boolean {
+  if (kind === OUTDATED_ENGINE) return true;
+  return state.gateway?.engineWarnings?.some((w) => w.kind === OUTDATED_ENGINE) === true;
+}
+
+function upgradeAction(state: PanelState): UpgradeAction {
+  if (state.gateway?.engineUpgrade?.state === 'running') {
+    return { label: 'Upgrading engine…', disabled: true };
+  }
+  const reason = actionReason(state);
+  return reason === undefined
+    ? { label: 'Upgrade engine', disabled: false }
+    : { label: 'Upgrade engine', disabled: true, reason };
+}
+
+function optionalText<K extends string>(
+  key: K,
+  value: string | null | undefined,
+): { [P in K]?: string } {
+  return (value === null || value === undefined ? {} : { [key]: value }) as { [P in K]?: string };
+}
+
+/**
+ * What the Gateway card says about the engine, or undefined. Only newer gateways (with
+ * `engineError` or `engineWarnings`) get one; the Upgrade engine action only for `outdated-engine`.
+ */
+export function engineNotice(state: PanelState): EngineNotice | undefined {
+  const note = polledNote(state);
+  if (note === undefined) return undefined;
+  return {
+    tone: note.error ? 'danger' : 'warning',
+    title: note.error ? 'Engine not running' : 'Engine warning',
+    reason: note.reason,
+    ...optionalText('hint', note.hint),
+    ...optionalText('command', note.command),
+    ...optionalText('upgradeStatus', upgradeLine(state.gateway?.engineUpgrade)),
+    ...(outdatedEngine(state, note.kind) ? { upgrade: upgradeAction(state) } : {}),
   };
 }

@@ -528,11 +528,22 @@ class Runtime {
   }
 
   async loadEngine(input: EngineInput): Promise<ActionResult> {
+    if (input.action === 'upgrade') return this.upgradeEngine();
     const result = await this.client.engineLoad(input.action, CONTROL_TIMEOUT_MS);
     await this.checkHealth();
     return result.ok
       ? { ok: true, message: `model ${input.action} requested` }
       : { ok: false, message: result.message };
+  }
+
+  /** `ld.engine` `upgrade`: `POST /v1/engine/upgrade`; the job's progress shows on `/health`. */
+  private async upgradeEngine(): Promise<ActionResult> {
+    const result = await this.client.engineUpgrade(CONTROL_TIMEOUT_MS);
+    await this.checkHealth();
+    if (!result.ok) return { ok: false, message: result.message };
+    return result.status === 'current'
+      ? { ok: true, message: 'the engine is already current' }
+      : { ok: true, message: 'engine upgrade started; the gateway restarts the engine when done' };
   }
 
   /** `ld.default-model`: run a catalog model as the gateway's default, or turn automatic on. */

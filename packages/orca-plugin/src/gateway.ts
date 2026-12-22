@@ -1,3 +1,9 @@
+import {
+  parseEngineError,
+  parseEngineWarnings,
+  type EngineErrorInfo,
+  type EngineWarningInfo,
+} from './core/engine-health.ts';
 import { parsePolicyList, type PolicyRow } from './core/policy-list.ts';
 import type { OrcaPresetBody } from './core/routing-presets.ts';
 import { readControlToken } from './launcher/local-token.ts';
@@ -58,7 +64,28 @@ export interface GatewayHealth {
   readonly engineState?: string;
   readonly p50Ms?: number;
   readonly p95Ms?: number;
+  /** Why the gateway is not ok, as older gateways report it. */
+  readonly detail?: string;
+  /** Why the engine is not running, with the fix; newer gateways only. */
+  readonly engineError?: EngineErrorInfo;
+  /** What about a running engine needs attention; absent when there is none. */
+  readonly engineWarnings?: readonly EngineWarningInfo[];
+  /** The managed engine's upgrade job, when one ran since the gateway started. */
+  readonly engineUpgrade?: EngineUpgrade;
 }
+
+/** `/health`'s `engineUpgrade`: the `POST /v1/engine/upgrade` job. */
+export interface EngineUpgrade {
+  readonly state: 'running' | 'done' | 'failed';
+  readonly from?: string;
+  readonly to?: string;
+  readonly message?: string;
+}
+
+/** `POST /v1/engine/upgrade`: started or already running (202), or already current (200). */
+export type UpgradeResult =
+  | { readonly ok: true; readonly status: 'started' | 'running' | 'current' }
+  | { readonly ok: false; readonly status?: number; readonly message: string };
 
 export type PolicyMode = 'off' | 'shadow' | 'act';
 export type ControlResult =
@@ -85,6 +112,8 @@ export interface GatewayClient {
   controlGet(path: string, timeoutMs: number): Promise<ControlBody>;
   /** `POST /v1/engine/load` or `/unload`; 200 and 202 are ok. */
   engineLoad(action: 'load' | 'unload', timeoutMs: number): Promise<ControlResult>;
+  /** `POST /v1/engine/upgrade`: upgrade the managed engine venv. Gateway-wide; needs control. */
+  engineUpgrade(timeoutMs: number): Promise<UpgradeResult>;
   /** `POST /v1/engine`: run this catalog model as the default. Gateway-wide; needs control. */
   engineUse(
     engine: string,
@@ -184,6 +213,31 @@ function num(v: unknown): number | undefined {
   return typeof v === 'number' && Number.isFinite(v) ? v : undefined;
 }
 
+const TEXT_MAX = 200;
+
+function boundedText(v: unknown): string | undefined {
+  return typeof v === 'string' && v.trim() !== '' ? v.trim().slice(0, TEXT_MAX) : undefined;
+}
+
+function asUpgrade(value: unknown): EngineUpgrade | undefined {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined;
+  const v = value as Record<string, unknown>;
+  const state = v['state'];
+  if (state !== 'running' && state !== 'done' && state !== 'failed') return undefined;
+  const optional = {
+    from: boundedText(v['from']),
+    to: boundedText(v['to']),
+    message: boundedText(v['message']),
+  };
+  const known = Object.entries(optional).filter(([, x]) => x !== undefined);
+  return { state, ...Object.fromEntries(known) };
+}
+
+function warningsOf(value: unknown): readonly EngineWarningInfo[] | undefined {
+  const warnings = parseEngineWarnings(value);
+  return warnings.length === 0 ? undefined : warnings;
+}
+
 function asHealth(value: unknown): GatewayHealth | null {
   if (typeof value !== 'object' || value === null) return null;
   const v = value as Record<string, unknown>;
@@ -196,6 +250,10 @@ function asHealth(value: unknown): GatewayHealth | null {
     engineState: str(v['engineState']),
     p50Ms: num(v['p50Ms']),
     p95Ms: num(v['p95Ms']),
+    detail: boundedText(v['detail']),
+    engineError: parseEngineError(v['engineError']),
+    engineWarnings: warningsOf(v['engineWarnings']),
+    engineUpgrade: asUpgrade(v['engineUpgrade']),
   };
   const known = Object.entries(optional).filter(([, x]) => x !== undefined);
   return { status, ...Object.fromEntries(known) };
@@ -342,6 +400,17 @@ export function createGatewayClient(options: ClientOptions): GatewayClient {
     },
     engineLoad(action, timeoutMs) {
       return controlPost(`/v1/engine/${action}`, {}, timeoutMs);
+    },
+    async engineUpgrade(timeoutMs) {
+      const reply = await controlCall('POST', '/v1/engine/upgrade', {}, timeoutMs);
+      if (!reply.ok) return reply;
+      const status =
+        typeof reply.body === 'object' && reply.body !== null
+          ? (reply.body as { status?: unknown }).status
+          : undefined;
+      return status === 'started' || status === 'running' || status === 'current'
+        ? { ok: true, status }
+        : { ok: true, status: 'started' };
     },
     engineUse(engine, model, timeoutMs, device) {
       return controlPost(
