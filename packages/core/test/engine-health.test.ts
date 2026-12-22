@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
 import {
+  parseDoctorReport,
+  parseEngineActions,
   engineHealthSummary,
   parseEngineError,
   parseEngineWarnings,
@@ -87,5 +89,40 @@ describe('engineHealthSummary', () => {
       kind: null,
     });
     assert.equal(engineHealthSummary(null).reason, null);
+  });
+});
+
+describe('parseEngineActions', () => {
+  it('keeps well-formed actions and drops ids that are not action ids', () => {
+    assert.deepEqual(
+      parseEngineActions([
+        { id: 'set-device:mps', label: 'Use mps', description: 'd' },
+        { id: 'rm -rf /', label: 'x' },
+        { id: 'upgrade-engine' },
+        'x',
+      ]),
+      [{ id: 'set-device:mps', label: 'Use mps', description: 'd' }],
+    );
+  });
+});
+
+describe('parseDoctorReport', () => {
+  it('reads findings, log lines and actions', () => {
+    assert.deepEqual(
+      parseDoctorReport({
+        findings: [{ level: 'error', message: 'm', fix: 'f' }, { level: 'x', message: 'w' }, {}],
+        log: ['a', 3, 'b'],
+        actions: [{ id: 'restart-engine', label: 'Restart engine' }],
+      }),
+      {
+        findings: [
+          { level: 'error', message: 'm', fix: 'f' },
+          { level: 'warn', message: 'w' },
+        ],
+        log: ['a', 'b'],
+        actions: [{ id: 'restart-engine', label: 'Restart engine' }],
+      },
+    );
+    assert.equal(parseDoctorReport({}), undefined);
   });
 });

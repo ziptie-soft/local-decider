@@ -167,3 +167,68 @@ export function engineIssueText(health: unknown, max = 400): string | null {
   const fix = fixText(summary.hint, summary.command);
   return (fix === null ? `${reason}.` : `${reason}. Fix: ${fix}`).slice(0, max);
 }
+
+const MAX_ACTIONS = 10;
+const ACTION_ID = /^[a-z][a-z0-9-]*(?::[A-Za-z0-9._-]{1,60})?$/;
+
+/** A fix the gateway can apply itself: send `{action: id}` to `POST /v1/engine/fix`. */
+export interface EngineActionInfo {
+  readonly id: string;
+  readonly label: string;
+  readonly description?: string;
+}
+
+/** `/health`'s or `/v1/doctor`'s `engineActions`/`actions`; malformed entries are dropped. */
+export function parseEngineActions(value: unknown): EngineActionInfo[] {
+  if (!Array.isArray(value)) return [];
+  const out: EngineActionInfo[] = [];
+  for (const entry of value.slice(0, MAX_ACTIONS)) {
+    const v = record(entry);
+    const id = text(v?.['id']);
+    const label = text(v?.['label']);
+    if (v === undefined || id === undefined || label === undefined || !ACTION_ID.test(id)) continue;
+    out.push({ id, label: label.slice(0, 60), ...optional('description', text(v['description'])) });
+  }
+  return out;
+}
+
+/** One line of `GET /v1/doctor` (`local-decider doctor`). */
+export interface DoctorFinding {
+  readonly level: 'error' | 'warn';
+  readonly message: string;
+  readonly fix?: string;
+}
+
+export interface DoctorReport {
+  readonly findings: readonly DoctorFinding[];
+  /** The last engine log lines, redacted by the gateway. */
+  readonly log: readonly string[];
+  readonly actions: readonly EngineActionInfo[];
+}
+
+const MAX_FINDINGS = 20;
+const MAX_LOG_LINES = 20;
+
+/** `GET /v1/doctor`'s body, bounded; undefined when it is not one. */
+export function parseDoctorReport(value: unknown): DoctorReport | undefined {
+  const v = record(value);
+  if (v === undefined || !Array.isArray(v['findings'])) return undefined;
+  const findings: DoctorFinding[] = [];
+  for (const entry of v['findings'].slice(0, MAX_FINDINGS)) {
+    const f = record(entry);
+    const message = text(f?.['message']);
+    if (f === undefined || message === undefined) continue;
+    findings.push({
+      level: f['level'] === 'error' ? 'error' : 'warn',
+      message,
+      ...optional('fix', text(f['fix'])),
+    });
+  }
+  const log = Array.isArray(v['log'])
+    ? v['log']
+        .filter((line): line is string => typeof line === 'string')
+        .slice(-MAX_LOG_LINES)
+        .map((line) => line.slice(0, MAX_TEXT))
+    : [];
+  return { findings, log, actions: parseEngineActions(v['actions']) };
+}

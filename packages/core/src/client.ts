@@ -43,6 +43,8 @@ export interface GatewayHealth {
   readonly engineError?: unknown;
   /** Setup problems that do not stop the engine (gateway >= 3.8); see `parseEngineWarnings`. */
   readonly engineWarnings?: unknown;
+  /** Fixes the gateway can apply (gateway >= 3.8); see `parseEngineActions`. */
+  readonly engineActions?: unknown;
   readonly p50Ms?: number;
 }
 
