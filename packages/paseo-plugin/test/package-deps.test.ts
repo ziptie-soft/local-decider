@@ -90,6 +90,7 @@ describe('server/core', () => {
     'block.ts',
     'guard.ts',
     'permission-input.ts',
+    'engine-health.ts',
   ]) {
     it(`${file} is a verbatim copy of packages/core/src/${file}`, () => {
       const copy = readFileSync(join(root, 'server/core', file), 'utf8');
