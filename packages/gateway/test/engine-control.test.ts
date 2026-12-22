@@ -3535,3 +3535,79 @@ describe('policy selection over the control API', () => {
     });
   });
 });
+
+/** The active fake engine reports a rejected `--no-batch-tune` from engine.extraArgs. */
+function rejectingSetup(): Setup {
+  const s = setup({ engine: { extraArgs: ['--no-batch-tune'] } });
+  const inner = s.created.at(-1)!;
+  const original = inner.health.bind(inner);
+  inner.health = (): EngineHealth => ({
+    ...original(),
+    state: 'failed',
+    error: {
+      kind: 'unknown-option',
+      message: 'strands-decider rejected --no-batch-tune',
+      hint: 'remove it',
+      restarts: 2,
+      actions: ['remove-extra-arg:--no-batch-tune'],
+    },
+  });
+  return s;
+}
+
+describe('engine fixes (POST /v1/engine/fix, GET /v1/doctor)', () => {
+  it('offers only the actions the failure names, plus a restart', () => {
+    const { control } = rejectingSetup();
+    assert.deepEqual(
+      control.engineActions().map((a) => [a.id, a.label]),
+      [
+        ['remove-extra-arg:--no-batch-tune', 'Remove --no-batch-tune'],
+        ['restart-engine', 'Restart engine'],
+      ],
+    );
+  });
+
+  it('refuses an action it does not offer, and applies one it does', async () => {
+    const { control } = rejectingSetup();
+    await assert.rejects(control.applyFix('set-device:cuda'), /not offered/);
+    await assert.rejects(control.applyFix('remove-extra-arg:--warmup'), /not offered/);
+    assert.equal(
+      await control.applyFix('remove-extra-arg:--no-batch-tune'),
+      'removed --no-batch-tune from engine.extraArgs',
+    );
+    const engine = control.settings.engine as { extraArgs: string[] };
+    assert.deepEqual(engine.extraArgs, []);
+  });
+
+  it('serves the actions on /health and the diagnosis behind the control token', async () => {
+    const { control, paths } = rejectingSetup();
+    const gw = await startGateway({ config: testConfig(), paths, engineControl: control, env: {} });
+    try {
+      const health = (await (await fetch(`${gw.url}/health`)).json()) as Record<string, unknown>;
+      const actions = health['engineActions'] as { id: string }[];
+      assert.equal(actions[0]?.id, 'remove-extra-arg:--no-batch-tune');
+      assert.equal((await fetch(`${gw.url}/v1/doctor`)).status, 401);
+      const doctor = (await (
+        await fetch(`${gw.url}/v1/doctor`, { headers: controlHeaders(paths) })
+      ).json()) as { findings: { message: string }[]; actions: unknown[] };
+      assert.ok(
+        doctor.findings.some((f) => f.message === 'strands-decider rejected --no-batch-tune'),
+      );
+      assert.equal(doctor.actions.length, 2);
+      const refused = await fetch(`${gw.url}/v1/engine/fix`, {
+        method: 'POST',
+        headers: { ...controlHeaders(paths), 'content-type': 'application/json' },
+        body: JSON.stringify({ action: 'set-device:cuda' }),
+      });
+      assert.equal(refused.status, 409);
+      const bad = await fetch(`${gw.url}/v1/engine/fix`, {
+        method: 'POST',
+        headers: { ...controlHeaders(paths), 'content-type': 'application/json' },
+        body: JSON.stringify({}),
+      });
+      assert.equal(bad.status, 400);
+    } finally {
+      await gw.close();
+    }
+  });
+});

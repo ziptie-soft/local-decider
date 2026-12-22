@@ -365,6 +365,25 @@ the engine log. `local-decider gateway status` adds the reason and fix under the
 Paseo and pi plugins and the Claude Code session-start hook show the same reason and fix; older
 gateways without these fields still show `detail`.
 
+### One-click fixes
+
+Each `engineError` and warning carries the ids of the fixes the gateway can apply itself, and
+`/health.engineActions` lists them with a label and description (`{id, label, description}`):
+
+| Id | What it does |
+|---|---|
+| `upgrade-engine` | Same as `POST /v1/engine/upgrade` (managed venv only) |
+| `restart-engine` | Restarts the engine on a fresh toolchain and clears the failure (offered with any `engineError`) |
+| `set-device:<mps\|cpu\|...>` | Switches the engine to that device, as `engine use ... --device` does |
+| `remove-extra-arg:<flag>` | Removes the flag from `engine.extraArgs` in config.yaml and restarts the engine |
+
+`POST /v1/engine/fix {"action": "<id>"}` (control token) applies one; it answers 409 for an id
+the gateway does not offer right now, so a client can never ask for anything else.
+`GET /v1/doctor` (control token) returns what `local-decider doctor` prints, as JSON:
+`{findings: [{level, message, fix?}], log: [...], actions: [...]}`. The Orca panel and the Paseo
+plugin show these as buttons (each fix, and **Run diagnostics**); pi has `/local-decider doctor`
+and `/local-decider fix <id>`.
+
 ### Keeping the managed engine current
 
 Upgrading the gateway does not touch the managed venv

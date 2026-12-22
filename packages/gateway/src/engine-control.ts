@@ -27,6 +27,7 @@ import {
   type MeasurementDetails,
 } from './benchmark-store.ts';
 import { CatalogStatus, type Validation } from './catalog-status.ts';
+import { doctorFindings } from './cli-doctor.ts';
 import type { ConfigEdit, ConfigStore } from './config-file.ts';
 import {
   DEVICES,
@@ -39,6 +40,13 @@ import {
 } from './config.ts';
 import { UnknownPolicyError, type Decider } from './decider.ts';
 import { DownloadError, Downloads, type Download } from './downloads.ts';
+import {
+  actionDevice,
+  actionFlag,
+  offeredActions,
+  withoutFlag,
+  type EngineAction,
+} from './engine-actions.ts';
 import { engineConnectionConfigPath, type EngineConnection } from './engine-connection.ts';
 import {
   discoveryEndpoint,
@@ -721,7 +729,6 @@ export class EngineControl implements BenchmarkHost {
   readonly #upgrader: EngineUpgrader;
 
   /** `POST /v1/engine/upgrade`: rebuild an outdated managed venv in the background. */
-  // fallow-ignore-next-line unused-class-member -- called through the CONTROL_ROUTES table
   upgradeEngine(): 'started' | 'running' | 'current' {
     return this.#upgrader.start();
   }
@@ -729,6 +736,58 @@ export class EngineControl implements BenchmarkHost {
   /** The last upgrade, for `/health.engineUpgrade`. */
   upgradeView(): UpgradeView | undefined {
     return this.#upgrader.view();
+  }
+
+  /** The fixes offered for the active engine's error and warnings (`/health.engineActions`). */
+  engineActions(): EngineAction[] {
+    return offeredActions(this.activeHealth(), this.#upgrader.view()?.state === 'running');
+  }
+
+  /**
+   * `POST /v1/engine/fix`: apply one offered action. An id the gateway does not offer right now
+   * is refused (409), so a client can never pick a device, flag or command of its own.
+   */
+  async applyFix(id: string): Promise<string> {
+    if (!this.engineActions().some((action) => action.id === id)) {
+      throw new EngineSwitchError(409, 'that fix is not offered for the engine right now');
+    }
+    if (id === 'upgrade-engine') {
+      return `upgrade ${this.upgradeEngine()}`;
+    }
+    if (id === 'restart-engine') {
+      void this.restartEngine();
+      return 'engine restarting';
+    }
+    const device = actionDevice(id);
+    if (device !== undefined) {
+      const current = this.#requireSwitchable();
+      await this.select({ engine: current.engine, model: current.model, device });
+      return `using ${device}`;
+    }
+    return this.#removeExtraArg(actionFlag(id) ?? '');
+  }
+
+  #removeExtraArg(flag: string): string {
+    const engine = this.#config.engine;
+    if (engine.type !== 'strands-decider' || flag === '') {
+      throw new EngineSwitchError(409, 'engine.extraArgs is not set for strands-decider');
+    }
+    this.#save([{ path: ['engine', 'extraArgs'], value: withoutFlag(engine.extraArgs, flag) }]);
+    void this.restartEngine();
+    return `removed ${flag} from engine.extraArgs`;
+  }
+
+  /** `GET /v1/doctor`: what `local-decider doctor` prints, from this gateway's view. */
+  // fallow-ignore-next-line unused-class-member -- called through the CONTROL_ROUTES table
+  doctor(health: Record<string, unknown>): ReturnType<typeof doctorFindings> {
+    return doctorFindings({
+      config: this.#config,
+      paths: this.#paths,
+      tools: this.#tools,
+      host: { ...this.#host, totalMemoryBytes: this.#memory },
+      health,
+      gatewayUrl: 'this gateway',
+    });
   }
 
   /**

@@ -862,6 +862,8 @@ describe('control token', () => {
       ['POST', '/v1/engine/unload'],
       ['POST', '/v1/engine/upgrade'],
       ['POST', '/v1/engine/restart'],
+      ['POST', '/v1/engine/fix'],
+      ['GET', '/v1/doctor'],
       ['POST', '/v1/engine/lifecycle'],
       ['POST', '/v1/models/download'],
       ['POST', '/v1/models/remove'],
