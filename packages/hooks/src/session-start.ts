@@ -30,6 +30,8 @@ const MAX_FIX = 240;
 const NOTED_WARNINGS: ReadonlySet<string> = new Set(['outdated-engine', 'unsupported-arg']);
 const GUIDE_URL_BASE = 'https://github.com/ziptie-soft/local-decider/blob/master/docs/';
 export const LEGACY_DETAIL_PREFIX = 'an older gateway runs on';
+/** Where to look next when the gateway diagnosed its engine; Claude Code has no buttons. */
+const DIAGNOSE_HINT = 'Diagnose: local-decider doctor';
 
 export function guideUrl(harness: HookHarness): string {
   return `${GUIDE_URL_BASE}install-${harness}.ai.md`;
@@ -179,7 +181,8 @@ export async function sessionStart(
   if (shouldStart) startGateway();
   if (harness !== 'claude') return '';
   if (shouldStart) return message(`${found}; the gateway is starting in the background`);
-  if (legacy || diagnosed) return message(found);
+  if (diagnosed) return message(`${found}. ${DIAGNOSE_HINT}`);
+  if (legacy) return message(found);
   return message(`${found}. Setup guide: ${guideUrl(harness)}`);
 }
 

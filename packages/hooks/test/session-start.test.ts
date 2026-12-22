@@ -118,7 +118,7 @@ describe('SessionStart', () => {
     );
     assert.equal(
       msg,
-      'local-decider: gateway at http://127.0.0.1:8765 is down: strands-decider rejected --no-batch-tune, which engine.extraArgs in config.yaml adds. Fix: remove --no-batch-tune from engine.extraArgs in /Users/x/.config/local-decider/config.yaml; or upgrade strands-decider 0.3.1.dev2 -> 0.5.0: local-decider engine install',
+      'local-decider: gateway at http://127.0.0.1:8765 is down: strands-decider rejected --no-batch-tune, which engine.extraArgs in config.yaml adds. Fix: remove --no-batch-tune from engine.extraArgs in /Users/x/.config/local-decider/config.yaml; or upgrade strands-decider 0.3.1.dev2 -> 0.5.0: local-decider engine install. Diagnose: local-decider doctor',
     );
     assert.equal(started, false);
   });
@@ -129,6 +129,7 @@ describe('SessionStart', () => {
       systemMessage(await start(health)),
       `local-decider: gateway at http://127.0.0.1:8765 is down: model not found. Setup guide: ${guideUrl('claude')}`,
     );
+    assert.ok(!(await start(health)).includes('Diagnose'));
   });
 
   it('notes an outdated engine on an ok gateway in one line, and stays quiet on other warnings', async () => {
