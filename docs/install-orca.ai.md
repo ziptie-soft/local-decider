@@ -236,7 +236,7 @@ orca plugin logs ziptie-soft.local-decider
 | Status bar | Likely cause | What to do |
 |---|---|---|
 | `ld: offline` / `ld: down` | Gateway not running | `local-decider gateway start`, or the panel's Start button |
-| `ld: degraded` / `ld: down` with a reason in the tooltip | Engine not loaded or failing; the tooltip, **local-decider: Show status** and the panel name the cause and the fix | Run the fix it shows, or `local-decider doctor`; for an outdated engine, the panel's **Upgrade engine** button or `local-decider engine install`. See [engines.md](engines.md#5a1-when-the-engine-does-not-start) |
+| `ld: degraded` / `ld: down` with a reason in the tooltip | Engine not loaded or failing; the tooltip, **local-decider: Show status** and the panel name the cause and the fix | Click a fix button in the panel's engine notice (**Upgrade engine**, **Restart engine**, **Use mps**, **Remove `--flag`**), or **Run diagnostics** in the Gateway card (also the palette command **local-decider: Run diagnostics**), which shows what `local-decider doctor` prints. See [engines.md](engines.md#5a1-when-the-engine-does-not-start) |
 | `ld: outdated` | The running gateway is older than 3.5.0 | Run the restart command that **local-decider: Show status** or the panel prints (it restarts the gateway for every client); if it still reports an older version, upgrade the CLI first (step 2). The plugin never restarts it by itself |
 | `ld: rejected` | The gateway refuses the plugin's calls, such as a wrong token | Check the token in the panel's Gateway token card; upgrade the gateway to 3.5.0 or newer (step 2) |
 | item hidden | Normal while all is well, or Mode is `off`, or Status bar item is `off` | Set Status bar item to `always` to see it |

@@ -2,10 +2,13 @@
  * The panel's view model: pure functions from the worker's `PanelState` to plain rows. No `orca`
  * import, so node --test covers it; `panel.tsx` only draws what these return.
  */
+import type { EngineActionInfo } from '../core/engine-health.ts';
+import { DOCTOR_OK } from '../doctor.ts';
 import type { PolicyMode } from '../gateway.ts';
 import {
   TOKEN_MAX_CHARS,
   TOKEN_MIN_CHARS,
+  type DoctorAnswer,
   type PolicyStats,
   type ControlState,
   type PanelState,
@@ -326,12 +329,14 @@ export function tokenView(state: PanelState): TokenView {
   };
 }
 
-/** The Upgrade engine button: offered for `outdated-engine`, disabled while an upgrade runs. */
-export interface UpgradeAction {
+/** One fix the gateway offers (`engineActions`): a button that sends `ld.engine` `fix`. */
+export interface FixButton {
+  readonly id: string;
   readonly label: string;
+  /** The gateway's description of what it does. */
+  readonly tooltip?: string;
+  /** No control (remote, no token, offline), or an upgrade already running. */
   readonly disabled: boolean;
-  /** Why it is disabled, when it is not because of a running upgrade. */
-  readonly reason?: string;
 }
 
 /** The Gateway card's engine callout: why the engine is not running (or what to watch) and the fix. */
@@ -343,24 +348,28 @@ export interface EngineNotice {
   readonly command?: string;
   /** The last upgrade job, `Engine upgrade: running (0.3.1 -> 0.5.0)`. */
   readonly upgradeStatus?: string;
-  readonly upgrade?: UpgradeAction;
+  /** The fixes the gateway offers now; absent when it offers none (or is older). */
+  readonly actions?: readonly FixButton[];
 }
 
-const OUTDATED_ENGINE = 'outdated-engine';
+const UPGRADE_ENGINE = 'upgrade-engine';
 
-function outdatedEngine(state: PanelState, kind: string | null): boolean {
-  if (kind === OUTDATED_ENGINE) return true;
-  return state.gateway?.engineWarnings?.some((w) => w.kind === OUTDATED_ENGINE) === true;
-}
-
-function upgradeAction(state: PanelState): UpgradeAction {
-  if (state.gateway?.engineUpgrade?.state === 'running') {
-    return { label: 'Upgrading engine…', disabled: true };
-  }
-  const reason = actionReason(state);
-  return reason === undefined
-    ? { label: 'Upgrade engine', disabled: false }
-    : { label: 'Upgrade engine', disabled: true, reason };
+/** One button per offered fix; `upgrade-engine` reads `Upgrading engine…` while one runs. */
+export function fixButtons(
+  state: PanelState,
+  actions: readonly EngineActionInfo[],
+): readonly FixButton[] {
+  const blocked = actionReason(state) !== undefined;
+  const upgrading = state.gateway?.engineUpgrade?.state === 'running';
+  return actions.map((action) => {
+    const running = upgrading && action.id === UPGRADE_ENGINE;
+    return {
+      id: action.id,
+      label: running ? 'Upgrading engine…' : action.label,
+      ...optionalText('tooltip', action.description),
+      disabled: blocked || running,
+    };
+  });
 }
 
 function optionalText<K extends string>(
@@ -372,11 +381,12 @@ function optionalText<K extends string>(
 
 /**
  * What the Gateway card says about the engine, or undefined. Only newer gateways (with
- * `engineError` or `engineWarnings`) get one; the Upgrade engine action only for `outdated-engine`.
+ * `engineError` or `engineWarnings`) get one, with a button for each fix in `engineActions`.
  */
 export function engineNotice(state: PanelState): EngineNotice | undefined {
   const note = polledNote(state);
   if (note === undefined) return undefined;
+  const actions = fixButtons(state, state.gateway?.engineActions ?? []);
   return {
     tone: note.error ? 'danger' : 'warning',
     title: note.error ? 'Engine not running' : 'Engine warning',
@@ -384,6 +394,45 @@ export function engineNotice(state: PanelState): EngineNotice | undefined {
     ...optionalText('hint', note.hint),
     ...optionalText('command', note.command),
     ...optionalText('upgradeStatus', upgradeLine(state.gateway?.engineUpgrade)),
-    ...(outdatedEngine(state, note.kind) ? { upgrade: upgradeAction(state) } : {}),
+    ...(actions.length === 0 ? {} : { actions }),
+  };
+}
+
+/** One `GET /v1/doctor` finding as the panel shows it. */
+export interface DoctorRow {
+  readonly tone: Tone;
+  readonly text: string;
+  readonly fix?: string;
+}
+
+/** The Run diagnostics result in the Gateway card. */
+export interface DoctorView {
+  /** Why there is no report (an older gateway, no control, unreachable). */
+  readonly unavailable?: string;
+  /** `ok: no engine problems found` when the report has no findings. */
+  readonly ok?: string;
+  readonly findings: readonly DoctorRow[];
+  /** `Engine log (last 12 lines)`; absent without log lines. */
+  readonly logTitle?: string;
+  readonly log: string;
+  readonly actions: readonly FixButton[];
+}
+
+/** What the panel shows for an `ld.doctor` answer. */
+export function doctorView(state: PanelState, answer: DoctorAnswer): DoctorView {
+  if ('unavailable' in answer) {
+    return { unavailable: answer.unavailable, findings: [], log: '', actions: [] };
+  }
+  const { findings, log, actions } = answer.report;
+  return {
+    ...(findings.length === 0 ? { ok: DOCTOR_OK } : {}),
+    findings: findings.map((f) => ({
+      tone: f.level === 'error' ? 'danger' : 'warning',
+      text: `${f.level}: ${f.message}`,
+      ...optionalText('fix', f.fix),
+    })),
+    ...(log.length === 0 ? {} : { logTitle: `Engine log (last ${log.length} lines)` }),
+    log: log.join('\n'),
+    actions: fixButtons(state, actions),
   };
 }

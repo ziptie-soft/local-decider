@@ -26,6 +26,7 @@ import {
   ACT_COMMAND,
   activateWith,
   deactivate,
+  DOCTOR_COMMAND,
   SHADOW_COMMAND,
   START_COMMAND,
   STATUS_COMMAND,
@@ -1587,6 +1588,103 @@ describe('worker engine upgrade', () => {
       message: 'the engine is already current',
     });
     assert.deepEqual(posts, ['token {}', 'token {}']);
+  });
+});
+
+/** A gateway answering /v1/engine/fix and /v1/doctor; records each control call. */
+function fixing(calls: string[], doctor: { status: number; body: unknown }): typeof fetch {
+  return async (url, init) => {
+    const path = new URL(url instanceof Request ? url.url : String(url)).pathname;
+    const control = new Headers(init?.headers).get('x-local-decider-control') ?? '';
+    const body = typeof init?.body === 'string' ? init.body : '';
+    if (path === '/v1/engine/fix') {
+      calls.push(`${control === '' ? 'no-token' : 'token'} fix ${body}`);
+      return body.includes('restart-engine')
+        ? new Response(JSON.stringify({ message: 'engine restarting' }))
+        : new Response(JSON.stringify({ error: 'set-device:mps is not offered now' }), {
+            status: 409,
+          });
+    }
+    if (path === '/v1/doctor') {
+      calls.push(`${control === '' ? 'no-token' : 'token'} doctor`);
+      return new Response(JSON.stringify(doctor.body), { status: doctor.status });
+    }
+    return new Response(JSON.stringify({ status: 'ok' }));
+  };
+}
+
+describe('worker engine fixes and diagnostics', () => {
+  it('posts {action} with the control token and surfaces a 409', async () => {
+    const calls: string[] = [];
+    const rt = activateWith(fakeOrca().orca, {
+      fetch: fixing(calls, { status: 404, body: {} }),
+      root: root(),
+      launch: failLaunch,
+      env: { LOCAL_DECIDER_CONFIG_DIR: withToken() },
+    });
+    await settle();
+    assert.deepEqual(await rt.loadEngine({ action: 'fix', id: 'restart-engine' }), {
+      ok: true,
+      message: 'engine restarting',
+    });
+    assert.deepEqual(await rt.loadEngine({ action: 'fix', id: 'set-device:mps' }), {
+      ok: false,
+      message: 'set-device:mps is not offered now',
+    });
+    assert.deepEqual(calls, [
+      'token fix {"action":"restart-engine"}',
+      'token fix {"action":"set-device:mps"}',
+    ]);
+  });
+
+  it('runs diagnostics from the command, and names the CLI on an older gateway', async () => {
+    const calls: string[] = [];
+    const report = {
+      findings: [{ level: 'error', message: 'engine exited', fix: 'remove --x' }],
+      log: ['line 1'],
+      actions: [{ id: 'restart-engine', label: 'Restart engine' }],
+    };
+    const f = fakeOrca();
+    activateWith(f.orca, {
+      fetch: fixing(calls, { status: 200, body: report }),
+      root: root(),
+      launch: failLaunch,
+      env: { LOCAL_DECIDER_CONFIG_DIR: withToken() },
+    });
+    await settle();
+    const text = String(await f.commands.get(DOCTOR_COMMAND)?.({}));
+    assert.match(text, /^local-decider diagnostics\nerror: engine exited\n {2}Fix: remove --x\n/);
+    assert.match(text, /Restart engine/);
+    assert.match(text, /Engine log \(last 1 lines\):\n {2}line 1$/);
+    assert.deepEqual(calls, ['token doctor']);
+    deactivate();
+
+    const old = fakeOrca();
+    const rt = activateWith(old.orca, {
+      fetch: fixing([], { status: 404, body: { error: 'not found' } }),
+      root: root(),
+      launch: failLaunch,
+      env: { LOCAL_DECIDER_CONFIG_DIR: withToken() },
+    });
+    await settle();
+    assert.deepEqual(await rt.doctor(), {
+      unavailable:
+        'This gateway version has no diagnostics; run `local-decider doctor` in a terminal',
+    });
+  });
+
+  it('says why without the control token', async () => {
+    const calls: string[] = [];
+    const rt = activateWith(fakeOrca().orca, {
+      fetch: fixing(calls, { status: 200, body: { findings: [], log: [], actions: [] } }),
+      root: root(),
+      launch: failLaunch,
+      env: { LOCAL_DECIDER_CONFIG_DIR: mkdtempSync(join(tmpdir(), 'orca-plugin-cfg-')) },
+    });
+    await settle();
+    assert.deepEqual(await rt.doctor(), { unavailable: 'needs the local control token' });
+    assert.equal((await rt.loadEngine({ action: 'fix', id: 'restart-engine' })).ok, false);
+    assert.deepEqual(calls, []);
   });
 });
 

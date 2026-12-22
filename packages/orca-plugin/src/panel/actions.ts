@@ -8,6 +8,8 @@ import type { PolicyMode } from '../gateway.ts';
 import {
   PANEL_REQUESTS,
   type DecisionPolicy,
+  type DoctorAnswer,
+  isDoctorAnswer,
   isRecentStats,
   type ActionResult,
   type ModelsView,
@@ -55,6 +57,8 @@ export const benchmarkAtom = atom<BenchmarkAnswer | null>(null);
 export const benchmarkSelectedAtom = atom<string[]>([]);
 /** The Models table's selected row keys. */
 export const modelSelectedAtom = atom<string[]>([]);
+/** What Run diagnostics (`ld.doctor`) last answered; null until it runs. */
+export const doctorAtom = atom<DoctorAnswer | null>(null);
 export const tokenDraftAtom = atom('');
 /** Text typed into a plugin setting's Input and not yet saved; null shows the saved value. */
 export const urlDraftAtom = atom<string | null>(null);
@@ -84,6 +88,21 @@ export async function refreshState(name: string): Promise<void> {
 export async function act(name: string, input: Record<string, string>): Promise<void> {
   set(noticeAtom, (await ask(name, input)) as ActionResult);
   await refreshState(PANEL_REQUESTS.state);
+}
+
+/** Run diagnostics: `GET /v1/doctor` through the worker. */
+export async function loadDoctor(): Promise<void> {
+  const answer = await ask(PANEL_REQUESTS.doctor);
+  set(
+    doctorAtom,
+    isDoctorAnswer(answer) ? answer : { unavailable: 'the worker sent no diagnostics' },
+  );
+}
+
+/** Apply one offered fix, then re-run diagnostics when their result is showing. */
+export async function applyFix(id: string): Promise<void> {
+  await act(PANEL_REQUESTS.engine, { action: 'fix', id });
+  if (read(doctorAtom) !== null) await loadDoctor();
 }
 
 /** The 24-hour counts; a failure leaves the last value, and the worker caches the window. */

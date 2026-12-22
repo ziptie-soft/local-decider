@@ -25,6 +25,7 @@ import {
   type BenchmarkRunInput,
   type BenchmarkView,
   type DefaultModelInput,
+  type DoctorAnswer,
   type EngineInput,
   type LifecycleInput,
   type ModelFileInput,
@@ -63,6 +64,8 @@ export interface PanelRuntime {
   applyBenchmarkRun(input: BenchmarkRunInput): Promise<ActionResult>;
   stats(): Promise<StatsBundle | null>;
   recent(force: boolean): Promise<RecentStats | null>;
+  /** `GET /v1/doctor`; takes no input. */
+  doctor(): Promise<DoctorAnswer>;
 }
 
 const REJECTED: ActionResult = { ok: false, message: 'invalid request' };
@@ -165,5 +168,6 @@ export function registerPanelApi(orca: OrcaWorker, rt: PanelRuntime): Disposable
       isRecentInput(input) ? rt.recent(input?.force ?? false) : REJECTED,
     ),
     panels.handle(PANEL_REQUESTS.token, () => rt.token()),
+    panels.handle(PANEL_REQUESTS.doctor, () => rt.doctor()),
   ];
 }

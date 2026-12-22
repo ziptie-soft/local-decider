@@ -1,6 +1,10 @@
 import {
+  parseDoctorReport,
+  parseEngineActions,
   parseEngineError,
   parseEngineWarnings,
+  type DoctorReport,
+  type EngineActionInfo,
   type EngineErrorInfo,
   type EngineWarningInfo,
 } from './core/engine-health.ts';
@@ -72,6 +76,8 @@ export interface GatewayHealth {
   readonly engineWarnings?: readonly EngineWarningInfo[];
   /** The managed engine's upgrade job, when one ran since the gateway started. */
   readonly engineUpgrade?: EngineUpgrade;
+  /** Fixes the gateway offers now (`POST /v1/engine/fix`); absent when there is none. */
+  readonly engineActions?: readonly EngineActionInfo[];
 }
 
 /** `/health`'s `engineUpgrade`: the `POST /v1/engine/upgrade` job. */
@@ -85,6 +91,16 @@ export interface EngineUpgrade {
 /** `POST /v1/engine/upgrade`: started or already running (202), or already current (200). */
 export type UpgradeResult =
   | { readonly ok: true; readonly status: 'started' | 'running' | 'current' }
+  | { readonly ok: false; readonly status?: number; readonly message: string };
+
+/** `POST /v1/engine/fix`: the gateway's message, or why it refused (409: not offered now). */
+export type FixResult =
+  | { readonly ok: true; readonly message: string }
+  | { readonly ok: false; readonly status?: number; readonly message: string };
+
+/** `GET /v1/doctor`: the report, or why there is none (404: an older gateway). */
+export type DoctorResult =
+  | { readonly ok: true; readonly report: DoctorReport }
   | { readonly ok: false; readonly status?: number; readonly message: string };
 
 export type PolicyMode = 'off' | 'shadow' | 'act';
@@ -114,6 +130,10 @@ export interface GatewayClient {
   engineLoad(action: 'load' | 'unload', timeoutMs: number): Promise<ControlResult>;
   /** `POST /v1/engine/upgrade`: upgrade the managed engine venv. Gateway-wide; needs control. */
   engineUpgrade(timeoutMs: number): Promise<UpgradeResult>;
+  /** `POST /v1/engine/fix` `{action}`: apply one of `engineActions`. Gateway-wide; needs control. */
+  engineFix(action: string, timeoutMs: number): Promise<FixResult>;
+  /** `GET /v1/doctor`: what `local-decider doctor` prints. Needs control. */
+  doctor(timeoutMs: number): Promise<DoctorResult>;
   /** `POST /v1/engine`: run this catalog model as the default. Gateway-wide; needs control. */
   engineUse(
     engine: string,
@@ -238,6 +258,17 @@ function warningsOf(value: unknown): readonly EngineWarningInfo[] | undefined {
   return warnings.length === 0 ? undefined : warnings;
 }
 
+function actionsOf(value: unknown): readonly EngineActionInfo[] | undefined {
+  const actions = parseEngineActions(value);
+  return actions.length === 0 ? undefined : actions;
+}
+
+function fixMessage(body: unknown): string {
+  const message =
+    typeof body === 'object' && body !== null ? (body as { message?: unknown }).message : undefined;
+  return boundedText(message) ?? 'done';
+}
+
 function asHealth(value: unknown): GatewayHealth | null {
   if (typeof value !== 'object' || value === null) return null;
   const v = value as Record<string, unknown>;
@@ -254,6 +285,7 @@ function asHealth(value: unknown): GatewayHealth | null {
     engineError: parseEngineError(v['engineError']),
     engineWarnings: warningsOf(v['engineWarnings']),
     engineUpgrade: asUpgrade(v['engineUpgrade']),
+    engineActions: actionsOf(v['engineActions']),
   };
   const known = Object.entries(optional).filter(([, x]) => x !== undefined);
   return { status, ...Object.fromEntries(known) };
@@ -411,6 +443,18 @@ export function createGatewayClient(options: ClientOptions): GatewayClient {
       return status === 'started' || status === 'running' || status === 'current'
         ? { ok: true, status }
         : { ok: true, status: 'started' };
+    },
+    async engineFix(action, timeoutMs) {
+      const reply = await controlCall('POST', '/v1/engine/fix', { action }, timeoutMs);
+      return reply.ok ? { ok: true, message: fixMessage(reply.body) } : reply;
+    },
+    async doctor(timeoutMs) {
+      const reply = await controlCall('GET', '/v1/doctor', undefined, timeoutMs);
+      if (!reply.ok) return reply;
+      const report = parseDoctorReport(reply.body);
+      return report === undefined
+        ? { ok: false, message: 'the gateway sent no diagnostics' }
+        : { ok: true, report };
     },
     engineUse(engine, model, timeoutMs, device) {
       return controlPost(

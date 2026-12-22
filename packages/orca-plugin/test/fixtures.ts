@@ -64,6 +64,12 @@ export function fakeGateway(reply: DecideReply): GatewayClient & {
     async engineUpgrade() {
       return { ok: false, message: 'not available' };
     },
+    async engineFix() {
+      return { ok: false, message: 'not available' };
+    },
+    async doctor() {
+      return { ok: false, message: 'not available' };
+    },
     async engineUse() {
       return { ok: false, message: 'not available' };
     },
