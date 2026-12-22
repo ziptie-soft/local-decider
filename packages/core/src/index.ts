@@ -69,6 +69,16 @@ export {
   type ModelRecommendation,
   type ModelRow,
 } from './engine-summary.ts';
+export {
+  engineHealthSummary,
+  engineIssueText,
+  fixText,
+  parseEngineError,
+  parseEngineWarnings,
+  type EngineErrorInfo,
+  type EngineHealthSummary,
+  type EngineWarningInfo,
+} from './engine-health.ts';
 export { modeOf, parsePolicyList, type ListedMode, type PolicyRow } from './policy-list.ts';
 export { patchTargets } from './patch.ts';
 export {
