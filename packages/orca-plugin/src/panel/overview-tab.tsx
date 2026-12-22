@@ -4,6 +4,7 @@ import {
   Button,
   Callout,
   Card,
+  Code,
   Grid,
   KeyValue,
   RadioGroup,
@@ -20,6 +21,7 @@ import { PANEL_REQUESTS, type PanelState, type StatsBundle } from '../panel-prot
 import { act, ask, pickedAtom, recentAtom, run, statsAtom } from './actions.ts';
 import {
   actionReason,
+  engineNotice,
   gatewayRows,
   modeLine,
   modeOptions,
@@ -34,6 +36,36 @@ function loadStats(): Promise<void> {
   });
 }
 
+function EngineCallout(props: { state: PanelState; busy: boolean }): OrcaNode {
+  const notice = engineNotice(props.state);
+  if (notice === undefined) return null;
+  const { upgrade } = notice;
+  return (
+    <Callout tone={notice.tone} title={notice.title}>
+      <Stack gap="xs">
+        <Text>{notice.reason}</Text>
+        {notice.hint === undefined ? null : <Text size="sm">Fix: {notice.hint}</Text>}
+        {notice.command === undefined ? null : <Code block>{notice.command}</Code>}
+        {notice.upgradeStatus === undefined ? null : (
+          <Text size="sm" muted>
+            {notice.upgradeStatus}
+          </Text>
+        )}
+        {upgrade === undefined ? null : (
+          <Row gap="sm">
+            <Button
+              disabled={props.busy || upgrade.disabled}
+              onPress={() => run('engine', () => act(PANEL_REQUESTS.engine, { action: 'upgrade' }))}
+            >
+              {upgrade.label}
+            </Button>
+          </Row>
+        )}
+      </Stack>
+    </Callout>
+  );
+}
+
 function GatewayCard(props: { state: PanelState; busy: boolean }): OrcaNode {
   const reason = actionReason(props.state);
   const off = props.busy || reason !== undefined;
@@ -41,6 +73,7 @@ function GatewayCard(props: { state: PanelState; busy: boolean }): OrcaNode {
     <Card title="Gateway">
       <Stack gap="sm">
         <KeyValue items={gatewayRows(props.state)} />
+        <EngineCallout state={props.state} busy={props.busy} />
         <Row gap="sm">
           <Button
             disabled={off}

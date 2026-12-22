@@ -263,8 +263,9 @@ export interface ModelFileInput {
   readonly model: string;
 }
 
+/** `ld.engine`: load or unload the model, or upgrade the managed engine (`outdated-engine`). */
 export interface EngineInput {
-  readonly action: 'load' | 'unload';
+  readonly action: 'load' | 'unload' | 'upgrade';
 }
 
 function isRecord(x: unknown): x is Record<string, unknown> {
@@ -318,7 +319,8 @@ export function isVariantInput(x: unknown): x is VariantInput {
 }
 
 export function isEngineInput(x: unknown): x is EngineInput {
-  return isRecord(x) && (x['action'] === 'load' || x['action'] === 'unload');
+  const action = isRecord(x) ? x['action'] : undefined;
+  return action === 'load' || action === 'unload' || action === 'upgrade';
 }
 
 const MODEL_TEXT_MAX = 300;

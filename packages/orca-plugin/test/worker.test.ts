@@ -1554,6 +1554,42 @@ describe('worker default model', () => {
   });
 });
 
+describe('worker engine upgrade', () => {
+  it('posts the upgrade with the control token and reports started or current', async () => {
+    const posts: string[] = [];
+    let reply = { status: 'started' };
+    const f: typeof fetch = async (url, init) => {
+      const path = url instanceof Request ? url.url : String(url);
+      if (init?.method === 'POST' && path.endsWith('/v1/engine/upgrade')) {
+        const control = new Headers(init.headers).get('x-local-decider-control') ?? '';
+        posts.push(
+          `${control === '' ? 'no-token' : 'token'} ${typeof init.body === 'string' ? init.body : ''}`,
+        );
+        return new Response(JSON.stringify(reply), {
+          status: reply.status === 'current' ? 200 : 202,
+        });
+      }
+      return new Response(JSON.stringify({ status: 'ok' }));
+    };
+    const rt = activateWith(fakeOrca().orca, {
+      fetch: f,
+      root: root(),
+      launch: failLaunch,
+      env: { LOCAL_DECIDER_CONFIG_DIR: withToken() },
+    });
+    await settle();
+    const started = await rt.loadEngine({ action: 'upgrade' });
+    assert.equal(started.ok, true);
+    assert.match(started.message, /upgrade started/);
+    reply = { status: 'current' };
+    assert.deepEqual(await rt.loadEngine({ action: 'upgrade' }), {
+      ok: true,
+      message: 'the engine is already current',
+    });
+    assert.deepEqual(posts, ['token {}', 'token {}']);
+  });
+});
+
 describe('worker model files', () => {
   it('refuses to remove the active model', async () => {
     const posts: string[] = [];
