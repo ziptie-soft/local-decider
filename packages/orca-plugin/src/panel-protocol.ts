@@ -4,6 +4,7 @@
  */
 import type { CliView } from './cli-command.ts';
 import type { BenchmarkSummary } from './core/benchmark-summary.ts';
+import type { DoctorReport } from './core/engine-health.ts';
 import type { EngineSummary } from './core/engine-summary.ts';
 import type { OrcaPresetInput } from './core/routing-presets.ts';
 import type { GatewayHealth, PolicyMode } from './gateway.ts';
@@ -36,6 +37,7 @@ export const PANEL_REQUESTS = {
   stats: 'ld.stats',
   recent: 'ld.recent',
   token: 'ld.token',
+  doctor: 'ld.doctor',
 } as const;
 
 /** Posted by the worker whenever the status changes; the payload is a `PanelState`. */
@@ -263,10 +265,16 @@ export interface ModelFileInput {
   readonly model: string;
 }
 
-/** `ld.engine`: load or unload the model, or upgrade the managed engine (`outdated-engine`). */
-export interface EngineInput {
-  readonly action: 'load' | 'unload' | 'upgrade';
-}
+/**
+ * `ld.engine`: load or unload the model, upgrade the managed engine (`outdated-engine`), or apply
+ * one of the fixes `/health` offers (`engineActions`, `POST /v1/engine/fix`).
+ */
+export type EngineInput =
+  | { readonly action: 'load' | 'unload' | 'upgrade' }
+  | { readonly action: 'fix'; readonly id: string };
+
+/** `ld.doctor`: what `GET /v1/doctor` found, or why there is no report. */
+export type DoctorAnswer = { readonly report: DoctorReport } | Unavailable;
 
 function isRecord(x: unknown): x is Record<string, unknown> {
   return typeof x === 'object' && x !== null && !Array.isArray(x);
@@ -318,9 +326,29 @@ export function isVariantInput(x: unknown): x is VariantInput {
   );
 }
 
+/** An `engineActions` id: `restart-engine`, `set-device:mps`, `remove-extra-arg:--no-batch-tune`. */
+const FIX_ID = /^[a-z][a-z0-9-]*(:[A-Za-z0-9._-]{1,60})?$/;
+
 export function isEngineInput(x: unknown): x is EngineInput {
   const action = isRecord(x) ? x['action'] : undefined;
+  if (action === 'fix') {
+    const id = (x as Record<string, unknown>)['id'];
+    return typeof id === 'string' && id.length <= 100 && FIX_ID.test(id);
+  }
   return action === 'load' || action === 'unload' || action === 'upgrade';
+}
+
+/** An `ld.doctor` answer: a report (findings, log, actions arrays) or an `unavailable` text. */
+export function isDoctorAnswer(x: unknown): x is DoctorAnswer {
+  if (!isRecord(x)) return false;
+  if (typeof x['unavailable'] === 'string') return true;
+  const report = x['report'];
+  return (
+    isRecord(report) &&
+    Array.isArray(report['findings']) &&
+    Array.isArray(report['log']) &&
+    Array.isArray(report['actions'])
+  );
 }
 
 const MODEL_TEXT_MAX = 300;

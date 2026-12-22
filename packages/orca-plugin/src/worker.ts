@@ -13,6 +13,7 @@ import { parseBenchmarkSummary } from './core/benchmark-summary.ts';
 import { parseEngineSummary } from './core/engine-summary.ts';
 import { modeOf, type PolicyRow } from './core/policy-list.ts';
 import { orcaPresetBody } from './core/routing-presets.ts';
+import { doctorText, NO_DOCTOR } from './doctor.ts';
 import { createGate, type Gate } from './gate.ts';
 import { readGatewayToken, tokenFromEnv, type GatewayToken } from './gateway-token.ts';
 import {
@@ -45,6 +46,7 @@ import {
   type PolicyStats,
   type StatsBundle,
   type DefaultModelInput,
+  type DoctorAnswer,
   type EngineInput,
   type LifecycleInput,
   type BenchmarkRunInput,
@@ -88,6 +90,7 @@ export const STATUS_COMMAND = 'local-decider.status';
 export const START_COMMAND = 'local-decider.start-gateway';
 export const ACT_COMMAND = 'local-decider.command-risk-act';
 export const SHADOW_COMMAND = 'local-decider.command-risk-shadow';
+export const DOCTOR_COMMAND = 'local-decider.doctor';
 const HEALTH_TIMEOUT_MS = 1500;
 const POLICY = 'command-risk';
 const CONTROL_TIMEOUT_MS = 5000;
@@ -529,6 +532,7 @@ class Runtime {
 
   async loadEngine(input: EngineInput): Promise<ActionResult> {
     if (input.action === 'upgrade') return this.upgradeEngine();
+    if (input.action === 'fix') return this.fixEngine(input.id);
     const result = await this.client.engineLoad(input.action, CONTROL_TIMEOUT_MS);
     await this.checkHealth();
     return result.ok
@@ -544,6 +548,20 @@ class Runtime {
     return result.status === 'current'
       ? { ok: true, message: 'the engine is already current' }
       : { ok: true, message: 'engine upgrade started; the gateway restarts the engine when done' };
+  }
+
+  /** `ld.engine` `fix`: `POST /v1/engine/fix`; the gateway refuses an id it does not offer now. */
+  private async fixEngine(id: string): Promise<ActionResult> {
+    const result = await this.client.engineFix(id, CONTROL_TIMEOUT_MS);
+    await this.checkHealth();
+    return { ok: result.ok, message: result.message };
+  }
+
+  /** `ld.doctor` and the doctor command: `GET /v1/doctor`, or why there is no report. */
+  async doctor(): Promise<DoctorAnswer> {
+    const result = await this.client.doctor(CONTROL_TIMEOUT_MS);
+    if (result.ok) return { report: result.report };
+    return { unavailable: result.status === 404 ? NO_DOCTOR : result.message };
   }
 
   /** `ld.default-model`: run a catalog model as the gateway's default, or turn automatic on. */
@@ -960,6 +978,7 @@ export function activateWith(orca: OrcaWorker, options: WorkerOptions = {}): Run
     }),
     orca.commands.register(ACT_COMMAND, () => rt.setGatewayMode('act')),
     orca.commands.register(SHADOW_COMMAND, () => rt.setGatewayMode('shadow')),
+    orca.commands.register(DOCTOR_COMMAND, async () => doctorText(await rt.doctor())),
     orca.commands.register(START_COMMAND, async () => {
       const result = await rt.start();
       return `local-decider gateway: ${result.message}`;
@@ -984,6 +1003,7 @@ export function activateWith(orca: OrcaWorker, options: WorkerOptions = {}): Run
       token: () => rt.reloadToken(),
       stats: () => rt.stats(),
       recent: (force) => rt.recent(force),
+      doctor: () => rt.doctor(),
     }),
     orca.settings.onDidChange(() => {
       void rt.loadSettings().then(() => {

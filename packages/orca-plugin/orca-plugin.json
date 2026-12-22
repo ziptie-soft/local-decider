@@ -101,6 +101,10 @@
         "title": "local-decider: Show status"
       },
       {
+        "id": "local-decider.doctor",
+        "title": "local-decider: Run diagnostics"
+      },
+      {
         "id": "local-decider.start-gateway",
         "title": "local-decider: Start the gateway"
       },

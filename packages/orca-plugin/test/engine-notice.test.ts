@@ -229,24 +229,23 @@ describe('panel engine notice', () => {
     });
   });
 
-  it('offers Upgrade engine for outdated-engine, disabled while one runs', () => {
-    assert.deepEqual(engineNotice(panel(outdatedWarning))?.upgrade, {
-      label: 'Upgrade engine',
-      disabled: false,
-    });
+  it('offers the gateway engineActions as buttons; Upgrading engine… while one runs', () => {
+    const upgrade = { id: 'upgrade-engine', label: 'Upgrade engine', description: 'pip upgrade' };
+    const offered = { ...outdatedWarning, engineActions: [upgrade] };
+    assert.deepEqual(engineNotice(panel(offered))?.actions, [
+      { id: 'upgrade-engine', label: 'Upgrade engine', tooltip: 'pip upgrade', disabled: false },
+    ]);
     const running = {
-      ...outdatedWarning,
+      ...offered,
       engineUpgrade: { state: 'running', from: '0.3.1', to: '0.5.0' },
     } as const;
     const notice = engineNotice(panel(running));
-    assert.deepEqual(notice?.upgrade, { label: 'Upgrading engine…', disabled: true });
+    assert.deepEqual(notice?.actions, [
+      { id: 'upgrade-engine', label: 'Upgrading engine…', tooltip: 'pip upgrade', disabled: true },
+    ]);
     assert.equal(notice?.upgradeStatus, 'Engine upgrade: running (0.3.1 -> 0.5.0)');
-    assert.equal(
-      engineNotice(panel(outdatedWarning, { control: 'remote' }))?.upgrade?.disabled,
-      true,
-    );
-    const error = { ...degraded, engineError: { ...ENGINE_ERROR, kind: 'outdated-engine' } };
-    assert.equal(engineNotice(panel(error))?.upgrade?.label, 'Upgrade engine');
+    assert.equal(engineNotice(panel(offered, { control: 'remote' }))?.actions?.[0]?.disabled, true);
+    assert.equal(engineNotice(panel(outdatedWarning))?.actions, undefined);
   });
 
   it('shows nothing while offline', () => {
