@@ -1,6 +1,7 @@
 /** The status bar item's text, tone and tooltip, and the `local-decider.status` command's text. */
 import { restartCommands, type CliView } from './cli-command.ts';
-import type { DecideReply, GatewayHealth, PolicyMode } from './gateway.ts';
+import { engineHealthSummary } from './core/engine-health.ts';
+import type { DecideReply, EngineUpgrade, GatewayHealth, PolicyMode } from './gateway.ts';
 import type { RecentStats } from './panel-protocol.ts';
 import { modeSummary, shortModel, statCells } from './panel/popup-model.ts';
 import type { GateMode, StatusBarDisplay } from './settings.ts';
@@ -118,8 +119,61 @@ function countsOf(state: StatusState, recent: RecentStats | null | undefined): s
   return ` · ${decisions.value} ${decisions.label}, ${asked.value} ${asked.label}, ${refused.value} ${refused.label} ${window}`;
 }
 
+/** The engine diagnosis to show, from a `/health` poll. */
+export interface EngineNote {
+  /** True for `engineError` (the engine is not running), false for a warning. */
+  readonly error: boolean;
+  readonly kind: string | null;
+  readonly reason: string;
+  readonly hint: string | null;
+  readonly command: string | null;
+  readonly logPath: string | null;
+}
+
+/**
+ * What the gateway says about its engine, or undefined. Only gateways that send `engineError` or
+ * `engineWarnings` get one, so an older gateway (only `detail`) shows exactly what it did before.
+ */
+function engineNote(gateway: GatewayHealth | undefined): EngineNote | undefined {
+  if (gateway?.engineError === undefined && gateway?.engineWarnings === undefined) {
+    return undefined;
+  }
+  const summary = engineHealthSummary(gateway);
+  if (summary.reason === null) return undefined;
+  return {
+    error: gateway.engineError !== undefined,
+    kind: summary.kind,
+    reason: summary.reason,
+    hint: summary.hint,
+    command: summary.command,
+    logPath: gateway.engineError?.logPath ?? null,
+  };
+}
+
+/** The note for a gateway that answered `/health`; none while off, offline, rejected or outdated. */
+export function polledNote(state: StatusState): EngineNote | undefined {
+  const answered = state.health === 'ok' || state.health === 'degraded' || state.health === 'down';
+  return state.mode !== 'off' && answered ? engineNote(state.gateway) : undefined;
+}
+
+function sentence(text: string): string {
+  return text.replace(/[.\s]+$/, '');
+}
+
+/** ` — <reason>. Fix: <hint>`; empty without a note. */
+function engineTooltip(state: StatusState): string {
+  const note = polledNote(state);
+  if (note === undefined) return '';
+  const fix = note.hint ?? note.command;
+  const label = note.error ? '' : 'warning: ';
+  return ` — ${label}${sentence(note.reason)}${fix === null ? '' : `. Fix: ${fix}`}`;
+}
+
 function tooltipOf(state: StatusState, recent?: RecentStats | null): string {
-  return `${baseTooltip(state)}${countsOf(state, recent)}`.slice(0, TOOLTIP_MAX);
+  return `${baseTooltip(state)}${engineTooltip(state)}${countsOf(state, recent)}`.slice(
+    0,
+    TOOLTIP_MAX,
+  );
 }
 
 function baseTooltip(state: StatusState): string {
@@ -241,6 +295,36 @@ function gatewayLine(state: StatusState): string {
   return `${text} · ${versionText(version)}`;
 }
 
+/** The gateway line, with the engine error's reason after it when there is one. */
+function reportGatewayLine(state: StatusState, note: EngineNote | undefined): string {
+  const line = gatewayLine(state);
+  return note?.error === true ? `${line} — ${note.reason}` : line;
+}
+
+/** `Engine upgrade: running (0.3.1 -> 0.5.0)`, or undefined when no upgrade ran. */
+export function upgradeLine(upgrade: EngineUpgrade | undefined): string | undefined {
+  if (upgrade === undefined) return undefined;
+  const versions =
+    upgrade.from !== undefined && upgrade.to !== undefined
+      ? ` (${upgrade.from} -> ${upgrade.to})`
+      : '';
+  const message = upgrade.message === undefined ? '' : `: ${upgrade.message}`;
+  return `Engine upgrade: ${upgrade.state}${versions}${message}`;
+}
+
+/** The warning, fix, command, log and upgrade lines of the status report. */
+function engineLines(state: StatusState, note: EngineNote | undefined): (string | undefined)[] {
+  const upgrade = state.mode === 'off' ? undefined : upgradeLine(state.gateway?.engineUpgrade);
+  if (note === undefined) return [upgrade];
+  return [
+    note.error ? undefined : `Warning: ${note.reason}`,
+    note.hint === null ? undefined : `Fix: ${note.hint}`,
+    note.command === null ? undefined : `Run: ${note.command}`,
+    note.logPath === null ? undefined : `Engine log: ${note.logPath}`,
+    upgrade,
+  ];
+}
+
 function modelLine(gateway: GatewayHealth | undefined): string | undefined {
   if (gateway?.model === undefined) return undefined;
   const engine = gateway.engineState;
@@ -262,8 +346,10 @@ function latencyLine(gateway: GatewayHealth | undefined): string | undefined {
  */
 export function statusReport(state: StatusState, recent?: RecentStats | null): string {
   const counts = countsOf(state, recent).replace(/^ · /, '');
+  const note = polledNote(state);
   const lines = [
-    gatewayLine(state),
+    reportGatewayLine(state, note),
+    ...engineLines(state, note),
     modelLine(state.gateway),
     latencyLine(state.gateway),
     `Command risk: ${state.gatewayMode}. ${modeSummary(state.gatewayMode)}`,

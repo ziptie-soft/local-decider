@@ -4,6 +4,8 @@ import {
   Button,
   Callout,
   Card,
+  Code,
+  Collapsible,
   Grid,
   KeyValue,
   RadioGroup,
@@ -17,14 +19,28 @@ import {
 
 import type { PolicyMode } from '../gateway.ts';
 import { PANEL_REQUESTS, type PanelState, type StatsBundle } from '../panel-protocol.ts';
-import { act, ask, pickedAtom, recentAtom, run, statsAtom } from './actions.ts';
+import {
+  act,
+  applyFix,
+  ask,
+  doctorAtom,
+  loadDoctor,
+  pickedAtom,
+  recentAtom,
+  run,
+  statsAtom,
+} from './actions.ts';
 import {
   actionReason,
+  doctorView,
+  engineNotice,
   gatewayRows,
   modeLine,
   modeOptions,
   pickedMode,
   statsRows,
+  type DoctorView,
+  type FixButton,
 } from './model.ts';
 import { modeSummary, recentEmpty, recentTitle, statCells } from './popup-model.ts';
 
@@ -34,6 +50,83 @@ function loadStats(): Promise<void> {
   });
 }
 
+function FixButtons(props: { actions: readonly FixButton[]; busy: boolean }): OrcaNode {
+  if (props.actions.length === 0) return null;
+  return (
+    <Row gap="sm">
+      {props.actions.map((action) => (
+        <Button
+          disabled={props.busy || action.disabled}
+          {...(action.tooltip === undefined ? {} : { tooltip: action.tooltip })}
+          onPress={() => run('engine', () => applyFix(action.id))}
+        >
+          {action.label}
+        </Button>
+      ))}
+    </Row>
+  );
+}
+
+function EngineCallout(props: { state: PanelState; busy: boolean }): OrcaNode {
+  const notice = engineNotice(props.state);
+  if (notice === undefined) return null;
+  return (
+    <Callout tone={notice.tone} title={notice.title}>
+      <Stack gap="xs">
+        <Text>{notice.reason}</Text>
+        {notice.hint === undefined ? null : <Text size="sm">Fix: {notice.hint}</Text>}
+        {notice.command === undefined ? null : <Code block>{notice.command}</Code>}
+        {notice.upgradeStatus === undefined ? null : (
+          <Text size="sm" muted>
+            {notice.upgradeStatus}
+          </Text>
+        )}
+        <FixButtons actions={notice.actions ?? []} busy={props.busy} />
+      </Stack>
+    </Callout>
+  );
+}
+
+function DoctorFindings(props: { view: DoctorView }): OrcaNode {
+  const { view } = props;
+  return (
+    <Stack gap="xs">
+      {view.ok === undefined ? null : <Text tone="success">{view.ok}</Text>}
+      {view.findings.map((finding) => (
+        <Stack gap="none">
+          <Text tone={finding.tone}>{finding.text}</Text>
+          {finding.fix === undefined ? null : (
+            <Text size="sm" muted>
+              Fix: {finding.fix}
+            </Text>
+          )}
+        </Stack>
+      ))}
+    </Stack>
+  );
+}
+
+function DoctorResult(props: { state: PanelState; busy: boolean }): OrcaNode {
+  const answer = read(doctorAtom);
+  if (answer === null) return null;
+  const view = doctorView(props.state, answer);
+  if (view.unavailable !== undefined) return <Text muted>{view.unavailable}</Text>;
+  return (
+    <Stack gap="xs">
+      <Text size="sm" weight="medium">
+        Diagnostics
+      </Text>
+      <DoctorFindings view={view} />
+      {view.logTitle === undefined ? null : (
+        <Collapsible title={view.logTitle}>
+          <Code block>{view.log}</Code>
+        </Collapsible>
+      )}
+      <FixButtons actions={view.actions} busy={props.busy} />
+    </Stack>
+  );
+}
+
 function GatewayCard(props: { state: PanelState; busy: boolean }): OrcaNode {
   const reason = actionReason(props.state);
   const off = props.busy || reason !== undefined;
@@ -41,6 +134,7 @@ function GatewayCard(props: { state: PanelState; busy: boolean }): OrcaNode {
     <Card title="Gateway">
       <Stack gap="sm">
         <KeyValue items={gatewayRows(props.state)} />
+        <EngineCallout state={props.state} busy={props.busy} />
         <Row gap="sm">
           <Button
             disabled={off}
@@ -54,7 +148,17 @@ function GatewayCard(props: { state: PanelState; busy: boolean }): OrcaNode {
           >
             Unload model
           </Button>
+          {props.state.control === 'ok' ? (
+            <Button
+              disabled={off}
+              tooltip="What local-decider doctor reports: engine problems, their fixes and the engine log"
+              onPress={() => run('doctor', loadDoctor)}
+            >
+              Run diagnostics
+            </Button>
+          ) : null}
         </Row>
+        <DoctorResult state={props.state} busy={props.busy} />
         {reason === undefined ? null : <Text muted>{reason}</Text>}
       </Stack>
     </Card>
