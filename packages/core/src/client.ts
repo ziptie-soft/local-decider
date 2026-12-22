@@ -39,6 +39,10 @@ export interface GatewayHealth {
   /** `stopped|starting|ready|failed`; `detail` says why it is not ready. */
   readonly engineState?: string;
   readonly detail?: string;
+  /** Why the engine is not running and how to fix it (gateway >= 3.8); see `parseEngineError`. */
+  readonly engineError?: unknown;
+  /** Setup problems that do not stop the engine (gateway >= 3.8); see `parseEngineWarnings`. */
+  readonly engineWarnings?: unknown;
   readonly p50Ms?: number;
 }
 
