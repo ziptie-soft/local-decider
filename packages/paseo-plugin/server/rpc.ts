@@ -11,6 +11,7 @@ import { parsePolicyEngines, type PolicyEngine } from '../shared/policy-models.t
 import { toRowData, type DecisionRow } from '../shared/row.ts';
 import { parsePolicyStats, type PolicyStats } from '../shared/stats.ts';
 import type { HookDeps, PaseoLike } from './deps.ts';
+import { statusDetail } from './engine-issue.ts';
 import { localSocketFor } from './gateway-source.ts';
 import { appendRow } from './timeline.ts';
 
@@ -30,6 +31,7 @@ export interface StatusResult {
   engine: string | null;
   engineTag: string | null;
   engineState: string | null;
+  /** Why the engine is not ready, with the fix when the gateway diagnosed it; see engine-issue.ts. */
   detail: string | null;
   model: string | null;
   p50Ms: number | null;
@@ -63,7 +65,7 @@ function healthFields(health: GatewayHealth | null): HealthFields {
     engine: health?.engine ?? null,
     engineTag: clip(health?.engineTag, 40),
     engineState: health?.engineState ?? null,
-    detail: clip(health?.detail, 300),
+    detail: statusDetail(health),
     model: health?.model ?? null,
     p50Ms: typeof health?.p50Ms === 'number' ? health.p50Ms : null,
     benchmark: parseProgress(health?.benchmark),
