@@ -10,6 +10,7 @@ import { fields } from '../shared/parse.ts';
 import { parsePolicyEngines, type PolicyEngine } from '../shared/policy-models.ts';
 import { toRowData, type DecisionRow } from '../shared/row.ts';
 import { parsePolicyStats, type PolicyStats } from '../shared/stats.ts';
+import { parseEngineActions } from './core/engine-health.ts';
 import type { HookDeps, PaseoLike } from './deps.ts';
 import { statusDetail } from './engine-issue.ts';
 import { localSocketFor } from './gateway-source.ts';
@@ -36,6 +37,10 @@ export interface StatusResult {
   model: string | null;
   p50Ms: number | null;
   benchmark: { completed: number; total: number } | null;
+  /** Fixes the gateway offers now (`POST /v1/engine/fix`); empty from an older gateway. */
+  engineActions: { id: string; label: string; description?: string }[];
+  /** The plugin holds the local control token, so fixes and diagnostics can run. */
+  control: boolean;
   /** Absent when the gateway predates per-decision models. */
   policyEngines?: PolicyEngine[];
   gatewayUrl: string;
@@ -101,6 +106,8 @@ export function createStatusHandler(
       up,
       ...healthFields(health),
       ...policyEnginesField(health),
+      engineActions: parseEngineActions(fields(health)?.['engineActions']),
+      control: gateway?.control === true,
       gatewayUrl,
       socket: localSocketFor(gatewayUrl, settings.useSocket),
       downStreak,

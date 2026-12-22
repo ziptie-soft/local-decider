@@ -3,6 +3,7 @@ import { z } from 'zod';
 
 import { progressSchema } from './machine.ts';
 import { policyEngineSchema } from './policy-models.ts';
+import { engineActionSchema } from './troubleshoot.ts';
 
 export const statusSchema = z.object({
   up: z.boolean(),
@@ -18,6 +19,10 @@ export const statusSchema = z.object({
   benchmark: progressSchema.nullable(),
   /** The decisions with their own model, from `/health`; undefined from an older gateway. */
   policyEngines: z.array(policyEngineSchema).optional().catch(undefined),
+  /** Fixes the gateway offers now; empty from an older gateway or plugin. */
+  engineActions: z.array(engineActionSchema).default([]).catch([]),
+  /** The daemon holds the local control token; false from an older plugin. */
+  control: z.boolean().default(false),
   gatewayUrl: z.string(),
   /** The Unix socket the plugin reaches the gateway over; null over TCP or from an older plugin. */
   socket: z.string().nullable().default(null),

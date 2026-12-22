@@ -22,6 +22,7 @@ import { reviewSummarySchema } from './review.ts';
 import { decisionRowSchema, LABEL_CHOICES } from './row.ts';
 import { policyStatsSchema } from './stats.ts';
 import { statusSchema } from './status.ts';
+import { doctorResultSchema, engineFixResultSchema } from './troubleshoot.ts';
 
 export const statusRpc = defineRpc({
   name: 'status',
@@ -164,6 +165,20 @@ export const engineLoadRpc = defineRpc({
   name: 'engine-load',
   input: z.object({ action: z.enum(['load', 'unload']) }),
   output: z.object({ ok: z.boolean(), error: failure }),
+});
+
+/** Apply a fix the gateway offers (`POST /v1/engine/fix`); the daemon checks the id's shape. */
+export const engineFixRpc = defineRpc({
+  name: 'engine-fix',
+  input: z.object({ action: z.string().max(120) }),
+  output: engineFixResultSchema,
+});
+
+/** The gateway's diagnostics (`GET /v1/doctor`), what `local-decider doctor` prints. */
+export const doctorRpc = defineRpc({
+  name: 'doctor',
+  input: z.object({}),
+  output: doctorResultSchema,
 });
 
 /** Sets the gateway's run mode for a policy (`POST /v1/policies/:id/mode`). */

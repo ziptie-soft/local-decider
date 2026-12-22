@@ -26,6 +26,7 @@ import {
 import { type GatewayModes, useGatewayModes } from './policy-modes.ts';
 import { ReviewPopoverSection } from './review.tsx';
 import { useServiceRun } from './service.tsx';
+import { QuickFixes } from './troubleshoot.tsx';
 import { Button, type Theme } from './ui.tsx';
 
 export function healthColor(theme: Theme, data: Status | undefined): string {
@@ -278,6 +279,7 @@ export function QuickStatus(props: PluginPopoverProps): ReactNode {
         )}
       </View>
       {data?.up === false && hasService ? <StartRow theme={theme} styles={styles} /> : null}
+      <QuickFixes theme={theme} status={data} />
       <View style={styles.divider} />
       <View style={styles.section}>
         {GATEWAY_POLICIES.map((policy) => (
