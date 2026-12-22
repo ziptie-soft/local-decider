@@ -65,7 +65,7 @@ export class ManagedEngine implements Engine {
     this.#options = options;
     this.#arm();
     if (options.lifecycle === 'eager' && !this.#retired) {
-      void this.load();
+      void this.#load(false);
     }
   }
 
@@ -76,7 +76,12 @@ export class ManagedEngine implements Engine {
     }
   }
 
+  /** An explicit load (the panel, `POST /v1/engine/load`, eager start): retries a failure now. */
   load(): Promise<void> {
+    return this.#load(true);
+  }
+
+  #load(explicit: boolean): Promise<void> {
     if (this.#retired) {
       return Promise.reject(new EngineError('engine retired'));
     }
@@ -86,6 +91,9 @@ export class ManagedEngine implements Engine {
     }
     if (this.#loading === undefined) {
       this.#unloadedIdle = false;
+      // Someone asked for this load: retry now, whatever cooldown a failure left. A decision
+      // (`ensureReady`) and a lifecycle change respect the cooldown.
+      if (explicit) this.#inner.clearFailure?.();
     }
     // The inner start() is idempotent and never rejects, so joining a load in flight is safe.
     this.#loading ??= this.#inner.start().finally(() => {
@@ -126,7 +134,7 @@ export class ManagedEngine implements Engine {
       return;
     }
     if (state === 'stopped' || state === 'failed') {
-      void this.load();
+      void this.#load(false);
     }
     while (this.#inner.health().state !== 'ready') {
       signal.throwIfAborted();

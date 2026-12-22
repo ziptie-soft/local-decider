@@ -45,6 +45,22 @@ export function configTokenEnvNames(config: unknown): string[] {
   return names;
 }
 
+/**
+ * The environment for `uv` when the gateway rebuilds the managed venv: the engine allowlist plus
+ * uv's own settings (`UV_*`: index URLs, cache, credentials the user set for uv), still without
+ * the gateway's bearer, report or `tokenEnv` secrets.
+ */
+export function uvChildEnv(
+  base: Readonly<Record<string, string | undefined>>,
+  extra: Readonly<Record<string, string>> | undefined,
+): NodeJS.ProcessEnv {
+  const uv: Record<string, string> = {};
+  for (const [name, value] of Object.entries(base)) {
+    if (value !== undefined && name.startsWith('UV_') && !secretNames.has(name)) uv[name] = value;
+  }
+  return { ...engineChildEnv(base, extra), ...uv };
+}
+
 /** The allowlisted slice of `base`, then the spec's own `extra` (trusted, so never filtered). */
 export function engineChildEnv(
   base: Readonly<Record<string, string | undefined>>,

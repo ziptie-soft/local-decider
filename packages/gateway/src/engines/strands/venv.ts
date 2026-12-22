@@ -89,7 +89,11 @@ export function strandsDeviceProblem(
   const torch = strandsVenvPackages(paths)?.torch;
   if (torch === undefined || torch === null) return null;
   const build = torchBuild(torch);
-  if (device === 'cuda' && (build === 'cpu' || (build === null && platform === 'darwin'))) {
+  if (device === 'cuda' && platform === 'darwin') {
+    // No CUDA or ROCm torch exists for macOS: never suggest installing one there.
+    return `device cuda is configured but macOS has no CUDA (torch ${torch}); set the device to mps or cpu`;
+  }
+  if (device === 'cuda' && build === 'cpu') {
     return `device ${device} is configured but the venv has a CPU-only torch (${torch}); run local-decider engine install --flavor cuda (or rocm), or set the device to cpu`;
   }
   if (device === 'mps' && platform !== 'darwin') {

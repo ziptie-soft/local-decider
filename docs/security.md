@@ -183,7 +183,10 @@ skipped when the gateway is remote or needs a bearer token.
 
 `/health` and `/ping` return engine state, model and `detail`. Detail can contain the engine URL's
 scheme, host, port and path, but not its userinfo or query; it can also contain upstream error
-text. Inference routes return engine error messages. Fixed public diagnostics are follow-up F7.
+text. `engineError` and `engineWarnings` add the classified failure, its fix and the config and
+log paths, with the home directory shown as `~`; the engine's output tail stays in its log file and
+`local-decider doctor`. Inference routes return engine error messages. Fixed public diagnostics
+are follow-up F7.
 
 ## Decision log storage
 

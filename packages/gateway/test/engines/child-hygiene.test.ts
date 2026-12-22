@@ -9,6 +9,7 @@ import { parseConfig } from '../../src/config.ts';
 import {
   ENGINE_ENV_ALLOW,
   engineChildEnv,
+  uvChildEnv,
   setSecretEnvNames,
   configTokenEnvNames,
 } from '../../src/engines/child-env.ts';
@@ -216,5 +217,27 @@ describe('strands extraArgs', () => {
       engineOptionsSchema.safeParse({ 'strands-decider': { extraArgs: ['--no-warmup'] } }).success,
       true,
     );
+  });
+});
+
+describe('uvChildEnv', () => {
+  it('passes uv settings and the engine allowlist, never the gateway tokens', () => {
+    const env = uvChildEnv(
+      {
+        PATH: '/bin',
+        UV_INDEX_URL: 'https://mirror/simple',
+        HTTPS_PROXY: 'http://proxy:3128',
+        LOCAL_DECIDER_TOKEN: 'secret',
+        LM_API_TOKEN: 'secret',
+        AWS_SECRET_ACCESS_KEY: 'secret',
+      },
+      { HF_HOME: '/hf' },
+    );
+    assert.deepEqual(env, {
+      PATH: '/bin',
+      HTTPS_PROXY: 'http://proxy:3128',
+      HF_HOME: '/hf',
+      UV_INDEX_URL: 'https://mirror/simple',
+    });
   });
 });

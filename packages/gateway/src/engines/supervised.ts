@@ -10,11 +10,26 @@ import type { Paths } from '../paths.ts';
 import { titleApplies } from '../process-title.ts';
 import { engineChildEnv } from './child-env.ts';
 import { killChild, trackChild } from './child-reaper.ts';
+import {
+  classifyExit,
+  isDeterministic,
+  launchFailure,
+  plainContext,
+  redactTail,
+  type EngineFailure,
+  type EngineWarning,
+  type FailureContext,
+} from './failure.ts';
 import { getHealth, postSystemOne } from './http.ts';
 import { createEngineLogFilter } from './log-filter.ts';
 import { EngineError, type Engine, type EngineHealth, type EngineState } from './types.ts';
 
 const MAX_RESTARTS = 5;
+/**
+ * Consecutive exits classified the same deterministic way (an unknown flag, a missing module, a
+ * device the runtime lacks, ...) before the supervisor stops restarting: a restart cannot fix them.
+ */
+const SAME_FAILURE_LIMIT = 3;
 /** Healthy this long before exiting, and the next crash starts a new restart budget. */
 const STABLE_MS = 5 * 60_000;
 const MAX_ENGINE_LOG_BYTES = 10 * 1024 * 1024;
@@ -25,6 +40,8 @@ const RESTART_MAX_MS = 60_000;
 const STOP_GRACE_MS = 10_000;
 /** A failed engine is not relaunched by a decision sooner than this after it failed. */
 const FAILED_RETRY_COOLDOWN_MS = 60_000;
+/** The same for a deterministic failure, unless `launchKey` says the install changed since. */
+const DETERMINISTIC_RETRY_COOLDOWN_MS = 10 * 60_000;
 const HEALTH_POLL_MS = 500;
 const HEALTH_PROBE_TIMEOUT_MS = 3000;
 /** Consecutive decision timeouts before `/health` is probed for a hang. */
@@ -85,8 +102,15 @@ export interface ServerSpec {
   readonly startTimeoutSeconds: number;
   /** Path probed for readiness; any 2xx JSON body counts. */
   readonly healthPath: string;
-  /** Executable, or undefined with `missing` explaining why. */
-  binary(): { readonly path?: string; readonly missing?: string };
+  /**
+   * Executable, or undefined with `missing` explaining why. `missingKind` says whether the
+   * executable is absent (the default) or the configured device rules the launch out.
+   */
+  binary(): {
+    readonly path?: string;
+    readonly missing?: string;
+    readonly missingKind?: 'missing-executable' | 'device-unavailable';
+  };
   /** argv after the binary. Every element comes from validated config, never from a request. */
   args(port: number): string[];
   readonly env?: Readonly<Record<string, string>>;
@@ -100,20 +124,18 @@ export interface ServerSpec {
   readonly concurrency?: number | undefined;
   /** Context window from the readiness body, when the server reports one. */
   maxLength?(body: Record<string, unknown>): number | undefined;
+  /** What classifying a failure needs beyond the output: user flags, versions, device fixes. */
+  failureContext?(): FailureContext;
+  /** Setup problems that do not stop the launch; read once per launch. */
+  warnings?(): readonly EngineWarning[];
+  /**
+   * Changes when the install changes (a version, say): a deterministic failure is retried as
+   * soon as it differs from the failed launch's, instead of after the long cooldown.
+   */
+  launchKey?(): string;
 }
 
-/** Child output worth a remedy: the strands engine started on a CUDA device with CPU-only torch. */
-const OUTPUT_HINTS: readonly { readonly match: string; readonly hint: string }[] = [
-  {
-    match: 'Torch not compiled with CUDA enabled',
-    hint: 'torch has no CUDA support: set the device to cpu, or run local-decider engine install --flavor cuda (or rocm)',
-  },
-];
 const OUTPUT_TAIL_CHARS = 4096;
-
-function outputHint(tail: string): string | undefined {
-  return OUTPUT_HINTS.find((entry) => tail.includes(entry.match))?.hint;
-}
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -137,9 +159,15 @@ export class SupervisedEngine implements Engine {
   #child: ChildProcess | undefined;
   #state: EngineState = 'stopped';
   #detail: string | undefined;
-  /** The last bit of the child's output, for `outputHint`; reset per launch. */
+  /** The last bit of the child's output, for classifying an exit; reset per launch. */
   #outputTail = '';
-  #hint: string | undefined;
+  /** Why the last launch failed; cleared once the engine is ready or stopped. */
+  #error: EngineFailure | undefined;
+  /** Consecutive exits that classified like `#error`. */
+  #sameFailures = 0;
+  /** `spec.launchKey()` when a deterministic failure ended the restarts. */
+  #failedKey: string | undefined;
+  #warnings: readonly EngineWarning[] = [];
   #maxLength: number | undefined;
   #restarts = 0;
   /** When the engine last became ready; a long healthy run resets the restart budget. */
@@ -163,6 +191,23 @@ export class SupervisedEngine implements Engine {
     this.id = spec.id;
     this.model = spec.model;
     this.#url = spec.url;
+    this.#warnings = this.#readWarnings();
+  }
+
+  #readWarnings(): readonly EngineWarning[] {
+    try {
+      return this.#spec.url === undefined ? (this.#spec.warnings?.() ?? []) : [];
+    } catch {
+      return [];
+    }
+  }
+
+  #context(): FailureContext {
+    return this.#spec.failureContext?.() ?? plainContext(this.id);
+  }
+
+  get #logPath(): string {
+    return join(this.#paths.logs, `engine-${this.id}.log`);
   }
 
   get concurrency(): number | undefined {
@@ -194,14 +239,16 @@ export class SupervisedEngine implements Engine {
       ...(device === undefined ? {} : { requestedDevice: device.requested }),
       ...(device?.resolved === undefined ? {} : { resolvedDevice: device.resolved }),
       ...(device?.backend === undefined ? {} : { backend: device.backend }),
+      ...(this.#error === undefined ? {} : { error: this.#error }),
+      ...(this.#warnings.length === 0 ? {} : { warnings: this.#warnings }),
     };
   }
 
   async decide(request: SystemOneRequest, signal: AbortSignal): Promise<SystemOneResponse> {
     if (this.#state !== 'ready' || this.#url === undefined) {
-      throw new EngineError(
-        `engine ${this.#state}${this.#hint === undefined ? '' : ` (${this.#hint})`}`,
-      );
+      // A plain crash's hint only points at the log; the classified kinds name the fix.
+      const hint = this.#error?.kind === 'crashed' ? undefined : this.#error?.hint;
+      throw new EngineError(`engine ${this.#state}${hint === undefined ? '' : ` (${hint})`}`);
     }
     try {
       const answer = await postSystemOne(
@@ -275,17 +322,30 @@ export class SupervisedEngine implements Engine {
     this.#state = 'stopped';
     this.#restarts = 0;
     this.#readyAt = undefined;
+    this.#error = undefined;
+    this.#sameFailures = 0;
     const child = this.#child;
     this.#child = undefined;
     await this.#terminate(child);
   }
 
+  clearFailure(): void {
+    if (this.#state === 'failed') {
+      this.#failedAt = undefined;
+      this.#failedKey = undefined;
+    }
+  }
+
   #inCooldown(): boolean {
-    return (
-      this.#state === 'failed' &&
-      this.#failedAt !== undefined &&
-      this.#deps.now() - this.#failedAt < FAILED_RETRY_COOLDOWN_MS
-    );
+    if (this.#state !== 'failed' || this.#failedAt === undefined) {
+      return false;
+    }
+    const elapsed = this.#deps.now() - this.#failedAt;
+    if (this.#failedKey === undefined) {
+      return elapsed < FAILED_RETRY_COOLDOWN_MS;
+    }
+    // A deterministic failure waits until the install changed (or the long cooldown ran out).
+    return elapsed < DETERMINISTIC_RETRY_COOLDOWN_MS && this.#launchKey() === this.#failedKey;
   }
 
   #track(promise: Promise<void>): Promise<void> {
@@ -327,8 +387,12 @@ export class SupervisedEngine implements Engine {
   /** Whether the launch went ahead; false when it failed or was superseded. */
   async #spawn(gen: number): Promise<boolean> {
     const binary = this.#spec.binary();
+    this.#warnings = this.#readWarnings();
     if (binary.path === undefined || !existsSync(binary.path)) {
-      this.#fail(binary.missing ?? `${String(binary.path)} not found`);
+      const message = binary.missing ?? `${String(binary.path)} not found`;
+      const kind = binary.missingKind ?? 'missing-executable';
+      this.#error = launchFailure(kind, message, this.#context(), this.#restarts);
+      this.#fail(message, true);
       return false;
     }
     const port = await this.#deps.freePort();
@@ -337,7 +401,7 @@ export class SupervisedEngine implements Engine {
     }
     this.#url = `http://127.0.0.1:${String(port)}`;
     mkdirSync(this.#paths.logs, { recursive: true });
-    const logPath = join(this.#paths.logs, `engine-${this.id}.log`);
+    const logPath = this.#logPath;
     rotateEngineLog(logPath);
     const log = createWriteStream(logPath, { flags: 'a' });
     let child: ChildProcess;
@@ -356,7 +420,6 @@ export class SupervisedEngine implements Engine {
       throw error;
     }
     this.#outputTail = '';
-    this.#hint = undefined;
     for (const stream of [child.stdout, child.stderr]) {
       stream?.on('data', (chunk: Buffer | string) => this.#noteOutput(String(chunk)));
       stream?.pipe(createEngineLogFilter()).pipe(log, { end: false });
@@ -377,7 +440,6 @@ export class SupervisedEngine implements Engine {
 
   #noteOutput(chunk: string): void {
     this.#outputTail = (this.#outputTail + chunk).slice(-OUTPUT_TAIL_CHARS);
-    this.#hint = outputHint(this.#outputTail) ?? this.#hint;
   }
 
   #onSpawnError(child: ChildProcess, gen: number, error: Error): void {
@@ -385,7 +447,37 @@ export class SupervisedEngine implements Engine {
       return;
     }
     this.#readyAt = undefined;
-    this.#fail(`engine failed to start: ${error.message}`);
+    const code = (error as NodeJS.ErrnoException).code;
+    const missing = code === 'ENOENT' || code === 'EACCES';
+    const message = `engine failed to start: ${error.message}`;
+    this.#error = launchFailure(
+      missing ? 'missing-executable' : 'crashed',
+      message,
+      this.#context(),
+      this.#restarts,
+      this.#logPath,
+    );
+    this.#fail(message, missing);
+  }
+
+  /** Classify an exit and count how many exits in a row failed the same way. */
+  #classify(code: number | null, signal: NodeJS.Signals | null): EngineFailure {
+    const failure = classifyExit(
+      {
+        tail: redactTail(this.#outputTail),
+        exitCode: code,
+        signal,
+        logPath: this.#logPath,
+        restarts: this.#restarts,
+      },
+      this.#context(),
+    );
+    const previous = this.#error;
+    const same =
+      previous !== undefined && previous.kind === failure.kind && previous.flag === failure.flag;
+    this.#sameFailures = same ? this.#sameFailures + 1 : 1;
+    this.#error = failure;
+    return failure;
   }
 
   #onExit(
@@ -398,15 +490,25 @@ export class SupervisedEngine implements Engine {
       return; // stopped, failed or replaced: this exit is an orphan's
     }
     this.#child = undefined;
-    const exited = `engine exited (${signal ?? `code ${String(code)}`})`;
-    const reason = this.#hint === undefined ? exited : `${exited}: ${this.#hint}`;
     // A crash after a long healthy run is a fresh failure, not part of a crash loop.
     if (this.#readyAt !== undefined && this.#deps.now() - this.#readyAt >= STABLE_MS) {
       this.#restarts = 0;
+      this.#error = undefined;
     }
     this.#readyAt = undefined;
+    const failure = this.#classify(code, signal);
+    const exited = `engine exited (${signal ?? `code ${String(code)}`})`;
+    const reason = failure.kind === 'crashed' ? exited : `${exited}: ${failure.message}`;
+    const deterministic = isDeterministic(failure.kind);
+    if (deterministic && this.#sameFailures >= SAME_FAILURE_LIMIT) {
+      this.#fail(
+        `${reason}; stopped after ${String(this.#sameFailures)} identical failures: ${failure.hint}`,
+        true,
+      );
+      return;
+    }
     if (this.#restarts >= MAX_RESTARTS) {
-      this.#fail(`${reason}; giving up after ${String(MAX_RESTARTS)} restarts`);
+      this.#fail(`${reason}; giving up after ${String(MAX_RESTARTS)} restarts`, deterministic);
       return;
     }
     this.#restarts += 1;
@@ -452,7 +554,15 @@ export class SupervisedEngine implements Engine {
       await this.#deps.sleep(HEALTH_POLL_MS);
     }
     if (gen === this.#gen && this.#state === 'starting') {
-      this.#fail('engine did not become healthy in time');
+      const message = 'engine did not become healthy in time';
+      this.#error = launchFailure(
+        'start-timeout',
+        message,
+        this.#context(),
+        this.#restarts,
+        this.#logPath,
+      );
+      this.#fail(message);
     }
   }
 
@@ -461,20 +571,34 @@ export class SupervisedEngine implements Engine {
     this.#timeouts = 0;
     this.#readyAt = this.#deps.now();
     this.#detail = undefined;
-    this.#hint = undefined;
+    this.#error = undefined;
+    this.#sameFailures = 0;
+    this.#failedKey = undefined;
     this.#maxLength = this.#spec.maxLength?.(body);
   }
 
-  /** Marks the engine failed and kills its child; a pending restart or health wait is dropped. */
-  #fail(detail: string): void {
+  /**
+   * Marks the engine failed and kills its child; a pending restart or health wait is dropped.
+   * `deterministic`: a relaunch fails the same way until the install changes (`launchKey`).
+   */
+  #fail(detail: string, deterministic = false): void {
     this.#gen += 1;
     this.#cancelBackoff();
     this.#state = 'failed';
     this.#detail = detail;
     this.#failedAt = this.#deps.now();
+    this.#failedKey = deterministic ? this.#launchKey() : undefined;
     const child = this.#child;
     this.#child = undefined;
     void this.#terminate(child);
+  }
+
+  #launchKey(): string {
+    try {
+      return this.#spec.launchKey?.() ?? '';
+    } catch {
+      return '';
+    }
   }
 
   /** SIGTERM, then SIGKILL after the grace; resolves once the child exited or was killed. */

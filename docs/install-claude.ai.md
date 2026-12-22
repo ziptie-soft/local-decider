@@ -76,6 +76,7 @@ per policy once Claude Code has sent decisions; use Claude Code for a few minute
 |---|---|---|
 | Hooks do nothing, gateway not reachable | Gateway down or unusable | `local-decider gateway ensure --json`, then read the `listener` field (running, started, service-started, remote, port-busy, mismatch, stopped, unsafe-path, legacy, failed) |
 | `listener` is `stopped` | A previous `gateway stop` request | `local-decider gateway start` |
+| Gateway `degraded` or `down`, engine keeps failing | Outdated engine, a flag in `engine.extraArgs` the engine rejects, or a device this OS lacks | `local-decider doctor`, then the fix it prints ([engines.md](engines.md#5a1-when-the-engine-does-not-start)) |
 | `listener` is `legacy` | An old gateway version is running | `local-decider gateway restart` |
 | `listener` is `port-busy` | Another process holds the configured port (default 8765) | Free the port or change `port` in `config.yaml` (`local-decider config path`), then `local-decider gateway restart` |
 | `listener` is `unsafe-path` | `~/.local/share/local-decider` is a symlink, not owned by you, or group/world-writable | Make it a real directory owned by the user, not group/world-writable. A symlinked data directory is unsupported |

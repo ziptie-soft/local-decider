@@ -261,13 +261,14 @@ to the Claude Code plugin. The gateway decides each event once.
 
 Every setting lives in `~/.config/local-decider/config.yaml`, and all keys are optional.
 `local-decider config path` prints the location and `local-decider config check` validates it.
+When the engine will not start, `local-decider doctor` names the cause and the command that fixes it.
 The gateway applies edits as they happen; only `host`, `port`, `engine` and `decisionTimeoutMs`
 need a restart. Paseo's settings page and the `local-decider policies` and `local-decider routing`
 commands write to the same file, so every harness shares it.
 
 | Key | What it does | Default |
 |---|---|---|
-| `engine` | `type` (`strands-decider`, `fastflowlm`, `llama-vulkan`, `systemone-remote`, ...), `model`, `device`, `url` | strands-decider 2B, `device: auto` |
+| `engine` | `type` (`strands-decider`, `fastflowlm`, `llama-vulkan`, `systemone-remote`, ...), `model`, `device`, `url`; `autoUpgrade` rebuilds an outdated managed strands-decider venv at start ([engines.md](docs/engines.md#keeping-the-managed-engine-current)) | strands-decider 2B, `device: auto`, `autoUpgrade: false` |
 | `selection` | The engine and model picked in settings, or `{ mode: auto }`; beats `engine` | unset |
 | `policies.<id>.mode` | `off`, `shadow` (log only) or `act` (clients may enforce) | `shadow` |
 | `policies.<id>.thresholds` | Rule thresholds by `<question>.<answer>`, e.g. `verdict.allow: 0.9` | the policy file's values |

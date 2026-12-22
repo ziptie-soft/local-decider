@@ -50,7 +50,8 @@ import {
 } from './engine-discovery.ts';
 import { candidateKey, FallbackPolicy, type FallbackOptions } from './engine-fallback.ts';
 import { ServerProbe, type DiscoverRequest } from './engine-probe.ts';
-import { configTokenEnvNames, setSecretEnvNames } from './engines/child-env.ts';
+import { EngineUpgrader, type UpgradeView, type UpgraderOptions } from './engine-upgrade-job.ts';
+import { configTokenEnvNames, setSecretEnvNames, uvChildEnv } from './engines/child-env.ts';
 import type {
   EngineContext,
   EngineDescriptor,
@@ -500,6 +501,10 @@ export interface EngineControlOptions {
    * policy selections, config reloads and benchmarks, and skips FastFlowLM validation.
    */
   readonly selectGuard?: SelectGuard;
+  /** Injected in tests: the venv build behind `POST /v1/engine/upgrade` and `engine.autoUpgrade`. */
+  readonly upgradeInstall?: UpgraderOptions['install'];
+  /** Injected in tests: the pinned uv project the upgrade compares against. */
+  readonly engineProject?: string;
 }
 
 /** What a guard needs to know about a selection before it is applied. */
@@ -697,6 +702,45 @@ export class EngineControl implements BenchmarkHost {
       console.warn(`local-decider: strands-decider: ${deviceProblem}`);
     }
     this.benchmark = new BenchmarkRunner({ host: this, store: this.#benchmarkStore });
+    this.#upgrader = this.#newUpgrader(options);
+  }
+
+  #newUpgrader(options: EngineControlOptions): EngineUpgrader {
+    return new EngineUpgrader({
+      paths: options.paths,
+      platform: this.#host.platform,
+      binary: () => this.#tools.strandsDecider,
+      onUpgraded: () => this.restartEngine(),
+      uv: () => this.#tools.uv,
+      env: () => uvChildEnv(this.#env, this.#tools.env),
+      ...(options.upgradeInstall === undefined ? {} : { install: options.upgradeInstall }),
+      ...(options.engineProject === undefined ? {} : { project: options.engineProject }),
+    });
+  }
+
+  readonly #upgrader: EngineUpgrader;
+
+  /** `POST /v1/engine/upgrade`: rebuild an outdated managed venv in the background. */
+  // fallow-ignore-next-line unused-class-member -- called through the CONTROL_ROUTES table
+  upgradeEngine(): 'started' | 'running' | 'current' {
+    return this.#upgrader.start();
+  }
+
+  /** The last upgrade, for `/health.engineUpgrade`. */
+  upgradeView(): UpgradeView | undefined {
+    return this.#upgrader.view();
+  }
+
+  /**
+   * Restart the selected engine on a freshly resolved toolchain: after `engine install` or an
+   * upgrade replaced the venv under it (`POST /v1/engine/restart`).
+   */
+  restartEngine(): Promise<void> {
+    this.#retool();
+    // Policy lanes on the same venv stop too; each loads again on its next decision.
+    return Promise.all([this.#pending, this.#lanes.unload().catch(() => undefined)]).then(
+      () => undefined,
+    );
   }
 
   get #config(): GatewayConfig {
@@ -756,6 +800,8 @@ export class EngineControl implements BenchmarkHost {
    */
   start(): void {
     this.#booted = true;
+    const strands = this.#engineConfigFor('strands-decider');
+    this.#upgrader.autoStart(strands.type === 'strands-decider' && strands.autoUpgrade);
     if (!this.#auto) {
       this.#startTracked(this.#engine);
     }

@@ -187,6 +187,7 @@ export const configSchema = z
         maxBatch: 8,
         extraArgs: [],
         startTimeoutSeconds: 900,
+        autoUpgrade: false,
       })
       .describe(
         'The decision-model engine and its options. `selection` picks engine and model at runtime.',

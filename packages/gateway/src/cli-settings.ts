@@ -6,11 +6,14 @@ import { HARNESSES, MODES, SCOPES } from '@ziptie-soft/local-decider-core';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 
+import { offlineFindings } from './cli-doctor.ts';
 import { ConfigFile, type ConfigEdit } from './config-file.ts';
 import { engineConnectionConfigPath, parseEngineConnection } from './engine-connection.ts';
+import { hostInfo } from './engines/host.ts';
 import type { Paths } from './paths.ts';
 import { loadPolicies, policyDirs } from './policies.ts';
 import { writeSchemas } from './schemas.ts';
+import { toolchain } from './toolchain.ts';
 
 export class SettingsUsageError extends Error {}
 
@@ -89,7 +92,23 @@ export function configCommand(paths: Paths, args: readonly string[]): string {
   if (sub === 'check') {
     const store = ConfigFile.open(paths);
     loadPolicies(store.current, policyDirs(store.current, paths));
-    return `${store.file}: ok`;
+    // Valid YAML can still name a device this OS lacks or a flag the installed engine refuses.
+    const findings = offlineFindings(
+      {
+        config: store.current,
+        paths,
+        tools: toolchain(store.current, paths),
+        host: hostInfo(),
+      },
+      false,
+    );
+    return [
+      `${store.file}: ok`,
+      ...findings.flatMap((f) => [
+        `${f.level}: ${f.message}`,
+        ...(f.fix === undefined ? [] : [`  fix: ${f.fix}`]),
+      ]),
+    ].join('\n');
   }
   if (sub === 'mcp-classify') {
     return mcpClassify(paths, dir);
