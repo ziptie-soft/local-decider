@@ -134,6 +134,7 @@ export function fakeGateway(
   const fake: FakeGateway = {
     baseUrl: 'http://127.0.0.1:8765',
     bearer: false,
+    control: true,
     calls,
     agentCalls,
     agentDecide: async () => ({ ok: true, value: agentView() }),
@@ -215,6 +216,8 @@ export function fakeGateway(
     discoverServers: record('discoverServers'),
     setPath: async (key, value) => record('setPath')({ key, value }),
     engineLoad: record('engineLoad'),
+    engineFix: record('engineFix'),
+    doctor: async () => ({ ok: true, body: { findings: [], log: [], actions: [] } }),
     setLifecycle: record('setLifecycle'),
     setPolicyMode: record('setPolicyMode'),
     setPolicySelection: async (policy, selection) =>

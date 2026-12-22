@@ -40,6 +40,7 @@ import {
   useServiceInfo,
 } from './hooks.ts';
 import { useServiceRun } from './service.tsx';
+import { TroubleshootRows } from './troubleshoot.tsx';
 import { Button, InlineMessage, type Theme } from './ui.tsx';
 
 type Action = ReturnType<typeof useAction>;
@@ -167,6 +168,7 @@ export function EngineControls({
         action={action}
       />
       {active?.lifecycle == null ? null : <IdleRow active={active} action={action} />}
+      <TroubleshootRows theme={theme} status={status.data} />
       {action.outcome === null || action.outcome.tone === 'success' ? null : (
         <InlineMessage theme={theme} tone={action.outcome.tone} text={action.outcome.text} />
       )}

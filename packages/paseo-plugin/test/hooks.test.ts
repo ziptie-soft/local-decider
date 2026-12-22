@@ -1346,6 +1346,8 @@ describe('rpc handlers', () => {
       model: 'm',
       p50Ms: 5,
       benchmark: null,
+      engineActions: [],
+      control: true,
       gatewayUrl: 'http://127.0.0.1:8765',
       socket: null,
       downStreak: 0,

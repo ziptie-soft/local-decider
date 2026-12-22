@@ -48,6 +48,7 @@ import {
   type LaunchSummary,
 } from './server/rpc.ts';
 import { defaultServiceEnv, runService, serviceInfo } from './server/service.ts';
+import { engineFix, runDoctor } from './server/troubleshoot.ts';
 import { createTurnHandler } from './server/turn.ts';
 import { UsageLinks } from './server/usage.ts';
 import {
@@ -57,6 +58,8 @@ import {
   decideRpc,
   downloadModelRpc,
   removeModelRpc,
+  doctorRpc,
+  engineFixRpc,
   engineLoadRpc,
   enginesRpc,
   feedbackRpc,
@@ -328,6 +331,8 @@ export default function contribute(server: PluginServerContext): () => void {
   server.handle(validateEngineRpc, async ({ engine }) => validateEngine(deps, engine));
   server.handle(setPathRpc, async (input) => setPath(deps, input));
   server.handle(engineLoadRpc, async ({ action }) => engineLoad(deps, action));
+  server.handle(engineFixRpc, async ({ action }) => engineFix(deps, action));
+  server.handle(doctorRpc, async () => runDoctor(deps));
   server.handle(lifecycleRpc, async (input) => setLifecycle(deps, input));
   server.handle(policyModeRpc, async (input) => setPolicyMode(deps, input));
   server.handle(policySelectionRpc, async (input) => setPolicySelection(deps, input));

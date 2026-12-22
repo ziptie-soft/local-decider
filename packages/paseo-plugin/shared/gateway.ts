@@ -52,6 +52,8 @@ export interface CallOptions {
 export interface Gateway {
   readonly baseUrl: string;
   readonly bearer: boolean;
+  /** A loopback gateway with the local control token: control calls can succeed. */
+  readonly control: boolean;
   decide(
     policy: string,
     request: DecideRequest,
@@ -115,6 +117,10 @@ export interface Gateway {
   setPath(key: string, value: string | null, options?: CallOptions): Promise<PostResult>;
   /** `POST /v1/engine/load` (202) or `/v1/engine/unload`: load the model now, or free it. */
   engineLoad(action: 'load' | 'unload', options?: CallOptions): Promise<PostResult>;
+  /** `POST /v1/engine/fix`: apply a fix `/health` offers; 409 when it is not offered now. */
+  engineFix(action: string, options?: CallOptions): Promise<PostResult>;
+  /** `GET /v1/doctor` (control token): what `local-decider doctor` prints; 404 on older gateways. */
+  doctor(options?: CallOptions): Promise<ReadResult>;
   /** `POST /v1/engine/lifecycle`: lazy (load on demand, unload when idle) or eager; persisted. */
   setLifecycle(lifecycle: Lifecycle, options?: CallOptions): Promise<PostResult>;
   /** `POST /v1/policies/:id/mode`: the gateway's run mode for a policy; persisted. */
@@ -207,6 +213,11 @@ export type AgentResult<T> = { ok: true; value: T } | { ok: false; error: string
 
 /** A mutating call's outcome: the response body, or the gateway's error message. */
 export type PostResult = { ok: true; body: unknown } | { ok: false; error: string };
+
+/** A read that tells why it failed: `notFound` when the gateway has no such route (404). */
+export type ReadResult =
+  | { ok: true; body: unknown }
+  | { ok: false; notFound: boolean; error: string };
 
 const DEFAULT_TIMEOUT_MS = 2000;
 /** Left between `budgetMs` and the call's timeout for the round trip. */
@@ -490,6 +501,19 @@ export function createGateway(options: GatewayOptions = {}): Gateway | null {
     }
   }
 
+  async function read(path: string, call: CallOptions | undefined): Promise<ReadResult> {
+    try {
+      const res = await send('GET', path, undefined, call);
+      if (!res.ok) {
+        const failed = await failure(res);
+        return { ok: false, notFound: res.status === 404, error: failed.ok ? '' : failed.error };
+      }
+      return { ok: true, body: await res.json().catch(() => null) };
+    } catch (error) {
+      return { ok: false, notFound: false, error: errorMessage(error) };
+    }
+  }
+
   async function agentRead<T>(
     method: 'GET' | 'POST',
     path: string,
@@ -522,6 +546,7 @@ export function createGateway(options: GatewayOptions = {}): Gateway | null {
   return {
     baseUrl,
     bearer: token !== undefined,
+    control: controlToken !== undefined && controlToken !== '',
     async decide(policy, req, call) {
       // The caller's wait, so a busy gateway can answer at once instead of timing out.
       const budgetMs = req.budgetMs ?? budgetFor(call?.timeoutMs ?? timeoutMs);
@@ -609,6 +634,8 @@ export function createGateway(options: GatewayOptions = {}): Gateway | null {
     discoverServers: async (body, call) => post('/v1/engines/discover', { ...body }, call),
     setPath: async (key, value, call) => post('/v1/paths', { key, value }, call),
     engineLoad: async (action, call) => post(`/v1/engine/${action}`, {}, call),
+    engineFix: async (action, call) => post('/v1/engine/fix', { action }, call),
+    doctor: async (call) => read('/v1/doctor', call),
     setLifecycle: async (lifecycle, call) => post('/v1/engine/lifecycle', { ...lifecycle }, call),
     setPolicyMode: async (policy, mode, call) =>
       post(`/v1/policies/${encodeURIComponent(policy)}/mode`, { mode }, call),

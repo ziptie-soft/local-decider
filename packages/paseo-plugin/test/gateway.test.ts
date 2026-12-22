@@ -304,6 +304,8 @@ describe('createGateway (fail open)', () => {
       gw?.discoverServers({}),
       gw?.setPath('tools.flm', null),
       gw?.engineLoad('load'),
+      gw?.engineFix('upgrade-engine'),
+      gw?.doctor(),
       gw?.setLifecycle({ lifecycle: 'lazy' }),
       gw?.setPolicyMode('permission', 'shadow'),
       gw?.setPolicySelection('permission', { clear: true }),
@@ -320,7 +322,7 @@ describe('createGateway (fail open)', () => {
       gw?.review(1, 5),
     ]);
     const requests = seen.slice(first);
-    assert.equal(requests.length, 29);
+    assert.equal(requests.length, 31);
     assert.ok(requests.every((request) => request.control === 'control-secret'));
   });
 
