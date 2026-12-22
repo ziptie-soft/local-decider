@@ -81,6 +81,10 @@ auto-allowed. This covers the gateway config directory (`LOCAL_DECIDER_CONFIG_DI
 
 `/local-decider` shows the mode, gateway URL and health, and the last decision id.
 `/local-decider mode <off|guard|approve>` overrides the mode until the session ends.
+`/local-decider doctor` shows what is wrong with the engine, its recent log and the fixes the
+gateway offers; `/local-decider fix <id>` applies one of them (for example
+`/local-decider fix upgrade-engine`). Both read the gateway's local control token, so they work
+only with a gateway on this machine.
 
 ## Decision models
 

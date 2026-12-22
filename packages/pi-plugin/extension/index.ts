@@ -12,6 +12,7 @@ import { createGate, type Gate } from './gate.ts';
 import { createGateway, type CallOptions, type Gateway } from './gateway.ts';
 import { launchGateway, type LaunchResult } from './launcher/launch.ts';
 import type { PiAPI, PiContext } from './pi-types.ts';
+import { ACTION_ID, doctorText, fixHints, fixText } from './troubleshoot.ts';
 
 export const FLAG_NAME = 'local-decider-mode';
 const COMMAND_NAME = 'local-decider';
@@ -20,7 +21,12 @@ const HEALTH_TIMEOUT_MS = 1500;
 const GUIDE_URL_BASE = 'https://github.com/ziptie-soft/local-decider/blob/master/docs/';
 export const PI_GUIDE_URL = `${GUIDE_URL_BASE}install-pi.ai.md`;
 
-const USAGE = 'local-decider: usage: /local-decider [start|mode <off|guard|approve>]';
+const CONTROL_TIMEOUT_MS = 10_000;
+// An upgrade reinstalls the engine before the gateway answers.
+const FIX_TIMEOUT_MS = 120_000;
+
+const USAGE =
+  'local-decider: usage: /local-decider [start|doctor|fix <id>|mode <off|guard|approve>]';
 
 export interface ExtensionOptions {
   readonly env?: Env;
@@ -245,6 +251,15 @@ function engineIssue(state: State): string | null {
   }
 }
 
+/** `fix: /local-decider fix <id>` for each fix the last health check offered. */
+function offeredFixes(state: State): string[] {
+  try {
+    return fixHints(state.getGateway().engineActions?.() ?? []);
+  } catch {
+    return [];
+  }
+}
+
 /** Why the guide is shown: the engine diagnosis first, then the failed launch, then the state. */
 function guideReason(health: Health, issue: string | null, result?: LaunchResult): string {
   if (issue !== null) return `gateway is down: ${issue}`;
@@ -259,7 +274,9 @@ function notifySetupGuide(
 ): void {
   if ((health !== 'offline' && health !== 'down') || state.guideShown()) return;
   const reason = guideReason(health, health === 'down' ? engineIssue(state) : null, result);
-  safeNotify(ctx, `local-decider: ${reason}. Setup guide: ${PI_GUIDE_URL}`, 'warning');
+  const fixes = health === 'down' ? offeredFixes(state) : [];
+  const tail = fixes.length === 0 ? '' : ` · ${fixes.join(' · ')}`;
+  safeNotify(ctx, `local-decider: ${reason}. Setup guide: ${PI_GUIDE_URL}${tail}`, 'warning');
   state.markGuideShown();
 }
 
@@ -359,6 +376,7 @@ function describe(state: State): string {
     url,
     `gateway ${health}`,
     ...issueParts(state),
+    ...offeredFixes(state),
     `last decision ${state.lastDecision() ?? 'none'}`,
     ...(health === 'offline' || health === 'down' ? [`setup guide ${PI_GUIDE_URL}`] : []),
   ].join(' · ');
@@ -379,6 +397,37 @@ function setMode(state: State, value: string, ctx: PiContext): void {
   safeNotify(ctx, `local-decider: mode ${mode} for this session`, 'info');
 }
 
+async function startCommand(state: State, ctx: PiContext, opts: ExtensionOptions): Promise<void> {
+  safeStatus(ctx, 'ld: starting');
+  const result = await runLaunch(state, opts);
+  safeNotify(ctx, `local-decider: ${result.message}`, result.ok ? 'info' : 'warning');
+  await refreshAfterLaunch(state, ctx, state.nextEpoch(), result);
+}
+
+async function doctorCommand(state: State, ctx: PiContext): Promise<void> {
+  const gateway = state.getGateway();
+  if (gateway.doctor === undefined) return;
+  const result = await gateway.doctor({ timeoutMs: CONTROL_TIMEOUT_MS });
+  safeNotify(ctx, doctorText(result), result.ok ? 'info' : 'warning');
+}
+
+/** Apply a fix the gateway offers; an id it could never offer is refused here, unsent. */
+async function fixCommand(state: State, id: string, ctx: PiContext): Promise<void> {
+  if (!ACTION_ID.test(id)) {
+    safeNotify(
+      ctx,
+      `local-decider: "${id.slice(0, 80)}" is not a fix id; see /local-decider doctor`,
+      'warning',
+    );
+    return;
+  }
+  const gateway = state.getGateway();
+  if (gateway.engineFix === undefined) return;
+  const { text, ok } = fixText(id, await gateway.engineFix(id, { timeoutMs: FIX_TIMEOUT_MS }));
+  safeNotify(ctx, text, ok ? 'info' : 'warning');
+  await refreshAfterLaunch(state, ctx, state.nextEpoch());
+}
+
 async function onCommand(
   state: State,
   args: string,
@@ -386,15 +435,17 @@ async function onCommand(
   opts: ExtensionOptions,
 ): Promise<void> {
   const parts = args.trim().split(/\s+/).filter(Boolean);
+  const verb = parts[0]?.toLowerCase();
   if (parts.length === 0) {
     safeNotify(ctx, describe(state), 'info');
-  } else if (parts[0]?.toLowerCase() === 'mode' && parts.length === 2) {
+  } else if (verb === 'mode' && parts.length === 2) {
     setMode(state, parts[1] ?? '', ctx);
-  } else if (parts[0]?.toLowerCase() === 'start' && parts.length === 1) {
-    safeStatus(ctx, 'ld: starting');
-    const result = await runLaunch(state, opts);
-    safeNotify(ctx, `local-decider: ${result.message}`, result.ok ? 'info' : 'warning');
-    await refreshAfterLaunch(state, ctx, state.nextEpoch(), result);
+  } else if (verb === 'start' && parts.length === 1) {
+    await startCommand(state, ctx, opts);
+  } else if (verb === 'doctor' && parts.length === 1) {
+    await doctorCommand(state, ctx);
+  } else if (verb === 'fix' && parts.length === 2) {
+    await fixCommand(state, parts[1] ?? '', ctx);
   } else {
     safeNotify(ctx, USAGE, 'info');
   }
@@ -418,7 +469,7 @@ export function createExtension(opts: ExtensionOptions = {}): (pi: PiAPI) => voi
     });
     pi.registerCommand(COMMAND_NAME, {
       description:
-        'Show local-decider state, start the gateway, or set the mode: /local-decider [start|mode <off|guard|approve>]',
+        'Show local-decider state, start the gateway, diagnose the engine, apply a fix, or set the mode: /local-decider [start|doctor|fix <id>|mode <off|guard|approve>]',
       handler: (args, ctx) => onCommand(state, args, ctx, opts),
     });
     registerClassifier(pi, {
