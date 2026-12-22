@@ -1,0 +1,7 @@
+# https://google.github.io/osv-scanner/configuration/
+# Drop each entry once a fixed release lands and `uv lock --upgrade-package <name>` picks it up.
+
+[[IgnoredVulns]]
+id = "GHSA-rr9w-vmjp-9cg9"
+ignoreUntil = 2027-03-22T00:00:00Z
+reason = "Pillow <= 13.0.0 ImageMath INT32_MIN / -1 crash; no fixed release yet. Pillow comes in through strands-decider and torchvision, and the text-only decider engine never runs ImageMath on images."
