@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
 
 import { createExtension, FLAG_NAME, PI_GUIDE_URL, STATUS_KEY } from '../extension/index.ts';
@@ -73,10 +76,35 @@ function fakeCtx(): Ui {
 /** A `/health` body to answer with, beyond plain ok/down. */
 type Body = Record<string, unknown>;
 
-function fetchStub(ok: boolean | 'down' | Body): { fetch: typeof fetch; calls: string[] } {
+/** Answers by path, e.g. `/v1/doctor`, before the `/health` body. */
+type Routes = Record<string, { status: number; body: unknown }>;
+
+interface Sent {
+  path: string;
+  method: string;
+  control: string | null;
+  body: unknown;
+}
+
+function fetchStub(
+  ok: boolean | 'down' | Body,
+  routes: Routes = {},
+  sent: Sent[] = [],
+): { fetch: typeof fetch; calls: string[] } {
   const calls: string[] = [];
-  const stub = (async (url: string | URL | Request) => {
+  const stub = (async (url: string | URL | Request, init?: RequestInit) => {
     calls.push(typeof url === 'string' ? url : url instanceof URL ? url.href : url.url);
+    const path = new URL(calls.at(-1) ?? '').pathname;
+    const route = routes[path];
+    if (route !== undefined) {
+      sent.push({
+        path,
+        method: init?.method ?? 'GET',
+        control: new Headers(init?.headers).get('x-local-decider-control'),
+        body: typeof init?.body === 'string' ? JSON.parse(init.body) : undefined,
+      });
+      return new Response(JSON.stringify(route.body), { status: route.status });
+    }
     if (ok === false) throw new Error('down');
     const body = typeof ok === 'object' ? ok : { status: ok === 'down' ? 'down' : 'ok' };
     return new Response(JSON.stringify(body), { status: 200 });
@@ -93,9 +121,14 @@ interface Setup {
   launches: () => number;
 }
 
-function setup(env: Record<string, string> = {}, ok: boolean | 'down' | Body = true): Setup {
+function setup(
+  env: Record<string, string> = {},
+  ok: boolean | 'down' | Body = true,
+  routes: Routes = {},
+  sent: Sent[] = [],
+): Setup {
   const fake = fakePi();
-  const net = fetchStub(ok);
+  const net = fetchStub(ok, routes, sent);
   let launches = 0;
   createExtension({
     env,
@@ -367,4 +400,156 @@ test('an older gateway with only a detail reports as before', async () => {
     s.ui.notes.at(-1)?.message,
     `local-decider: mode guard · http://127.0.0.1:8765 · gateway down · last decision none · setup guide ${PI_GUIDE_URL}`,
   );
+});
+
+const CONTROL = 'c'.repeat(43);
+
+/** A config directory holding the gateway's control token. */
+function controlEnv(): Record<string, string> {
+  const dir = mkdtempSync(join(tmpdir(), 'ld-pi-'));
+  writeFileSync(join(dir, 'control-token'), `${CONTROL}\n`);
+  return { LOCAL_DECIDER_CONFIG_DIR: dir };
+}
+
+const ACTIONS = [
+  {
+    id: 'remove-extra-arg:--no-batch-tune',
+    label: 'Remove --no-batch-tune',
+    description: 'Drop it from engine.extraArgs.',
+  },
+  { id: 'upgrade-engine', label: 'Upgrade engine' },
+];
+
+test('a down gateway that offers fixes names them in the guide and the state report', async () => {
+  const s = setup(
+    {},
+    { status: 'down', engineState: 'failed', engineError: ENGINE_ERROR, engineActions: ACTIONS },
+  );
+  await start(s);
+  const fixes =
+    'fix: /local-decider fix remove-extra-arg:--no-batch-tune · fix: /local-decider fix upgrade-engine';
+  assert.equal(
+    s.ui.notes.find((note) => note.level === 'warning')?.message,
+    `local-decider: gateway is down: ${ISSUE}. Setup guide: ${PI_GUIDE_URL} · ${fixes}`,
+  );
+  await run(s, '');
+  assert.equal(
+    s.ui.notes.at(-1)?.message,
+    `local-decider: mode guard · http://127.0.0.1:8765 · gateway down · engine: ${ISSUE} · ${fixes} · last decision none · setup guide ${PI_GUIDE_URL}`,
+  );
+});
+
+test('/local-decider doctor prints findings, fixes, the log tail and the offered fixes', async () => {
+  const sent: Sent[] = [];
+  const doctor = {
+    findings: [
+      { level: 'error', message: 'strands-decider rejected --no-batch-tune.', fix: 'remove it' },
+      { level: 'warn', message: 'strands-decider 0.3.1 is older than 0.5.0' },
+    ],
+    log: Array.from({ length: 20 }, (_, i) => `log ${String(i)}`),
+    actions: ACTIONS,
+  };
+  const s = setup(controlEnv(), true, { '/v1/doctor': { status: 200, body: doctor } }, sent);
+  await run(s, 'doctor');
+  assert.deepEqual(sent, [
+    { path: '/v1/doctor', method: 'GET', control: CONTROL, body: undefined },
+  ]);
+  const text = s.ui.notes.at(-1)?.message ?? '';
+  assert.equal(s.ui.notes.at(-1)?.level, 'info');
+  const lines = text.split('\n');
+  assert.deepEqual(lines.slice(0, 4), [
+    'local-decider doctor:',
+    'error: strands-decider rejected --no-batch-tune. Fix: remove it',
+    'warn: strands-decider 0.3.1 is older than 0.5.0.',
+    'Engine log:',
+  ]);
+  assert.equal(lines[4], '  log 8');
+  assert.equal(lines[15], '  log 19');
+  assert.deepEqual(lines.slice(16), [
+    'Fixes:',
+    '  /local-decider fix remove-extra-arg:--no-batch-tune: Remove --no-batch-tune (Drop it from engine.extraArgs.)',
+    '  /local-decider fix upgrade-engine: Upgrade engine',
+  ]);
+  assert.ok(!text.includes(CONTROL));
+});
+
+test('/local-decider doctor says when there are no problems', async () => {
+  const empty = { findings: [], log: [], actions: [] };
+  const s = setup(controlEnv(), true, { '/v1/doctor': { status: 200, body: empty } });
+  await run(s, 'doctor');
+  assert.equal(s.ui.notes.at(-1)?.message, 'local-decider doctor:\nNo engine problems found.');
+});
+
+test('/local-decider doctor on an older gateway points to the CLI', async () => {
+  const s = setup(controlEnv(), true, { '/v1/doctor': { status: 404, body: { error: 'x' } } });
+  await run(s, 'doctor');
+  assert.equal(
+    s.ui.notes.at(-1)?.message,
+    'local-decider: this gateway version has no diagnostics; run `local-decider doctor` in a terminal',
+  );
+});
+
+test('/local-decider doctor without the control token sends nothing', async () => {
+  const sent: Sent[] = [];
+  const dir = mkdtempSync(join(tmpdir(), 'ld-pi-'));
+  const s = setup(
+    { LOCAL_DECIDER_CONFIG_DIR: dir },
+    true,
+    { '/v1/doctor': { status: 200, body: {} } },
+    sent,
+  );
+  await run(s, 'doctor');
+  assert.deepEqual(sent, []);
+  assert.match(s.ui.notes.at(-1)?.message ?? '', /control token/);
+});
+
+test('/local-decider fix posts the id with the control token and prints the message', async () => {
+  const sent: Sent[] = [];
+  const s = setup(
+    controlEnv(),
+    true,
+    {
+      '/v1/engine/fix': { status: 200, body: { message: 'Removed --no-batch-tune; restarting.' } },
+    },
+    sent,
+  );
+  await run(s, 'fix remove-extra-arg:--no-batch-tune');
+  assert.deepEqual(sent, [
+    {
+      path: '/v1/engine/fix',
+      method: 'POST',
+      control: CONTROL,
+      body: { action: 'remove-extra-arg:--no-batch-tune' },
+    },
+  ]);
+  const note = s.ui.notes.find((n) => n.message.includes('Removed'));
+  assert.deepEqual(note, {
+    message: 'local-decider: Removed --no-batch-tune; restarting.',
+    level: 'info',
+  });
+});
+
+test('/local-decider fix shows a 409 and refuses a malformed id without sending it', async () => {
+  const sent: Sent[] = [];
+  const s = setup(
+    controlEnv(),
+    true,
+    { '/v1/engine/fix': { status: 409, body: { error: 'upgrade-engine is not offered now' } } },
+    sent,
+  );
+  await run(s, 'fix upgrade-engine');
+  assert.ok(
+    s.ui.notes.some(
+      (n) =>
+        n.message ===
+          'local-decider: fix upgrade-engine failed: upgrade-engine is not offered now' &&
+        n.level === 'warning',
+    ),
+  );
+  sent.length = 0;
+  await run(s, 'fix ../etc;rm');
+  assert.deepEqual(sent, []);
+  assert.match(s.ui.notes.at(-1)?.message ?? '', /is not a fix id/);
+  await run(s, 'fix');
+  assert.match(s.ui.notes.at(-1)?.message ?? '', /usage: .*doctor\|fix <id>/);
 });

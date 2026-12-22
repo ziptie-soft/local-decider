@@ -4,7 +4,14 @@
  * so the extension falls back to pi's default behaviour. It never throws and never puts the token
  * in an error or return value. Uses only the global `fetch` and `AbortSignal`.
  */
-import { engineIssueText } from './core/engine-health.ts';
+import {
+  engineIssueText,
+  parseDoctorReport,
+  parseEngineActions,
+  type DoctorReport,
+  type EngineActionInfo,
+} from './core/engine-health.ts';
+import { readControlToken } from './launcher/local-token.ts';
 import { gatewaySocketPathForEnv } from './launcher/socket-path.ts';
 import { socketFetch } from './launcher/transport.ts';
 
@@ -35,8 +42,18 @@ export interface GatewayOptions {
   readonly env?: NodeJS.ProcessEnv;
   /** Bearer token; sent only over https or to a loopback host, never logged. */
   readonly token?: string | undefined;
+  /** The local control token, read when a control call is made; loopback only, never logged. */
+  readonly controlToken?: () => string | undefined;
   readonly fetch?: typeof fetch;
 }
+
+/** `POST /v1/engine/fix`: the gateway's message, or why it refused (409: not offered now). */
+export type FixResult = { ok: true; message: string | null } | { ok: false; error: string };
+
+/** `GET /v1/doctor`: the report; `notFound` on a gateway older than 3.8. */
+export type DoctorResult =
+  | { ok: true; report: DoctorReport }
+  | { ok: false; notFound: boolean; error: string };
 
 export interface CallOptions {
   readonly timeoutMs: number;
@@ -55,6 +72,10 @@ export interface Gateway {
   healthStatus?(options: CallOptions): Promise<string | null>;
   /** The engine diagnosis of the last `/health` (see `engineIssueText`); null from older gateways. */
   engineIssue?(): string | null;
+  /** The fixes the last `/health` offered; empty from older gateways. */
+  engineActions?(): EngineActionInfo[];
+  engineFix?(action: string, options: CallOptions): Promise<FixResult>;
+  doctor?(options: CallOptions): Promise<DoctorResult>;
   systemOne(body: unknown, options: CallOptions): Promise<unknown>;
 }
 
@@ -113,6 +134,27 @@ export function isEnforcedAllow(reply: unknown): reply is DecideReply {
   );
 }
 
+function isLoopback(baseUrl: string): boolean {
+  const { hostname } = new URL(baseUrl);
+  return hostname === 'localhost' || hostname === '[::1]' || LOOPBACK_V4.test(hostname);
+}
+
+const NO_CONTROL =
+  "needs the gateway's local control token on this machine; run `local-decider doctor` in a terminal";
+
+async function errorOf(res: Response): Promise<string> {
+  const body: unknown = await res.json().catch(() => null);
+  const error = isRecord(body) ? body['error'] : undefined;
+  return typeof error === 'string' && error !== ''
+    ? error.slice(0, 300)
+    : `HTTP ${String(res.status)}`;
+}
+
+function messageOf(body: unknown): string | null {
+  const message = isRecord(body) ? body['message'] : undefined;
+  return typeof message === 'string' ? message.slice(0, 300) : null;
+}
+
 function signalFor(options: CallOptions): AbortSignal {
   const timeout = AbortSignal.timeout(options.timeoutMs);
   return options.signal === undefined ? timeout : AbortSignal.any([timeout, options.signal]);
@@ -138,6 +180,27 @@ export function createGateway(options: GatewayOptions): Gateway {
       ? options.token
       : undefined;
 
+  async function send(
+    base: string,
+    method: 'GET' | 'POST',
+    path: string,
+    body: unknown,
+    call: CallOptions & { readonly control?: string },
+  ): Promise<Response> {
+    const headers: Record<string, string> = { accept: 'application/json' };
+    headers['x-local-decider-client'] = options.clientId ?? 'pi/0.0.0';
+    if (body !== undefined) headers['content-type'] = 'application/json';
+    if (token !== undefined) headers['authorization'] = `Bearer ${token}`;
+    if (call.control !== undefined) headers['x-local-decider-control'] = call.control;
+    return doFetch(`${base}${path}`, {
+      method,
+      headers,
+      redirect: 'error',
+      signal: signalFor(call),
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+  }
+
   async function request(
     method: 'GET' | 'POST',
     path: string,
@@ -146,28 +209,60 @@ export function createGateway(options: GatewayOptions): Gateway {
   ): Promise<unknown> {
     if (baseUrl === null) return null;
     try {
-      const headers: Record<string, string> = { accept: 'application/json' };
-      headers['x-local-decider-client'] = options.clientId ?? 'pi/0.0.0';
-      if (body !== undefined) headers['content-type'] = 'application/json';
-      if (token !== undefined) headers['authorization'] = `Bearer ${token}`;
-      const res = await doFetch(`${baseUrl}${path}`, {
-        method,
-        headers,
-        redirect: 'error',
-        signal: signalFor(call),
-        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-      });
+      const res = await send(baseUrl, method, path, body, call);
       return res.ok ? await res.json() : null;
     } catch {
       return null;
     }
   }
 
+  const readToken =
+    options.controlToken ??
+    ((): string | undefined => readControlToken(options.env ?? process.env));
+
+  /** A control call: loopback only, with the control token; the response or why it failed. */
+  async function control(
+    method: 'GET' | 'POST',
+    path: string,
+    body: unknown,
+    call: CallOptions,
+  ): Promise<Response | string> {
+    if (baseUrl === null) return 'the gateway URL is not a valid http(s) URL';
+    const secret = isLoopback(baseUrl) ? readToken() : undefined;
+    if (secret === undefined || secret === '') return NO_CONTROL;
+    try {
+      return await send(baseUrl, method, path, body, { ...call, control: secret });
+    } catch (error) {
+      return error instanceof Error && error.name === 'TimeoutError'
+        ? 'the gateway did not answer in time'
+        : 'the gateway is unreachable';
+    }
+  }
+
+  async function engineFix(action: string, call: CallOptions): Promise<FixResult> {
+    const res = await control('POST', '/v1/engine/fix', { action }, call);
+    if (typeof res === 'string') return { ok: false, error: res };
+    if (!res.ok) return { ok: false, error: await errorOf(res) };
+    return { ok: true, message: messageOf(await res.json().catch(() => null)) };
+  }
+
+  async function doctor(call: CallOptions): Promise<DoctorResult> {
+    const res = await control('GET', '/v1/doctor', undefined, call);
+    if (typeof res === 'string') return { ok: false, notFound: false, error: res };
+    if (!res.ok) return { ok: false, notFound: res.status === 404, error: await errorOf(res) };
+    const report = parseDoctorReport(await res.json().catch(() => null));
+    return report === undefined
+      ? { ok: false, notFound: false, error: 'the gateway sent no diagnostics' }
+      : { ok: true, report };
+  }
+
   let lastIssue: string | null = null;
+  let lastActions: EngineActionInfo[] = [];
 
   async function healthStatus(call: CallOptions): Promise<string | null> {
     const res = await request('GET', '/health', undefined, call);
     lastIssue = engineIssueText(res);
+    lastActions = parseEngineActions(isRecord(res) ? res['engineActions'] : undefined);
     return isRecord(res) && typeof res['status'] === 'string' ? res['status'] : null;
   }
 
@@ -189,6 +284,9 @@ export function createGateway(options: GatewayOptions): Gateway {
     },
     healthStatus,
     engineIssue: () => lastIssue,
+    engineActions: () => lastActions,
+    engineFix,
+    doctor,
     async health(call) {
       const status = await healthStatus(call);
       return status !== null && status !== undefined && status !== 'down';
