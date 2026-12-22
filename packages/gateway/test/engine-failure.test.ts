@@ -184,6 +184,7 @@ describe('an engine that rejects a flag (end to end)', () => {
       assert.match(String(error['hint']), /local-decider engine install/);
       assert.match(String(error['logPath']), /engine-strands-decider\.log$/);
       assert.equal(error['tail'], undefined, 'the output tail stays out of /health');
+      assert.deepEqual(error['actions'], ['remove-extra-arg:--no-batch-tune', 'upgrade-engine']);
       assert.equal(spawns, 3, 'three identical failures, then no more restarts');
       await new Promise((resolve) => setTimeout(resolve, 100));
       assert.equal(spawns, 3);

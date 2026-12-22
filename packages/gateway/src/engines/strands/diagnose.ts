@@ -109,17 +109,19 @@ function suggestedDevice(host: Pick<HostInfo, 'platform' | 'arch'>): 'mps' | 'cp
 function deviceFix(
   model: string,
   host: Pick<HostInfo, 'platform' | 'arch'>,
-): { readonly hint: string; readonly command: string } {
+): { readonly hint: string; readonly command: string; readonly action: string } {
   const device = suggestedDevice(host);
   const command = `local-decider engine use strands-decider ${model} --device ${device}`;
+  const action = `set-device:${device}`;
   if (host.platform === 'linux') {
     return {
       hint: `set the device to cpu (${command}), or install a GPU build: ${INSTALL_COMMAND} --flavor cuda (or rocm)`,
       command,
+      action,
     };
   }
   const options = device === 'mps' ? 'mps (or cpu)' : 'cpu';
-  return { hint: `set the device to ${options}: ${command}`, command };
+  return { hint: `set the device to ${options}: ${command}`, command, action };
 }
 
 export function strandsFailureContext(
@@ -149,6 +151,7 @@ function outdatedWarning(install: StrandsInstall): EngineWarning[] {
       message: `strands-decider ${outdated.installed} in the managed venv is older than the ${outdated.pinned} this gateway pins`,
       hint: `upgrade it: ${INSTALL_COMMAND} (or set engine.autoUpgrade: true in config.yaml)`,
       command: INSTALL_COMMAND,
+      actions: ['upgrade-engine'],
     },
   ];
 }
@@ -161,6 +164,7 @@ function argWarnings(
   configFile: string,
 ): EngineWarning[] {
   const version = install.managed ? install.version : null;
+  const upgrade = outdatedInstall(install) === undefined ? [] : ['upgrade-engine'];
   const gatewayFlags = new Set(gatewayArgs.filter((a) => a.startsWith('--')).map(flagName));
   const warnings: EngineWarning[] = [];
   for (const arg of config.extraArgs.filter((a) => a.startsWith('--'))) {
@@ -171,12 +175,14 @@ function argWarnings(
         message: `engine.extraArgs has ${flag}, which strands-decider ${String(version)} does not know; the engine will refuse to start`,
         hint: `remove ${flag} from engine.extraArgs in ${configFile}, or upgrade the engine: ${INSTALL_COMMAND}`,
         command: INSTALL_COMMAND,
+        actions: [`remove-extra-arg:${flag}`, ...upgrade],
       });
     } else if (gatewayFlags.has(flag)) {
       warnings.push({
         kind: 'redundant-arg',
         message: `engine.extraArgs has ${flag}, which the gateway already passes`,
         hint: `remove ${flag} from engine.extraArgs in ${configFile}`,
+        actions: [`remove-extra-arg:${flag}`],
       });
     }
   }
@@ -192,6 +198,7 @@ function concurrencyWarning(config: StrandsEngineConfig, install: StrandsInstall
       message: `engine.maxConcurrency needs strands-decider >= 0.4 (the venv has ${String(version)}); it is not passed until you upgrade`,
       hint: `upgrade the engine: ${INSTALL_COMMAND}`,
       command: INSTALL_COMMAND,
+      ...(outdatedInstall(install) === undefined ? {} : { actions: ['upgrade-engine'] }),
     },
   ];
 }
@@ -221,6 +228,7 @@ export function strandsWarnings(
             message: deviceProblem,
             hint: deviceFix(config.model, host).hint,
             command: deviceFix(config.model, host).command,
+            actions: [deviceFix(config.model, host).action],
           },
         ]),
   ];

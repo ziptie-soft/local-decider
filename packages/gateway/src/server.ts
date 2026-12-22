@@ -477,14 +477,25 @@ function tildeHome<T extends object>(value: T, home: string = homedir()): T {
   ) as T;
 }
 
-/** `engineError`, `engineWarnings` and `engineUpgrade`, each only when there is one. */
+/** `{action: "<id>"}` of `POST /v1/engine/fix`; whether it is offered is EngineControl's call. */
+function parseFixAction(body: unknown): string {
+  const action = (body as { action?: unknown } | null)?.action;
+  if (typeof action !== 'string' || action.length === 0 || action.length > 100) {
+    throw new EngineSwitchError(400, 'expected {action: "<id>"} with an id from engineActions');
+  }
+  return action;
+}
+
+/** `engineError`, `engineWarnings`, `engineActions` and `engineUpgrade`, each only when present. */
 function engineDiagnosis(
   engine: EngineHealth,
   control: EngineControl | undefined,
 ): Record<string, unknown> {
   const upgrade = control?.upgradeView();
   const warnings = engine.warnings ?? [];
+  const actions = control?.engineActions() ?? [];
   return {
+    ...(actions.length === 0 ? {} : { engineActions: actions }),
     ...(engine.error === undefined ? {} : { engineError: publicFailure(engine.error) }),
     ...(warnings.length === 0 ? {} : { engineWarnings: warnings.map((w) => tildeHome(w)) }),
     ...(upgrade === undefined ? {} : { engineUpgrade: tildeHome(upgrade) }),
@@ -567,6 +578,14 @@ const CONTROL_ROUTES: Readonly<Record<string, ControlHandler>> = {
       throw error;
     }
   },
+  'POST /v1/engine/fix': async (req, c) => [
+    200,
+    { message: await c.applyFix(parseFixAction(await readJson(req))) },
+  ],
+  'GET /v1/doctor': async (_req, c, d) => [
+    200,
+    { ...c.doctor(health(d, c)), actions: c.engineActions() },
+  ],
   'POST /v1/engine/restart': async (_req, c, d) => {
     void c.restartEngine();
     return [202, { state: d.engine.health().state }];

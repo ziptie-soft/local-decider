@@ -31,6 +31,8 @@ export interface EngineFailure {
   readonly restarts: number;
   readonly flag?: string;
   readonly flagSource?: 'config' | 'gateway';
+  /** Fixes the gateway can apply itself (`POST /v1/engine/fix`); see `engine-actions.ts`. */
+  readonly actions?: readonly string[];
   /** The last lines of output, secrets redacted and the home directory shortened to `~`. */
   readonly tail?: string;
 }
@@ -46,6 +48,8 @@ export interface EngineWarning {
   readonly message: string;
   readonly hint: string;
   readonly command?: string;
+  /** Fixes the gateway can apply itself (`POST /v1/engine/fix`). */
+  readonly actions?: readonly string[];
 }
 
 /** What the engine's spec knows that the output alone does not. */
@@ -62,7 +66,12 @@ export interface FailureContext {
   /** Downloads the configured model. */
   readonly downloadCommand?: string;
   /** Fix for a device the installed runtime or the OS cannot serve. */
-  readonly deviceFix?: { readonly hint: string; readonly command?: string };
+  readonly deviceFix?: {
+    readonly hint: string;
+    readonly command?: string;
+    /** The action that applies it, e.g. `set-device:mps`. */
+    readonly action?: string;
+  };
 }
 
 export interface ExitInfo {
@@ -104,8 +113,17 @@ export function redactTail(output: string, home: string = homedir()): string {
 
 type Classified = Pick<
   EngineFailure,
-  'kind' | 'message' | 'hint' | 'command' | 'flag' | 'flagSource'
+  'kind' | 'message' | 'hint' | 'command' | 'flag' | 'flagSource' | 'actions'
 >;
+
+/** `upgrade-engine` when the gateway can upgrade the outdated managed install. */
+function upgradeAction(ctx: FailureContext): string[] {
+  return ctx.outdated === undefined ? [] : ['upgrade-engine'];
+}
+
+function deviceActions(ctx: FailureContext): { actions?: string[] } {
+  return ctx.deviceFix?.action === undefined ? {} : { actions: [ctx.deviceFix.action] };
+}
 
 function flagName(arg: string): string {
   return arg.split('=', 1)[0] ?? arg;
@@ -146,6 +164,7 @@ function configRejected(flag: string, ctx: FailureContext): Classified {
       : { command: ctx.installCommand }),
     flag,
     flagSource: 'config',
+    actions: [`remove-extra-arg:${flag}`, ...upgradeAction(ctx)],
   };
 }
 
@@ -160,6 +179,7 @@ function gatewayRejected(flag: string | undefined, ctx: FailureContext): Classif
       hint: `upgrade the engine: ${ctx.installCommand ?? `reinstall ${ctx.engine}`}`,
       ...command,
       ...source,
+      actions: upgradeAction(ctx),
     };
   }
   return {
@@ -210,6 +230,7 @@ function deviceFailure(exit: ExitInfo, ctx: FailureContext): Classified | undefi
     message: `${ctx.engine} cannot use the configured device: ${line}`,
     hint: fix.hint,
     ...(fix.command === undefined ? {} : { command: fix.command }),
+    ...deviceActions(ctx),
   };
 }
 
@@ -312,6 +333,7 @@ export function launchFailure(
     message,
     hint: hints[kind],
     ...(fixCommand === undefined ? {} : { command: fixCommand }),
+    ...(kind === 'device-unavailable' ? deviceActions(ctx) : {}),
     ...(logPath === undefined ? {} : { logPath }),
     restarts,
   };
