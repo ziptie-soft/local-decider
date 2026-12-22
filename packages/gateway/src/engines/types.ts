@@ -1,6 +1,7 @@
 import type { SystemOneRequest, SystemOneResponse } from '@ziptie-soft/local-decider-core';
 
 import type { EngineCounters } from '../counters.ts';
+import type { EngineFailure, EngineWarning } from './failure.ts';
 
 export type EngineState = 'stopped' | 'starting' | 'ready' | 'failed';
 
@@ -18,6 +19,10 @@ export interface EngineHealth {
   readonly resolvedDevice?: string;
   /** Backend tag: `MLX`, `MPS`, `CUDA`, `ROCm` or `CPU`; absent while unknown. */
   readonly backend?: string;
+  /** Why the last launch failed, classified, with the fix; absent once the engine is ready. */
+  readonly error?: EngineFailure;
+  /** Setup problems that do not stop the engine (an outdated install, a redundant flag). */
+  readonly warnings?: readonly EngineWarning[];
 }
 
 export interface Engine {
@@ -31,6 +36,11 @@ export interface Engine {
   readonly concurrency?: number | undefined;
   /** Engines that load on demand: wait (bounded by `signal`) until they can answer. */
   ensureReady?(signal: AbortSignal): Promise<void>;
+  /**
+   * An explicit load (not a decision) retries at once: drop a failed engine's retry cooldown.
+   * Absent = nothing to drop.
+   */
+  clearFailure?(): void;
   /** Restarts and hangs since this engine was created, for `/health`; absent = none tracked. */
   counters?(): EngineCounters;
   stop(): Promise<void>;

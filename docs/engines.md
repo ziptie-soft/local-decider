@@ -300,6 +300,101 @@ fallback, it keeps its memory and a decision's own model that no longer fits nex
 unavailable (the config is not changed). What answers meanwhile is that decision's `fallback`
 setting.
 
+## 5a1. When the engine does not start
+
+A supervised engine that exits is classified from its exit code and the last lines of its output
+(secrets redacted, the home directory shown as `~`). `GET /health` reports the result next to
+the older `detail` string:
+
+```json
+{
+  "status": "down",
+  "engineState": "failed",
+  "detail": "engine exited (code 2): strands-decider rejected --no-batch-tune, which engine.extraArgs in config.yaml adds; stopped after 3 identical failures: ...",
+  "engineError": {
+    "kind": "unknown-option",
+    "message": "strands-decider rejected --no-batch-tune, which engine.extraArgs in config.yaml adds",
+    "hint": "remove --no-batch-tune from engine.extraArgs in ~/.config/local-decider/config.yaml; or upgrade strands-decider 0.3.1.dev2 -> 0.5.0: local-decider engine install",
+    "command": "local-decider engine install",
+    "flag": "--no-batch-tune",
+    "flagSource": "config",
+    "exitCode": 2,
+    "restarts": 2,
+    "logPath": "~/.local/share/local-decider/logs/engine-strands-decider.log"
+  },
+  "engineWarnings": [
+    { "kind": "outdated-engine", "message": "...", "hint": "...", "command": "local-decider engine install" }
+  ]
+}
+```
+
+| `engineError.kind` | Meaning | Usual fix (`hint`, `command`) |
+|---|---|---|
+| `unknown-option` | The engine rejected a flag. `flagSource` says whether `engine.extraArgs` (`config`) or the gateway passed it | Remove the flag from `engine.extraArgs`, or `local-decider engine install` |
+| `outdated-engine` | The managed venv is older than the version this gateway pins and rejected a gateway flag | `local-decider engine install` |
+| `missing-executable`, `missing-module` | No engine binary, or the venv cannot import a package | `local-decider engine install` |
+| `device-unavailable` | The device does not exist here (CUDA on macOS, MPS or MLX off macOS) or the installed torch cannot use it | `local-decider engine use strands-decider <model> --device mps` (macOS) or `--device cpu`; on Linux also `engine install --flavor cuda` (or `rocm`) |
+| `model-not-found` | The weights are not downloaded or the model id is wrong | `local-decider engine install --model <model>` |
+| `port-in-use`, `out-of-memory`, `start-timeout`, `crashed` | Bind conflict, memory, slow start, anything else | See `hint` and the engine log |
+
+The gateway checks the obvious cases before it launches anything: a device the OS lacks, or a
+CUDA device on a CPU-only torch, fails the start at once with `device-unavailable` and the fix.
+It never suggests CUDA or ROCm on macOS.
+
+Restarts back off as before (2, 4, 8, 16, 32 s), but a failure a restart cannot fix
+(`unknown-option`, `outdated-engine`, `missing-*`, `device-unavailable`, `model-not-found`)
+stops the loop after three identical exits: the engine stays `failed` (`/health` `status: down`)
+with the classified error instead of flapping. Decisions retry it only after the install changed
+(`local-decider engine install` also restarts a running gateway's engine) or after 10 minutes; an
+explicit load (the panel's Load, `POST /v1/engine/load`) retries at once, and a config.yaml edit
+that changes the engine restarts it.
+
+`engineWarnings` lists setup problems that do not stop the engine:
+
+| Kind | Meaning |
+|---|---|
+| `outdated-engine` | The managed venv is older than the pinned strands-decider |
+| `unsupported-arg` | `engine.extraArgs` (or `engine.maxConcurrency`) needs a newer strands-decider than the venv has; the engine would refuse it |
+| `redundant-arg` | `engine.extraArgs` repeats a flag the gateway already passes (`--no-batch-tune` on a GPU, `--no-warmup` on CPU) |
+| `device-mismatch` | The configured device cannot run on this OS or torch build |
+
+`local-decider doctor` prints all of this with the fix for each line, even when the gateway is
+down (it then checks config.yaml, the venv and the OS by itself), followed by the last lines of
+the engine log. `local-decider gateway status` adds the reason and fix under the raw health, and
+`local-decider config check` reports the device and flag problems of a valid config. The Orca,
+Paseo and pi plugins and the Claude Code session-start hook show the same reason and fix; older
+gateways without these fields still show `detail`.
+
+### Keeping the managed engine current
+
+Upgrading the gateway does not touch the managed venv
+(`~/.local/share/local-decider/venvs/strands-decider`). When the pin moves past it:
+
+- The gateway passes version-gated flags (`--no-batch-tune`, `--batch-tune` from 0.5,
+  `--max-concurrency` from 0.4) only when the managed venv's version has them, so an old venv
+  still starts. A strands-decider on PATH is assumed current.
+- `/health` warns with `outdated-engine`; `local-decider engine install` upgrades it. The install
+  keeps the venv's flavor when you pass the same `--flavor` (the gateway's upgrade reads it from
+  the installed torch and MLX packages).
+- `engine.autoUpgrade: true` upgrades at gateway start. `POST /v1/engine/upgrade` (control token;
+  the Orca panel's "Upgrade engine" uses it) does the same on demand and reports progress in
+  `/health.engineUpgrade` (`state: running|done|failed`, `from`, `to`, `message`; uv's output goes
+  to `logs/engine-upgrade.log`).
+
+Every install that changes the strands-decider version or the flavor is atomic: uv builds a new
+relocatable venv next to the live one (`strands-decider.staging`), the gateway checks it, then
+swaps it in with two renames and restarts a running engine before the old venv is deleted. A failed
+download or build leaves the working venv untouched; an interrupted swap is repaired by the next
+install. With the same version and flavor, `engine install` runs `uv sync` in place as before. One
+install runs at a time (`strands-decider.lock`). Only the managed venv is ever changed; a
+strands-decider on PATH is yours to upgrade. The gateway runs the `uv` it resolved (`tools.uv`)
+with the engine environment allowlist plus `UV_*` variables, never its own tokens, so a mirror set
+through `UV_INDEX_URL` or `uv.toml` applies.
+
+`autoUpgrade` is off by default: a CUDA or ROCm venv downloads about 3 GB, an offline or proxied
+machine cannot reach PyPI or the PyTorch index at start, and the engine keeps working on the old
+version meanwhile. Turn it on where downloads are cheap and the indexes are reachable.
+
 ## 5b. Model families and the recommendation
 
 The gateway compares runtimes of **one model family** and never switches the family on its own.

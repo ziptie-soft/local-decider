@@ -29,6 +29,12 @@ const strandsSchema = z.strictObject({
     .superRefine(checkExtraArgs)
     .default([]),
   startTimeoutSeconds: z.number().int().min(10).max(3600).default(900),
+  /**
+   * Rebuild the managed venv at gateway start when it is older than the strands-decider version
+   * this gateway pins (atomically: the old venv keeps serving until the new one is ready). Off by
+   * default: a CUDA or ROCm build downloads ~3 GB, and offline or proxied hosts should choose.
+   */
+  autoUpgrade: z.boolean().default(false),
 });
 
 export type StrandsEngineConfig = z.infer<typeof strandsSchema>;

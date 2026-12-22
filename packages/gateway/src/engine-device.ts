@@ -89,19 +89,30 @@ function deviceChanges(
   flavor: InstallFlavor,
   platform: NodeJS.Platform,
 ): DeviceChange[] {
-  const to = FLAVOR_DEVICE[flavor];
-  return (
-    candidates(config)
-      .filter((c) => !serves(flavor, c.device, platform) || upgrades(flavor, c.device))
-      // v2 checkpoints have no MLX backend: leave them to the engine's own refusal.
-      .filter((c) => !(to === 'mlx' && isTransformersModel(c.model)))
-      .map((c) => ({
-        key: c.key,
-        from: c.device,
-        to,
-        why: serves(flavor, c.device, platform) ? ('gpu' as const) : ('incompatible' as const),
-      }))
-  );
+  return candidates(config).flatMap((c) => {
+    const to = targetDevice(flavor, c, platform);
+    if (to === undefined) return [];
+    const why = serves(flavor, c.device, platform) ? ('gpu' as const) : ('incompatible' as const);
+    return [{ key: c.key, from: c.device, to, why }];
+  });
+}
+
+/**
+ * The device `c` should move to under `flavor`, or undefined to leave it. v2 checkpoints have no
+ * MLX backend and run on the torch the mlx flavor also installs: there `mps` and `cpu` serve, and
+ * `cuda` (which macOS never has) moves to `mps`, never to another CUDA device.
+ */
+function targetDevice(
+  flavor: InstallFlavor,
+  c: { device: Device; model: string },
+  platform: NodeJS.Platform,
+): Device | undefined {
+  if (FLAVOR_DEVICE[flavor] === 'mlx' && isTransformersModel(c.model)) {
+    return c.device === 'cuda' && platform === 'darwin' ? 'mps' : undefined;
+  }
+  return !serves(flavor, c.device, platform) || upgrades(flavor, c.device)
+    ? FLAVOR_DEVICE[flavor]
+    : undefined;
 }
 
 /**

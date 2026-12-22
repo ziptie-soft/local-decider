@@ -94,10 +94,9 @@ describe('Strands venv pin check', () => {
     });
 
     it('flags cuda on unlabeled macOS torch and mps off macOS', () => {
-      assert.match(
-        strandsDeviceProblem(venvWithTorch('2.9.0'), 'cuda', 'darwin') ?? '',
-        /CPU-only torch/,
-      );
+      const darwin = strandsDeviceProblem(venvWithTorch('2.9.0'), 'cuda', 'darwin') ?? '';
+      assert.match(darwin, /macOS has no CUDA.*set the device to mps or cpu/);
+      assert.doesNotMatch(darwin, /--flavor cuda/, 'never suggests a CUDA install on macOS');
       assert.match(
         strandsDeviceProblem(venvWithTorch('2.9.0+cu126'), 'mps', 'linux') ?? '',
         /mps needs macOS/,

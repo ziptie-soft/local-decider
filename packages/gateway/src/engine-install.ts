@@ -1,5 +1,4 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -23,26 +22,11 @@ export function engineProjectDir(): string {
 }
 
 /**
- * `uv sync` the pinned project into ~/.local/share/local-decider/venvs/strands-decider, then
- * pre-download the adapter and base weights into the Hugging Face cache.
+ * Pre-download the adapter and base weights of `model` into the Hugging Face cache with the
+ * managed venv's `hf` (after `installStrandsVenv`).
  */
-export function installStrandsEngine(
-  paths: Paths,
-  flavor: InstallFlavor,
-  model: string | undefined,
-): void {
-  const project = engineProjectDir();
-  if (!existsSync(join(project, 'pyproject.toml'))) {
-    throw new Error(`engine project not found at ${project}`);
-  }
-  const venv = join(paths.venvs, 'strands-decider');
-  execFileSync('uv', ['sync', '--project', project, '--locked', '--extra', flavor], {
-    stdio: 'inherit',
-    env: { ...process.env, UV_PROJECT_ENVIRONMENT: venv },
-  });
-  if (model !== undefined) {
-    downloadStrandsModel(venv, model);
-  }
+export function downloadStrandsWeights(paths: Paths, model: string): void {
+  downloadStrandsModel(join(paths.venvs, 'strands-decider'), model);
 }
 
 /** The pinned downloads for a catalogue model; throws when the adapter's base is not catalogued. */

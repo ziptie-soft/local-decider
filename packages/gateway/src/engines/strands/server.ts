@@ -8,12 +8,29 @@ import { processTitle } from '../../process-title.ts';
 import type { Toolchain } from '../../toolchain.ts';
 import type { Device, HostInfo } from '../descriptor.ts';
 import { SupervisedEngine, type ServerSpec } from '../supervised.ts';
+import {
+  deviceOsProblem,
+  knowsFlag,
+  strandsFailureContext,
+  strandsWarnings,
+  type StrandsInstall,
+} from './diagnose.ts';
 import { hfCacheDir, pinnedCheckpoint } from './hf-cache.ts';
 import { resolveStrandsDevice, type DeviceResolution } from './mlx.ts';
 import { isTransformersModel } from './models.ts';
-import { strandsAtLeast, strandsVenvPackages } from './venv.ts';
+import {
+  pinnedStrandsVersion,
+  strandsAtLeast,
+  strandsDeviceProblem,
+  strandsVenvPackages,
+} from './venv.ts';
 
 const STRANDS_VENV = 'strands-decider';
+
+/** `configFile()` of config.ts, which this module cannot import without an import cycle. */
+function configFile(paths: Paths): string {
+  return join(paths.config, 'config.yaml');
+}
 
 export function strandsBinary(paths: Paths): string {
   return join(paths.venvs, STRANDS_VENV, 'bin', 'strands-decider');
@@ -31,6 +48,8 @@ export function serveArgs(
   checkpoint?: string,
   /** The binary knows `--no-batch-tune` (strands-decider >= 0.5.0). */
   batchTune = false,
+  /** The managed venv's strands-decider version; null when unknown (a binary on PATH). */
+  version: string | null = null,
 ): string[] {
   const args = ['serve', checkpoint ?? config.model, '--host', '127.0.0.1', '--port', String(port)];
   if (checkpoint !== undefined) {
@@ -41,7 +60,8 @@ export function serveArgs(
     args.push('--device', device);
   }
   args.push('--max-batch', String(config.maxBatch));
-  if (config.maxConcurrency !== undefined) {
+  // An older managed engine would refuse the flag and not start at all (`unsupported-arg` warns).
+  if (config.maxConcurrency !== undefined && knowsFlag(version, '--max-concurrency')) {
     args.push('--max-concurrency', String(config.maxConcurrency));
   }
   // Warmup compiles kernel shapes; on CPU there is nothing to compile and it adds ~27 s to every
@@ -86,6 +106,37 @@ export function strandsSpec(
     new URL('../../../engines/strands-decider/launch.py', import.meta.url),
   );
   const title = processTitle('strands', config.model);
+  const platform = {
+    platform: host?.platform ?? process.platform,
+    arch: host?.arch ?? process.arch,
+  };
+  const install = (): StrandsInstall => {
+    // Only the managed venv is ours to read and upgrade; a binary on PATH keeps its own version.
+    // `tools.strandsDecider` also resolves to the managed binary, so compare paths.
+    const managed = binary === strandsBinary(paths);
+    const packages = managed ? strandsVenvPackages(paths) : null;
+    return {
+      managed,
+      version: packages?.strands ?? null,
+      pinned: managed ? pinnedStrandsVersion() : null,
+      torch: packages?.torch ?? null,
+    };
+  };
+  const gatewayArgs = (current: StrandsInstall): string[] =>
+    serveArgs(
+      { ...config, extraArgs: [] },
+      0,
+      device.resolved,
+      undefined,
+      strandsAtLeast(current.version, 0, 5),
+      current.version,
+    );
+  /** Why the configured device cannot run here at all: the OS, or the installed torch build. */
+  const deviceRefusal = (): string | null =>
+    deviceOsProblem(config.device, platform) ??
+    (binary === strandsBinary(paths)
+      ? strandsDeviceProblem(paths, config.device, platform.platform)
+      : null);
   const managedLauncher = (): string | undefined => {
     if (tools?.strandsDecider !== undefined || !fileReadable(python) || !fileReadable(launch)) {
       return undefined;
@@ -109,7 +160,13 @@ export function strandsSpec(
         return {
           missing:
             'v2 checkpoints use the transformers backend, which has no MLX device; set device to auto, mps or cpu',
+          missingKind: 'device-unavailable',
         };
+      }
+      const refusal = deviceRefusal();
+      if (refusal !== null) {
+        // Fail the start with the fix instead of letting torch crash the engine in a loop.
+        return { missing: refusal, missingKind: 'device-unavailable' };
       }
       device = resolveStrandsDevice(config.device, host, binary, transformers);
       return {
@@ -118,21 +175,37 @@ export function strandsSpec(
       };
     },
     args: (port) => {
+      // Only the managed venv's version is known; a binary on PATH keeps upstream defaults.
+      const { version } = install();
       const serve = serveArgs(
         config,
         port,
         device.resolved,
         pinnedCheckpoint(hfCacheDir(tools?.env, process.env), config.model),
-        // Only the managed venv's version is known; a binary on PATH keeps upstream defaults.
-        // `tools.strandsDecider` also resolves to the managed binary, so compare paths.
-        binary === strandsBinary(paths) &&
-          strandsAtLeast(strandsVenvPackages(paths)?.strands, 0, 5),
+        strandsAtLeast(version, 0, 5),
+        version,
       );
       return managedLauncher() === undefined
         ? serve
         : ['-I', launch, '--title', title, '--', ...serve];
     },
     deviceInfo: () => device,
+    failureContext: () => strandsFailureContext(config, install(), platform, configFile(paths)),
+    warnings: () => {
+      const current = install();
+      return strandsWarnings(
+        config,
+        current,
+        gatewayArgs(current),
+        configFile(paths),
+        deviceRefusal(),
+        platform,
+      );
+    },
+    launchKey: () => {
+      const current = install();
+      return `${String(current.version)} ${String(current.torch)}`;
+    },
     maxLength: (body) => (typeof body['max_length'] === 'number' ? body['max_length'] : undefined),
   };
 }

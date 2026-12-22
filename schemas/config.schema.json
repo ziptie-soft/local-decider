@@ -27,7 +27,8 @@
         "device": "auto",
         "maxBatch": 8,
         "extraArgs": [],
-        "startTimeoutSeconds": 900
+        "startTimeoutSeconds": 900,
+        "autoUpgrade": false
       },
       "description": "The decision-model engine and its options. `selection` picks engine and model at runtime.",
       "oneOf": [
@@ -76,6 +77,10 @@
               "type": "integer",
               "minimum": 10,
               "maximum": 3600
+            },
+            "autoUpgrade": {
+              "default": false,
+              "type": "boolean"
             }
           },
           "required": ["type"],
@@ -422,6 +427,10 @@
               "type": "integer",
               "minimum": 10,
               "maximum": 3600
+            },
+            "autoUpgrade": {
+              "default": false,
+              "type": "boolean"
             }
           },
           "additionalProperties": false

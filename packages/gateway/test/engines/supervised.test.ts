@@ -317,18 +317,65 @@ describe('SupervisedEngine output hints', () => {
   const TORCH_ERROR =
     'Traceback (most recent call last):\nAssertionError: Torch not compiled with CUDA enabled\n';
 
-  it('adds a remedy to the exit detail and the decision error', async () => {
+  it('adds the classified cause to the exit detail, the error and the decision error', async () => {
     const h = harness();
     await startHealthy(h);
     h.children[0]!.stderr.write(TORCH_ERROR);
     await settle();
     h.children[0]!.die(1, null);
-    assert.match(h.engine.health().detail ?? '', /engine exited \(code 1\): torch has no CUDA/);
-    assert.match(h.engine.health().detail ?? '', /--flavor cuda/);
+    const health = h.engine.health();
+    assert.match(
+      health.detail ?? '',
+      /engine exited \(code 1\): sup-test cannot use the configured device/,
+    );
+    assert.equal(health.error?.kind, 'device-unavailable');
+    assert.match(health.error?.tail ?? '', /Torch not compiled with CUDA enabled/);
     await assert.rejects(
       h.engine.decide(REQUEST, AbortSignal.timeout(1000)),
-      /engine starting \(torch has no CUDA support/,
+      /engine starting \(set the engine device to cpu or auto\)/,
     );
+    await h.engine.stop();
+    assert.equal(h.engine.health().error, undefined, 'a deliberate stop clears the error');
+  });
+
+  it('stops restarting after three identical deterministic failures', async () => {
+    const h = harness();
+    await startHealthy(h);
+    // Restarted children do not answer /health: each one exits before its probe returns.
+    const pending = Promise.withResolvers<void>();
+    h.health.hold = pending.promise;
+    for (let i = 0; i < 3; i += 1) {
+      const child = h.children.at(-1)!;
+      child.stderr.write('Usage: x serve [OPTIONS]\nNo such option: --bogus\n');
+      await settle();
+      child.die(2, null);
+      if (i < 2) {
+        assert.equal(h.engine.health().state, 'starting');
+        await release(h, h.waiting[0]!.ms);
+        await settle();
+      }
+    }
+    const health = h.engine.health();
+    assert.equal(health.state, 'failed');
+    assert.equal(health.error?.kind, 'unknown-option');
+    assert.equal(health.error?.flag, '--bogus');
+    assert.equal(health.error?.flagSource, 'gateway');
+    assert.match(health.detail ?? '', /stopped after 3 identical failures/);
+    assert.equal(h.children.length, 3);
+    pending.resolve();
+    await settle();
+    // No relaunch on demand while nothing changed, even after the short cooldown.
+    h.clock.now += 61_000;
+    await h.engine.start();
+    assert.equal(h.children.length, 3);
+    // An explicit load (the panel's Load, `POST /v1/engine/load`) retries at once.
+    h.engine.clearFailure();
+    h.health.hold = undefined;
+    h.health.ok = true;
+    await h.engine.start();
+    assert.equal(h.children.length, 4);
+    assert.equal(h.engine.health().state, 'ready');
+    assert.equal(h.engine.health().error, undefined);
     await h.engine.stop();
   });
 

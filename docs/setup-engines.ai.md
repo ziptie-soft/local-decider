@@ -113,5 +113,7 @@ guide.
 - mise picked the CPU or CUDA llama.cpp build: keep the `asset_pattern` in the `mise use` command.
 - Fedora's `llama-cpp` package is a HIP/ROCm build and predates d3 support; use build `b11572` or
   newer, compiled with Vulkan.
+- Run `local-decider doctor`: it names what stops the engine (an outdated venv, a flag in
+  `engine.extraArgs` the engine rejects, a device this OS lacks) and the command that fixes each.
 - Check the config with `local-decider config check`. Engine logs are in
   `~/.local/share/local-decider/logs/` (`engine-<id>.log`).

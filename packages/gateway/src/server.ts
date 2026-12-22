@@ -16,7 +16,7 @@ import {
 } from '@ziptie-soft/local-decider-core';
 import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
-import { totalmem } from 'node:os';
+import { homedir, totalmem } from 'node:os';
 
 import { BenchmarkError, parseBenchmarkRequest } from './benchmark-job.ts';
 import { policySelectionSchema, type GatewayConfig, type PolicySelection } from './config.ts';
@@ -35,7 +35,10 @@ import {
   parseVariant,
   type EngineControl,
 } from './engine-control.ts';
+import { UpgradeRefusedError } from './engine-upgrade-job.ts';
+import type { EngineFailure } from './engines/failure.ts';
 import { allModels } from './engines/registry.ts';
+import type { EngineHealth } from './engines/types.ts';
 import { classifyView, type AgentView } from './explain.ts';
 import { TokenBucket, UNVERIFIED_BURST, UNVERIFIED_PER_MINUTE, validOutcome } from './ingest.ts';
 import type { LogStore } from './log-store.ts';
@@ -454,6 +457,40 @@ function requestSignal(res: ServerResponse): AbortSignal {
   return controller.signal;
 }
 
+/**
+ * `engineError` on `/health`: the classified failure without the output tail, which stays in the
+ * engine log (`logPath`) and `local-decider doctor`, since `/health` needs no token.
+ */
+function publicFailure(failure: EngineFailure): Omit<EngineFailure, 'tail'> {
+  const { tail: _tail, ...rest } = failure;
+  return tildeHome(rest);
+}
+
+/** Home directory shown as `~` in the strings of an open-route object (config and log paths). */
+function tildeHome<T extends object>(value: T, home: string = homedir()): T {
+  if (home.length <= 1) return value;
+  return Object.fromEntries(
+    Object.entries(value).map(([key, field]) => [
+      key,
+      typeof field === 'string' ? field.replaceAll(home, '~') : field,
+    ]),
+  ) as T;
+}
+
+/** `engineError`, `engineWarnings` and `engineUpgrade`, each only when there is one. */
+function engineDiagnosis(
+  engine: EngineHealth,
+  control: EngineControl | undefined,
+): Record<string, unknown> {
+  const upgrade = control?.upgradeView();
+  const warnings = engine.warnings ?? [];
+  return {
+    ...(engine.error === undefined ? {} : { engineError: publicFailure(engine.error) }),
+    ...(warnings.length === 0 ? {} : { engineWarnings: warnings.map((w) => tildeHome(w)) }),
+    ...(upgrade === undefined ? {} : { engineUpgrade: tildeHome(upgrade) }),
+  };
+}
+
 function health(
   decider: Decider,
   engineControl?: EngineControl,
@@ -476,7 +513,8 @@ function health(
     engineTag: engineControl?.activeTag() ?? decider.engine.id,
     engineState: engine.state,
     model: engine.model,
-    ...(engine.detail === undefined ? {} : { detail: engine.detail }),
+    ...(engine.detail === undefined ? {} : { detail: tildeHome({ d: engine.detail }).d }),
+    ...engineDiagnosis(engine, engineControl),
     ...(engine.maxLength === undefined ? {} : { maxLength: engine.maxLength }),
     p50Ms: decider.latency(50),
     p95Ms: decider.latency(95),
@@ -518,6 +556,19 @@ const CONTROL_ROUTES: Readonly<Record<string, ControlHandler>> = {
   'POST /v1/benchmark/cancel': async (_req, c) => [202, c.benchmark.cancel('user')],
   'POST /v1/engine/load': async (_req, c, d) => {
     await c.load();
+    return [202, { state: d.engine.health().state }];
+  },
+  'POST /v1/engine/upgrade': async (_req, c) => {
+    try {
+      const status = c.upgradeEngine();
+      return [status === 'current' ? 200 : 202, { status }];
+    } catch (error) {
+      if (error instanceof UpgradeRefusedError) throw new EngineSwitchError(409, error.message);
+      throw error;
+    }
+  },
+  'POST /v1/engine/restart': async (_req, c, d) => {
+    void c.restartEngine();
     return [202, { state: d.engine.health().state }];
   },
   'POST /v1/engine/unload': async (_req, c, d) => {

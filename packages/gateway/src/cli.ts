@@ -18,6 +18,7 @@ import { authoringPrompt } from './authoring.ts';
 import { calibrateFromFile, formatCalibration } from './calibrate.ts';
 import { runBench } from './cli-bench-run.ts';
 import { CLASSIFY_HELP, parseClassifyArgs, readStdin } from './cli-classify.ts';
+import { doctorFindings, formatDoctor, healthSummaryLines } from './cli-doctor.ts';
 import {
   configIsExplicit,
   EngineInstallUsageError,
@@ -51,7 +52,8 @@ import { DEFAULT_FLM_MODEL, DEFAULT_PORT, loadConfig, type GatewayConfig } from 
 import { reconcileDevice } from './engine-device.ts';
 import { flavorFromHardware, needsHardwareProbe, type FlavorChoice } from './engine-flavor.ts';
 import type { AutoInstall } from './engine-install-auto.ts';
-import { installStrandsEngine, type InstallFlavor } from './engine-install.ts';
+import { downloadStrandsWeights, type InstallFlavor } from './engine-install.ts';
+import { installStrandsVenv } from './engine-upgrade.ts';
 import type { HostInfo } from './engines/descriptor.ts';
 import { FLM_INSTALL_URL } from './engines/fastflowlm/status.ts';
 import { probeHostCapabilities } from './engines/host-capabilities.ts';
@@ -114,6 +116,7 @@ Usage:
   local-decider engine install --engine fastflowlm [--model d3:nano]  AMD NPU (Linux): uses your flm
   local-decider engine install --engine llama-vulkan [--model d3-mini-q4_k_m]  Linux GPU (Vulkan): downloads a pinned d3 GGUF
   local-decider engine list                         list engines and models
+  local-decider doctor [--json]                     engine problems and the command that fixes each
   local-decider engine configure <openai-compatible|lmstudio> --url URL --model ID [--token-env NAME]
   local-decider engine use <engine> <model> [--device D]  select the default engine and model
   local-decider engine use <engine> <model> --policy ID [--device D] [--fallback default|open]
@@ -305,6 +308,7 @@ async function gatewayService(ctx: Context, action: string): Promise<void> {
   console.log(
     `gateway ${configuredGatewayUrl(ctx.config, process.env['LOCAL_DECIDER_URL'])}: ${health === null ? 'unreachable' : JSON.stringify(health)}`,
   );
+  for (const line of healthSummaryLines(health)) console.log(line);
   if (health !== null) {
     const status = await gatewayFetch(ctx, '/v1/status', { timeoutMs: 2000 });
     if (status.ok) console.log(`gateway status: ${JSON.stringify(await status.json())}`);
@@ -568,9 +572,53 @@ async function installEngine(ctx: Context, args: readonly string[]): Promise<voi
     await installLlamaVulkan(ctx, plan.model, plan.noDownload);
     return;
   }
-  installStrandsEngine(ctx.paths, plan.flavor, plan.model);
+  // A running gateway restarts its engine on the new venv before the old one is deleted.
+  await installStrandsVenv(ctx.paths, plan.flavor, { afterSwap: () => restartRunningEngine(ctx) });
   console.log(`strands-decider engine installed (${plan.flavor}) under ${ctx.paths.venvs}`);
+  if (plan.model !== undefined) {
+    downloadStrandsWeights(ctx.paths, plan.model);
+  }
   reportDeviceChange(ctx.paths, plan.flavor, host.platform);
+}
+
+/**
+ * A running gateway still has the replaced venv's engine loaded: restart it on the new one.
+ * Best effort; a gateway that is not running picks the new venv up when it starts.
+ */
+async function restartRunningEngine(ctx: Context): Promise<void> {
+  try {
+    const res = await gatewayFetch(ctx, '/v1/engine/restart', {
+      method: 'POST',
+      body: '{}',
+      timeoutMs: 3000,
+    });
+    if (res.ok) {
+      console.log("restarted the running gateway's engine on the new install");
+    } else if (res.status === 404) {
+      console.log('restart the gateway to use the new engine: local-decider gateway restart');
+    }
+  } catch {
+    // No gateway running: nothing to restart.
+  }
+}
+
+/** `doctor`: engine problems with the command that fixes each, even with the gateway down. */
+async function doctor(ctx: Context): Promise<void> {
+  const health = (await client(ctx, 2000).health()) as Record<string, unknown> | null;
+  const result = doctorFindings({
+    config: ctx.config,
+    paths: ctx.paths,
+    tools: toolchain(ctx.config, ctx.paths),
+    host: hostInfo(),
+    health,
+    gatewayUrl: configuredGatewayUrl(ctx.config, process.env['LOCAL_DECIDER_URL']),
+  });
+  if (ctx.args.includes('--json')) {
+    console.log(JSON.stringify(result, null, 2));
+  } else {
+    console.log(formatDoctor(result));
+  }
+  if (result.findings.some((f) => f.level === 'error')) process.exitCode = 1;
 }
 
 /** Align the configured device with the installed flavor; a failure only warns. */
@@ -916,6 +964,7 @@ async function dispatch(command: string, ctx: Context): Promise<void> {
   }
   const commands: Record<string, (ctx: Context) => Promise<void>> = {
     engine,
+    doctor,
     decide,
     classify,
     stats,

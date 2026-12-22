@@ -122,10 +122,12 @@ describe('engine install device reconciliation', () => {
     assert.equal(reconcileDevice(tempPaths(), 'cpu', 'linux'), undefined);
   });
 
-  it('does not force mlx on a v2 model, which has no MLX backend', () => {
+  it('moves a v2 model off cuda to mps on macOS, never to mlx (no MLX backend) or cuda', () => {
     const paths = configured(CUDA_ON_CPU.replaceAll(V1, V2));
-    assert.equal(reconcileDevice(paths, 'mlx', 'darwin'), undefined);
-    assert.equal(ConfigFile.open(paths).current.selection?.device, 'cuda');
+    assert.match(reconcileDevice(paths, 'mlx', 'darwin') ?? '', /selection\.device cuda -> mps/);
+    assert.equal(ConfigFile.open(paths).current.selection?.device, 'mps');
+    const engine = ConfigFile.open(paths).current.engine as { device?: string };
+    assert.equal(engine.device, 'cpu', 'cpu still runs a v2 model on the mlx venv torch');
   });
 });
 
