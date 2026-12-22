@@ -30,6 +30,20 @@ const answer =
   async () =>
     value;
 
+/** An ok gateway with one engine warning of `kind`. */
+function warn(kind: string): Health {
+  return answer({
+    status: 'ok',
+    engineWarnings: [
+      {
+        kind,
+        message: 'strands-decider 0.3.1 is older than 0.5.0',
+        command: 'local-decider engine install',
+      },
+    ],
+  });
+}
+
 function systemMessage(stdout: string): string {
   const parsed = JSON.parse(stdout) as { systemMessage?: unknown };
   assert.deepEqual(Object.keys(parsed), ['systemMessage']);
@@ -80,6 +94,50 @@ describe('SessionStart', () => {
     assert.match(shown, /^[\x20-\x7e]+$/);
     assert.ok(shown.startsWith('bad [31m line x'));
     assert.equal(printable('\u0000\u0007', 120), '');
+  });
+
+  it('shows the engine error and its fix, without autostart or the setup guide', async () => {
+    let started = false;
+    const health = answer({
+      status: 'down',
+      engineState: 'failed',
+      detail: 'engine exited with code 2',
+      engineError: {
+        kind: 'unknown-option',
+        message:
+          'strands-decider rejected --no-batch-tune, which engine.extraArgs in config.yaml adds',
+        hint: 'remove --no-batch-tune from engine.extraArgs in /Users/x/.config/local-decider/config.yaml; or upgrade strands-decider 0.3.1.dev2 -> 0.5.0: local-decider engine install',
+        command: 'local-decider engine install',
+        flagSource: 'config',
+      },
+    });
+    const msg = systemMessage(
+      await start(health, {}, 'claude', () => {
+        started = true;
+      }),
+    );
+    assert.equal(
+      msg,
+      'local-decider: gateway at http://127.0.0.1:8765 is down: strands-decider rejected --no-batch-tune, which engine.extraArgs in config.yaml adds. Fix: remove --no-batch-tune from engine.extraArgs in /Users/x/.config/local-decider/config.yaml; or upgrade strands-decider 0.3.1.dev2 -> 0.5.0: local-decider engine install',
+    );
+    assert.equal(started, false);
+  });
+
+  it('falls back to the detail when engineError is malformed (an older gateway shape)', async () => {
+    const health = answer({ status: 'down', detail: 'model not found', engineError: { kind: 1 } });
+    assert.equal(
+      systemMessage(await start(health)),
+      `local-decider: gateway at http://127.0.0.1:8765 is down: model not found. Setup guide: ${guideUrl('claude')}`,
+    );
+  });
+
+  it('notes an outdated engine on an ok gateway in one line, and stays quiet on other warnings', async () => {
+    assert.equal(
+      systemMessage(await start(warn('outdated-engine'))),
+      'local-decider: engine warning: strands-decider 0.3.1 is older than 0.5.0. Fix: run local-decider engine install',
+    );
+    assert.equal(await start(warn('redundant-arg')), '');
+    assert.equal(await start(warn('outdated-engine'), {}, 'codex'), '');
   });
 
   it('prints nothing when the gateway is ok', async () => {

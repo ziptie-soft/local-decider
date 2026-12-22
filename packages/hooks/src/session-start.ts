@@ -2,7 +2,14 @@
  * Claude Code `SessionStart`: one gateway health check, so a session that starts without the
  * gateway says so once. Healthy → no output. Never prints the URL's userinfo, path or the token.
  */
-import { str, type GatewayClient, type GatewayHealth } from '@ziptie-soft/local-decider-core';
+import {
+  fixText,
+  parseEngineError,
+  parseEngineWarnings,
+  str,
+  type GatewayClient,
+  type GatewayHealth,
+} from '@ziptie-soft/local-decider-core';
 import { isLoopbackUrl } from '@ziptie-soft/local-decider-launcher';
 import { gatewaySocketPathForEnv } from '@ziptie-soft/local-decider-launcher/socket-path';
 
@@ -17,6 +24,10 @@ export type Health = () => Promise<GatewayHealth | null>;
 const HEALTH_TIMEOUT_MS = 1000;
 const MAX_DETAIL = 120;
 const MAX_STATUS = 20;
+const MAX_REASON = 200;
+const MAX_FIX = 240;
+/** Warnings worth a line at every session start while the gateway is ok; the rest stay quiet. */
+const NOTED_WARNINGS: ReadonlySet<string> = new Set(['outdated-engine', 'unsupported-arg']);
 const GUIDE_URL_BASE = 'https://github.com/ziptie-soft/local-decider/blob/master/docs/';
 export const LEGACY_DETAIL_PREFIX = 'an older gateway runs on';
 
@@ -95,6 +106,30 @@ function message(text: string): string {
   return `${JSON.stringify({ systemMessage: `local-decider: ${text}` })}\n`;
 }
 
+/** `<reason>. Fix: <fix>`, printable and bounded; '' when the reason has nothing printable. */
+function withFix(info: { message: string; hint?: string; command?: string }): string {
+  const reason = printable(info.message, MAX_REASON).replace(/\.$/, '');
+  if (reason === '') return '';
+  const fix = printable(fixText(info.hint, info.command) ?? '', MAX_FIX);
+  return fix === '' ? reason : `${reason}. Fix: ${fix}`;
+}
+
+/** The gateway's diagnosis of its failed engine, with the fix; '' from an older gateway. */
+function engineErrorText(health: GatewayHealth): string {
+  const error = parseEngineError(health.engineError);
+  return error === undefined ? '' : withFix(error);
+}
+
+/** One line about a setup warning worth knowing on an ok gateway, or null. */
+function warningLine(health: GatewayHealth | null): string | null {
+  if (health?.status !== 'ok') return null;
+  const warning = parseEngineWarnings(health.engineWarnings).find((w) =>
+    NOTED_WARNINGS.has(w.kind),
+  );
+  const text = warning === undefined ? '' : withFix(warning);
+  return text === '' ? null : `engine warning: ${text}`;
+}
+
 /** What to tell the user about `health` at `at`; `null` when the gateway is healthy. */
 function problem(health: GatewayHealth | null, at: string): string | null {
   if (typeof health !== 'object' || health === null) {
@@ -105,8 +140,24 @@ function problem(health: GatewayHealth | null, at: string): string | null {
   }
   const status = printable(str(health.status) ?? '', MAX_STATUS) || 'unhealthy';
   const raw = typeof health.detail === 'string' ? health.detail : health.engineState;
-  const detail = typeof raw === 'string' ? printable(raw, MAX_DETAIL) : '';
+  const detail =
+    engineErrorText(health) || (typeof raw === 'string' ? printable(raw, MAX_DETAIL) : '');
   return detail === '' ? `${at} is ${status}` : `${at} is ${status}: ${detail}`;
+}
+
+/** An older gateway on the port without a socket: restarting it is the fix, not starting one. */
+function isLegacy(health: GatewayHealth | null): boolean {
+  return (
+    health?.status === 'down' &&
+    typeof health.detail === 'string' &&
+    health.detail.startsWith(LEGACY_DETAIL_PREFIX)
+  );
+}
+
+/** `LOCAL_DECIDER_AUTOSTART` unset or not `0`/`off`/`false`. */
+function autostartOn(env: Env): boolean {
+  const autostart = env['LOCAL_DECIDER_AUTOSTART']?.toLowerCase();
+  return autostart !== '0' && autostart !== 'off' && autostart !== 'false';
 }
 
 /** The hook's stdout: a `systemMessage` when the gateway is unreachable or not ok, else empty. */
@@ -119,22 +170,21 @@ export async function sessionStart(
   const url = gatewayConfig(env).url;
   const healthResult = await health();
   const found = problem(healthResult, `gateway at ${originOf(url)}`);
-  const legacy =
-    healthResult?.status === 'down' &&
-    typeof healthResult.detail === 'string' &&
-    healthResult.detail.startsWith(LEGACY_DETAIL_PREFIX);
-  if (found === null) return '';
-  const autostart = env['LOCAL_DECIDER_AUTOSTART']?.toLowerCase();
+  if (found === null) return quietOrWarning(harness, healthResult);
+  // A gateway that diagnosed its engine answers already: starting another cannot fix it.
+  const diagnosed = parseEngineError(healthResult?.engineError) !== undefined;
+  const legacy = isLegacy(healthResult);
   const shouldStart =
-    !legacy &&
-    startGateway !== undefined &&
-    isLoopbackUrl(url) &&
-    autostart !== '0' &&
-    autostart !== 'off' &&
-    autostart !== 'false';
+    !legacy && !diagnosed && startGateway !== undefined && isLoopbackUrl(url) && autostartOn(env);
   if (shouldStart) startGateway();
   if (harness !== 'claude') return '';
   if (shouldStart) return message(`${found}; the gateway is starting in the background`);
-  if (legacy) return message(found);
+  if (legacy || diagnosed) return message(found);
   return message(`${found}. Setup guide: ${guideUrl(harness)}`);
+}
+
+/** An ok gateway prints nothing, unless Claude Code should hear about a noted engine warning. */
+function quietOrWarning(harness: HookHarness, health: GatewayHealth | null): string {
+  const line = harness === 'claude' ? warningLine(health) : null;
+  return line === null ? '' : message(line);
 }
