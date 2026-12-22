@@ -1,10 +1,11 @@
-import { gatewaySocketPathForEnv } from './launcher/socket-path.ts';
 /**
  * Fail-open client of the local-decider gateway. Every call has a hard timeout and resolves to
  * `null` or `false` on any failure (gateway down, slow, redirected, non-2xx, bad JSON, aborted),
  * so the extension falls back to pi's default behaviour. It never throws and never puts the token
  * in an error or return value. Uses only the global `fetch` and `AbortSignal`.
  */
+import { engineIssueText } from './core/engine-health.ts';
+import { gatewaySocketPathForEnv } from './launcher/socket-path.ts';
 import { socketFetch } from './launcher/transport.ts';
 
 /** Mirrors `packages/core/src/decision.ts` (`Harness`, `DecideRequest`, `DecideResponse`). */
@@ -52,6 +53,8 @@ export interface Gateway {
   ): Promise<boolean>;
   health(options: CallOptions): Promise<boolean>;
   healthStatus?(options: CallOptions): Promise<string | null>;
+  /** The engine diagnosis of the last `/health` (see `engineIssueText`); null from older gateways. */
+  engineIssue?(): string | null;
   systemOne(body: unknown, options: CallOptions): Promise<unknown>;
 }
 
@@ -160,8 +163,11 @@ export function createGateway(options: GatewayOptions): Gateway {
     }
   }
 
+  let lastIssue: string | null = null;
+
   async function healthStatus(call: CallOptions): Promise<string | null> {
     const res = await request('GET', '/health', undefined, call);
+    lastIssue = engineIssueText(res);
     return isRecord(res) && typeof res['status'] === 'string' ? res['status'] : null;
   }
 
@@ -182,6 +188,7 @@ export function createGateway(options: GatewayOptions): Gateway {
       return res !== null;
     },
     healthStatus,
+    engineIssue: () => lastIssue,
     async health(call) {
       const status = await healthStatus(call);
       return status !== null && status !== undefined && status !== 'down';

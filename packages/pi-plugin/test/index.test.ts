@@ -70,12 +70,16 @@ function fakeCtx(): Ui {
   return { ctx, notes, status };
 }
 
-function fetchStub(ok: boolean | 'down'): { fetch: typeof fetch; calls: string[] } {
+/** A `/health` body to answer with, beyond plain ok/down. */
+type Body = Record<string, unknown>;
+
+function fetchStub(ok: boolean | 'down' | Body): { fetch: typeof fetch; calls: string[] } {
   const calls: string[] = [];
   const stub = (async (url: string | URL | Request) => {
     calls.push(typeof url === 'string' ? url : url instanceof URL ? url.href : url.url);
     if (ok === false) throw new Error('down');
-    return new Response(JSON.stringify({ status: ok === 'down' ? 'down' : 'ok' }), { status: 200 });
+    const body = typeof ok === 'object' ? ok : { status: ok === 'down' ? 'down' : 'ok' };
+    return new Response(JSON.stringify(body), { status: 200 });
   }) as typeof fetch;
   return { fetch: stub, calls };
 }
@@ -89,7 +93,7 @@ interface Setup {
   launches: () => number;
 }
 
-function setup(env: Record<string, string> = {}, ok: boolean | 'down' = true): Setup {
+function setup(env: Record<string, string> = {}, ok: boolean | 'down' | Body = true): Setup {
   const fake = fakePi();
   const net = fetchStub(ok);
   let launches = 0;
@@ -299,4 +303,68 @@ test('UI errors never escape a handler', async () => {
     broken,
   );
   await s.fake.commands.get('local-decider')?.handler('mode guard', broken);
+});
+
+const ENGINE_ERROR = {
+  kind: 'unknown-option',
+  message: 'strands-decider rejected --no-batch-tune, which engine.extraArgs in config.yaml adds',
+  hint: 'remove --no-batch-tune from engine.extraArgs in /Users/x/.config/local-decider/config.yaml; or upgrade strands-decider 0.3.1.dev2 -> 0.5.0: local-decider engine install',
+  command: 'local-decider engine install',
+  flagSource: 'config',
+};
+const ISSUE =
+  'strands-decider rejected --no-batch-tune, which engine.extraArgs in config.yaml adds. Fix: remove --no-batch-tune from engine.extraArgs in /Users/x/.config/local-decider/config.yaml; or upgrade strands-decider 0.3.1.dev2 -> 0.5.0: local-decider engine install';
+
+test('a down gateway with an engine error shows why and the fix', async () => {
+  const s = setup({}, { status: 'down', engineState: 'failed', engineError: ENGINE_ERROR });
+  await start(s);
+  assert.deepEqual(s.ui.status, ['ld: guard', 'ld: starting', 'ld: down']);
+  const guide = s.ui.notes.find((note) => note.level === 'warning');
+  assert.equal(
+    guide?.message,
+    `local-decider: gateway is down: ${ISSUE}. Setup guide: ${PI_GUIDE_URL}`,
+  );
+  await run(s, '');
+  assert.equal(
+    s.ui.notes.at(-1)?.message,
+    `local-decider: mode guard · http://127.0.0.1:8765 · gateway down · engine: ${ISSUE} · last decision none · setup guide ${PI_GUIDE_URL}`,
+  );
+});
+
+test('a warning on an ok gateway stays ok and appears only in the state report', async () => {
+  const s = setup(
+    {},
+    {
+      status: 'ok',
+      engineWarnings: [
+        {
+          kind: 'outdated-engine',
+          message: 'strands-decider 0.3.1 is older than 0.5.0',
+          command: 'local-decider engine install',
+        },
+      ],
+    },
+  );
+  await start(s);
+  assert.deepEqual(s.ui.status, ['ld: guard']);
+  assert.equal(s.ui.notes.length, 0);
+  await run(s, '');
+  assert.equal(
+    s.ui.notes.at(-1)?.message,
+    'local-decider: mode guard · http://127.0.0.1:8765 · gateway ok · engine: strands-decider 0.3.1 is older than 0.5.0. Fix: run local-decider engine install · last decision none',
+  );
+});
+
+test('an older gateway with only a detail reports as before', async () => {
+  const s = setup({}, { status: 'down', engineState: 'failed', detail: 'engine exited' });
+  await start(s);
+  assert.equal(
+    s.ui.notes.find((note) => note.level === 'warning')?.message,
+    `local-decider: gateway not installed. Setup guide: ${PI_GUIDE_URL}`,
+  );
+  await run(s, '');
+  assert.equal(
+    s.ui.notes.at(-1)?.message,
+    `local-decider: mode guard · http://127.0.0.1:8765 · gateway down · last decision none · setup guide ${PI_GUIDE_URL}`,
+  );
 });

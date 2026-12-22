@@ -179,6 +179,7 @@ function gatewayProxy(state: State): Gateway {
     health: (options: CallOptions) => call((g) => g.health(options), false),
     healthStatus: (options: CallOptions) =>
       call((g) => g.healthStatus?.(options) ?? Promise.resolve(null), null),
+    engineIssue: () => engineIssue(state),
     systemOne: (body, options) => call((g) => g.systemOne(body, options), null),
   };
 }
@@ -235,6 +236,21 @@ function healthValue(status: string | null | undefined): Health {
   return 'ok';
 }
 
+/** The gateway's engine diagnosis with its fix, from the last health check; null when none. */
+function engineIssue(state: State): string | null {
+  try {
+    return state.getGateway().engineIssue?.() ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** Why the guide is shown: the engine diagnosis first, then the failed launch, then the state. */
+function guideReason(health: Health, issue: string | null, result?: LaunchResult): string {
+  if (issue !== null) return `gateway is down: ${issue}`;
+  return result !== undefined && !result.ok ? result.message.slice(0, 200) : `gateway is ${health}`;
+}
+
 function notifySetupGuide(
   state: State,
   ctx: PiContext,
@@ -242,8 +258,7 @@ function notifySetupGuide(
   result?: LaunchResult,
 ): void {
   if ((health !== 'offline' && health !== 'down') || state.guideShown()) return;
-  const reason =
-    result !== undefined && !result.ok ? result.message.slice(0, 200) : `gateway is ${health}`;
+  const reason = guideReason(health, health === 'down' ? engineIssue(state) : null, result);
   safeNotify(ctx, `local-decider: ${reason}. Setup guide: ${PI_GUIDE_URL}`, 'warning');
   state.markGuideShown();
 }
@@ -331,6 +346,11 @@ function onSessionStart(
   if (state.getConfig().mode !== 'off') startHealthCheck(state, ctx, opts, launchOnce);
 }
 
+function issueParts(state: State): string[] {
+  const issue = engineIssue(state);
+  return issue === null ? [] : [`engine: ${issue}`];
+}
+
 function describe(state: State): string {
   const { mode, url } = state.getConfig();
   const health = state.health();
@@ -338,6 +358,7 @@ function describe(state: State): string {
     `local-decider: mode ${mode}`,
     url,
     `gateway ${health}`,
+    ...issueParts(state),
     `last decision ${state.lastDecision() ?? 'none'}`,
     ...(health === 'offline' || health === 'down' ? [`setup guide ${PI_GUIDE_URL}`] : []),
   ].join(' · ');
