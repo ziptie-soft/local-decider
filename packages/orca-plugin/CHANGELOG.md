@@ -1,5 +1,21 @@
 # Changelog
 
+## [1.4.0](https://github.com/ziptie-soft/local-decider/compare/orca-plugin-v1.3.0...orca-plugin-v1.4.0) (2026-12-22)
+
+
+### Features
+
+* **core:** parse the gateway's offered engine fixes and doctor report ([d60b3d3](https://github.com/ziptie-soft/local-decider/commit/d60b3d3148c7c5ac10b8757a3d77158e4caaa535))
+* **orca-plugin:** add engine fix buttons and Run diagnostics ([fe185b0](https://github.com/ziptie-soft/local-decider/commit/fe185b032e146cb23eadc504073aa95dd76b5531))
+* **orca-plugin:** show why the engine failed with its fix, and an Upgrade engine action ([b716c47](https://github.com/ziptie-soft/local-decider/commit/b716c47114fd96f5eda20935b9f335887c60f276))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * devDependencies
+    * @ziptie-soft/local-decider bumped to 3.9.0
+
 ## [1.3.0](https://github.com/ziptie-soft/local-decider/compare/orca-plugin-v1.2.2...orca-plugin-v1.3.0) (2026-12-18)
 
 

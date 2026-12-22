@@ -1,5 +1,13 @@
 # Changelog
 
+## [3.7.0](https://github.com/ziptie-soft/local-decider/compare/core-v3.6.0...core-v3.7.0) (2026-12-22)
+
+
+### Features
+
+* **core:** parse the gateway's engine diagnosis on /health ([608124e](https://github.com/ziptie-soft/local-decider/commit/608124ee1396e6e41fab3f3b0e5c4d0274795088))
+* **core:** parse the gateway's offered engine fixes and doctor report ([d60b3d3](https://github.com/ziptie-soft/local-decider/commit/d60b3d3148c7c5ac10b8757a3d77158e4caaa535))
+
 ## [3.6.0](https://github.com/ziptie-soft/local-decider/compare/core-v3.5.0...core-v3.6.0) (2026-12-18)
 
 

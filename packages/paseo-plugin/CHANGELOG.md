@@ -1,5 +1,22 @@
 # Changelog
 
+## [3.8.0](https://github.com/ziptie-soft/local-decider/compare/paseo-plugin-v3.7.0...paseo-plugin-v3.8.0) (2026-12-22)
+
+
+### Features
+
+* **core:** parse the gateway's offered engine fixes and doctor report ([d60b3d3](https://github.com/ziptie-soft/local-decider/commit/d60b3d3148c7c5ac10b8757a3d77158e4caaa535))
+* **paseo-plugin:** add engine fix buttons and Run diagnostics ([31f10ad](https://github.com/ziptie-soft/local-decider/commit/31f10adc97c1f01508a8bd445013c988237d43fa))
+* **paseo-plugin:** show the engine failure and its fix in the status ([8c5a172](https://github.com/ziptie-soft/local-decider/commit/8c5a172f287a02acc445f9f6aaae15e4ab13888e))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * devDependencies
+    * @ziptie-soft/local-decider bumped to 3.9.0
+    * @ziptie-soft/local-decider-core bumped to 3.7.0
+
 ## [3.7.0](https://github.com/ziptie-soft/local-decider/compare/paseo-plugin-v3.6.1...paseo-plugin-v3.7.0) (2026-12-18)
 
 
