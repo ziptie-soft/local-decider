@@ -202,3 +202,20 @@ describe('gateway run env file', () => {
     assert.deepEqual(takeEnvFileArg([`--env-file-if-exists=${join(dir, 'none')}`]), []);
   });
 });
+
+describe('defaultEntryDeps readText', () => {
+  it('reads a small file and refuses one over 64 KiB or missing', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'ld-read-'));
+    const small = join(dir, 'small');
+    const exact = join(dir, 'exact');
+    const big = join(dir, 'big');
+    writeFileSync(small, '#!/bin/sh\nexec node cli.js\n');
+    writeFileSync(exact, 'x'.repeat(64 * 1024));
+    writeFileSync(big, 'x'.repeat(64 * 1024 + 1));
+    const { readText } = defaultEntryDeps();
+    assert.equal(readText(small), '#!/bin/sh\nexec node cli.js\n');
+    assert.equal(readText(exact)?.length, 64 * 1024);
+    assert.equal(readText(big), undefined);
+    assert.equal(readText(join(dir, 'none')), undefined);
+  });
+});
