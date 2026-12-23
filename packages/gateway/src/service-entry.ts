@@ -6,7 +6,7 @@
  * package, and the version manager's node shim when it runs the same Node major.
  */
 import { execFileSync } from 'node:child_process';
-import { readFileSync, realpathSync, statSync } from 'node:fs';
+import { closeSync, openSync, readSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, delimiter, isAbsolute, join } from 'node:path';
 
@@ -137,12 +137,21 @@ export function isShimCommand(command: readonly string[]): boolean {
 
 const MAX_SHIM_BYTES = 64 * 1024;
 
+/** Reads through one descriptor, at most one byte past the limit, so no stat can go stale. */
 function readSmallText(file: string): string | undefined {
+  let fd: number | undefined;
   try {
-    if (statSync(file).size > MAX_SHIM_BYTES) return undefined;
-    return readFileSync(file, 'utf8');
+    fd = openSync(file, 'r');
+    const buffer = Buffer.alloc(MAX_SHIM_BYTES + 1);
+    let length = 0;
+    for (let n = 1; n > 0 && length < buffer.length; length += n) {
+      n = readSync(fd, buffer, length, buffer.length - length, null);
+    }
+    return length > MAX_SHIM_BYTES ? undefined : buffer.toString('utf8', 0, length);
   } catch {
     return undefined;
+  } finally {
+    if (fd !== undefined) closeSync(fd);
   }
 }
 
