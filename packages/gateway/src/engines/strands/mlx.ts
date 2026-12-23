@@ -26,7 +26,8 @@ function venvHas(venv: string, test: (name: string) => boolean): boolean {
   });
 }
 
-function venvHasMlx(venv: string): boolean {
+/** Whether the venv has `mlx_lm`, the MLX backend of v1 checkpoints. */
+export function venvHasMlx(venv: string): boolean {
   return venvHas(venv, (name) => name === 'mlx_lm');
 }
 

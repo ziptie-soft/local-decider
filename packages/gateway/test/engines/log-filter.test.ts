@@ -3,8 +3,16 @@ import { describe, it } from 'node:test';
 
 import { createEngineLogFilter, filterEngineLine } from '../../src/engines/log-filter.ts';
 
+const STAMP = '2026-12-22T10:00:00.000Z';
+
+/** Filtered output with the timestamp prefixes removed. */
 async function filterChunks(chunks: readonly string[]): Promise<string> {
-  const filter = createEngineLogFilter();
+  const raw = await filterRaw(chunks);
+  return raw.replaceAll(`${STAMP} `, '');
+}
+
+async function filterRaw(chunks: readonly string[]): Promise<string> {
+  const filter = createEngineLogFilter(() => new Date(STAMP));
   const output: Buffer[] = [];
   filter.on('data', (chunk: Buffer) => output.push(chunk));
   for (const chunk of chunks) {
@@ -19,6 +27,13 @@ async function filterChunks(chunks: readonly string[]): Promise<string> {
 }
 
 describe('engine output filter', () => {
+  it('prefixes every kept line with an ISO timestamp', async () => {
+    assert.equal(
+      await filterRaw(['Usage: strands-decider serve\nNo such', ' option: --x\n']),
+      `${STAMP} Usage: strands-decider serve\n${STAMP} No such option: --x\n`,
+    );
+  });
+
   it('drops request payload lines and oversized output but keeps status lines', () => {
     const requestLines = [
       '{"state":"## Project /private/work ## Command git status","questions":{"verdict":{}}}',

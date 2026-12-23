@@ -721,9 +721,13 @@ function checkReaderVersion(database: Database, file: string): void {
     throw newerSchemaError(current, file);
   }
   if (current > 0 && current < MIGRATIONS.length) {
+    // Typically a gateway from an older release still runs (local-decider was upgraded under it)
+    // and only a writer migrates: running the gateway from this build does.
     throw new Error(
       `SQLite log schema version ${String(current)} is older than this build ` +
-        `(${String(MIGRATIONS.length)}); start the gateway once to migrate (${file})`,
+        `(${String(MIGRATIONS.length)}): an older local-decider gateway wrote it; run ` +
+        `\`local-decider gateway restart\` so the gateway runs this build, which migrates it ` +
+        `(${file})`,
     );
   }
 }

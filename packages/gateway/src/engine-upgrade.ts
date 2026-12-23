@@ -10,7 +10,6 @@
  * Only the managed venv under the data dir is ever touched: a strands-decider on PATH is the
  * user's. Every argv is fixed here or comes from validated config, never from a request.
  */
-import { spawn } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync, renameSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -19,6 +18,7 @@ import { olderThan } from './engines/strands/diagnose.ts';
 import { pinnedStrandsVersion, strandsVenvPackages } from './engines/strands/venv.ts';
 import { acquireOwnerLock, OwnerLockBusyError, releaseOwnerLock } from './owner-lock.ts';
 import type { Paths } from './paths.ts';
+import { runUv } from './uv-run.ts';
 
 const VENV = 'strands-decider';
 
@@ -71,21 +71,31 @@ export class EngineInstallBusyError extends Error {
   }
 }
 
-function defaultRun(stdio: 'inherit' | 'ignore' | number): StepRunner {
-  return (command, args, env) =>
-    new Promise((resolve, reject) => {
-      const child = spawn(command, args, { stdio: ['ignore', stdio, stdio], env });
-      child.once('error', reject);
-      child.once('exit', (code, signal) => {
-        if (code === 0) {
-          resolve();
-          return;
-        }
-        reject(
-          new Error(`${command} ${args[0] ?? ''} failed (${signal ?? `exit ${String(code)}`})`),
-        );
-      });
-    });
+/**
+ * The registry uv.lock records for every package without a `[[tool.uv.index]]` of its own. A
+ * user's own default index (a mirror as `index-url` in uv.toml, or UV_INDEX_URL) leaves this one
+ * "no longer configured", so uv throws the lock away and re-resolves it through the mirror, which
+ * `--locked` then rejects or the mirror fails partway (it fetches every platform's wheels). Naming
+ * it with `--default-index` keeps the lock valid and the rest of the user's uv config (TLS, cache,
+ * Python) in effect, which `--no-config` would drop. Nothing is lost for a mirror user: a locked
+ * sync downloads the wheel URLs written in uv.lock and never asks an index. A test keeps this in
+ * step with the shipped uv.lock.
+ */
+export const LOCK_DEFAULT_INDEX = 'https://pypi.org/simple';
+
+/** `uv sync` of the pinned project; `-v` so a failure can name uv's reason (see uv-run.ts). */
+export function uvSyncArgs(project: string, flavor: InstallFlavor): string[] {
+  return [
+    'sync',
+    '--project',
+    project,
+    '--locked',
+    '--extra',
+    flavor,
+    '--default-index',
+    LOCK_DEFAULT_INDEX,
+    '-v',
+  ];
 }
 
 /**
@@ -151,7 +161,7 @@ async function buildStaging(
   uv: string,
 ): Promise<void> {
   await run(uv, ['venv', '--quiet', '--relocatable', '--project', project, venv.staging], env);
-  await run(uv, ['sync', '--project', project, '--locked', '--extra', flavor], {
+  await run(uv, uvSyncArgs(project, flavor), {
     ...env,
     UV_PROJECT_ENVIRONMENT: venv.staging,
   });
@@ -181,12 +191,12 @@ export async function installStrandsVenv(
   }
   try {
     recoverStrandsVenv(venv);
-    const run = deps.run ?? defaultRun(deps.stdio ?? 'inherit');
+    const run = deps.run ?? runUv(deps.stdio ?? 'inherit');
     const env = deps.env ?? process.env;
     const uv = deps.uv ?? 'uv';
     if (unchanged(paths, flavor, project)) {
       // Same version and flavor: an in-place `uv sync` is a no-op or a repair, never a swap.
-      await run(uv, ['sync', '--project', project, '--locked', '--extra', flavor], {
+      await run(uv, uvSyncArgs(project, flavor), {
         ...env,
         UV_PROJECT_ENVIRONMENT: venv.live,
       });

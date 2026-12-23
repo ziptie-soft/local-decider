@@ -137,6 +137,28 @@ describe('doctor', () => {
     });
     assert.equal(formatDoctor(ok), 'ok: no engine problems found');
   });
+
+  it('reports a service that runs a missing file first, with the rewrite command', () => {
+    const paths = venv('0.5.0', '2.15.0');
+    const config = testConfig({ engine: { type: 'strands-decider', device: 'mps' } });
+    const tools = { flm: undefined, strandsDecider: strandsBinary(paths), uv: undefined, env: {} };
+    const result = doctorFindings({
+      config,
+      paths,
+      tools,
+      host: MAC,
+      health: null,
+      gatewayUrl: 'u',
+      service: { file: '/L/dev.local-decider.gateway.plist', missing: '/gone/dist/cli.js' },
+    });
+    assert.equal(result.findings[0]?.level, 'error');
+    assert.match(
+      result.findings[0]?.message ?? '',
+      /runs \/gone\/dist\/cli\.js, which no longer exists/,
+    );
+    assert.equal(result.findings[0]?.fix, 'local-decider gateway restart');
+    assert.match(formatDoctor(result), /fix: local-decider gateway restart/);
+  });
 });
 
 describe('healthSummaryLines', () => {

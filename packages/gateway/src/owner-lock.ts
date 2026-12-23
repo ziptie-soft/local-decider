@@ -26,9 +26,12 @@ export interface OwnerLockDeps {
 }
 
 export class OwnerLockBusyError extends Error {
+  /** The lock file another process holds. */
+  readonly lockPath: string;
   constructor(path: string, cause?: unknown) {
     super(`SQLite database is locked by another writer (${path})`, { cause });
     this.name = 'OwnerLockBusyError';
+    this.lockPath = path;
   }
 }
 
@@ -224,6 +227,15 @@ export function releaseOwnerLock(lock: OwnerLock | undefined): void {
       // The restored canonical hard link remains valid.
     }
   }
+}
+
+/** The process a lock names and whether that same process incarnation still runs. */
+export function ownerLockHolder(
+  path: string,
+  deps: OwnerLockDeps = {},
+): { readonly pid: number; readonly live: boolean } | undefined {
+  const owner = readOwner(path);
+  return owner === undefined ? undefined : { pid: owner.pid, live: isOwnerLive(owner, deps) };
 }
 
 /** Read and validate a lock record for pidfile and diagnostic callers. */

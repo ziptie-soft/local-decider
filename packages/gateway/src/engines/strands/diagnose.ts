@@ -6,6 +6,7 @@
 import type { StrandsEngineConfig } from '../../config.ts';
 import type { Device, HostInfo } from '../descriptor.ts';
 import type { EngineWarning, FailureContext } from '../failure.ts';
+import { isTransformersModel } from './models.ts';
 import { strandsAtLeast } from './venv.ts';
 
 export const INSTALL_COMMAND = 'local-decider engine install';
@@ -17,6 +18,8 @@ export interface StrandsInstall {
   readonly version: string | null;
   readonly pinned: string | null;
   readonly torch: string | null;
+  /** The managed venv has mlx_lm (the mlx flavor), so v1 checkpoints can run on MLX. */
+  readonly mlx?: boolean;
 }
 
 interface Release {
@@ -78,6 +81,15 @@ function flagName(arg: string): string {
 }
 
 /**
+ * `extraArgs` without the flags `version` does not know, so an older managed engine still starts
+ * instead of exiting on a usage error; `unsupported-arg` warns about each. The schema keeps
+ * valued flags such as `--max-concurrency` out of extraArgs, so only switches are dropped.
+ */
+export function supportedExtraArgs(version: string | null, args: readonly string[]): string[] {
+  return args.filter((arg) => !arg.startsWith('--') || knowsFlag(version, flagName(arg)));
+}
+
+/**
  * Why `device` cannot run on this OS at all, whatever is installed: CUDA (and ROCm, which torch
  * names `cuda`) does not exist on macOS, and MPS and MLX exist only there (MLX on Apple Silicon).
  */
@@ -101,16 +113,32 @@ export function deviceOsProblem(
  * The device to suggest instead of one that cannot run here: `mps` on Apple Silicon, `cpu`
  * otherwise. Never `cuda` on macOS.
  */
-function suggestedDevice(host: Pick<HostInfo, 'platform' | 'arch'>): 'mps' | 'cpu' {
-  return host.platform === 'darwin' && host.arch === 'arm64' ? 'mps' : 'cpu';
+/**
+ * The device to switch to: on Apple Silicon MLX for a v1 checkpoint when the venv has mlx_lm
+ * (about 66 ms a decision for the 2B v1 against about 180 ms on MPS), else MPS; CPU elsewhere.
+ */
+function suggestedDevice(
+  model: string,
+  host: Pick<HostInfo, 'platform' | 'arch'>,
+  mlx: boolean,
+): 'mlx' | 'mps' | 'cpu' {
+  if (host.platform !== 'darwin' || host.arch !== 'arm64') return 'cpu';
+  return mlx && !isTransformersModel(model) ? 'mlx' : 'mps';
 }
+
+const DEVICE_OPTIONS: Readonly<Record<'mlx' | 'mps' | 'cpu', string>> = {
+  mlx: 'mlx (or mps, cpu)',
+  mps: 'mps (or cpu)',
+  cpu: 'cpu',
+};
 
 /** The fix for a device that cannot run: a command that switches it, plus GPU options on Linux. */
 function deviceFix(
   model: string,
   host: Pick<HostInfo, 'platform' | 'arch'>,
+  mlx = false,
 ): { readonly hint: string; readonly command: string; readonly action: string } {
-  const device = suggestedDevice(host);
+  const device = suggestedDevice(model, host, mlx);
   const command = `local-decider engine use strands-decider ${model} --device ${device}`;
   const action = `set-device:${device}`;
   if (host.platform === 'linux') {
@@ -120,8 +148,7 @@ function deviceFix(
       action,
     };
   }
-  const options = device === 'mps' ? 'mps (or cpu)' : 'cpu';
-  return { hint: `set the device to ${options}: ${command}`, command, action };
+  return { hint: `set the device to ${DEVICE_OPTIONS[device]}: ${command}`, command, action };
 }
 
 export function strandsFailureContext(
@@ -137,7 +164,7 @@ export function strandsFailureContext(
     configFile,
     installCommand: INSTALL_COMMAND,
     downloadCommand: `${INSTALL_COMMAND} --model ${config.model}`,
-    deviceFix: deviceFix(config.model, host),
+    deviceFix: deviceFix(config.model, host, install.mlx === true),
     ...(outdated === undefined ? {} : { outdated }),
   };
 }
@@ -172,7 +199,7 @@ function argWarnings(
     if (!knowsFlag(version, flag)) {
       warnings.push({
         kind: 'unsupported-arg',
-        message: `engine.extraArgs has ${flag}, which strands-decider ${String(version)} does not know; the engine will refuse to start`,
+        message: `engine.extraArgs has ${flag}, which strands-decider ${String(version)} does not know; the gateway leaves it out until you upgrade`,
         hint: `remove ${flag} from engine.extraArgs in ${configFile}, or upgrade the engine: ${INSTALL_COMMAND}`,
         command: INSTALL_COMMAND,
         actions: [`remove-extra-arg:${flag}`, ...upgrade],
@@ -203,6 +230,14 @@ function concurrencyWarning(config: StrandsEngineConfig, install: StrandsInstall
   ];
 }
 
+function deviceMismatchFix(fix: ReturnType<typeof deviceFix>): {
+  hint: string;
+  command: string;
+  actions: string[];
+} {
+  return { hint: fix.hint, command: fix.command, actions: [fix.action] };
+}
+
 /**
  * Setup problems that do not stop a launch on their own: an outdated managed venv, flags the
  * installed engine lacks or the gateway already passes, a device the OS or torch build cannot
@@ -226,9 +261,7 @@ export function strandsWarnings(
           {
             kind: 'device-mismatch' as const,
             message: deviceProblem,
-            hint: deviceFix(config.model, host).hint,
-            command: deviceFix(config.model, host).command,
-            actions: [deviceFix(config.model, host).action],
+            ...deviceMismatchFix(deviceFix(config.model, host, install.mlx === true)),
           },
         ]),
   ];

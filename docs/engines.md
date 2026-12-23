@@ -322,7 +322,7 @@ the older `detail` string:
 {
   "status": "down",
   "engineState": "failed",
-  "detail": "engine exited (code 2): strands-decider rejected --no-batch-tune, which engine.extraArgs in config.yaml adds; stopped after 3 identical failures: ...",
+  "detail": "engine exited (code 2): strands-decider rejected --no-batch-tune, which engine.extraArgs in config.yaml adds; not restarting (a usage error): ...",
   "engineError": {
     "kind": "unknown-option",
     "message": "strands-decider rejected --no-batch-tune, which engine.extraArgs in config.yaml adds",
@@ -331,7 +331,7 @@ the older `detail` string:
     "flag": "--no-batch-tune",
     "flagSource": "config",
     "exitCode": 2,
-    "restarts": 2,
+    "restarts": 0,
     "logPath": "~/.local/share/local-decider/logs/engine-strands-decider.log"
   },
   "engineWarnings": [
@@ -345,28 +345,37 @@ the older `detail` string:
 | `unknown-option` | The engine rejected a flag. `flagSource` says whether `engine.extraArgs` (`config`) or the gateway passed it | Remove the flag from `engine.extraArgs`, or `local-decider engine install` |
 | `outdated-engine` | The managed venv is older than the version this gateway pins and rejected a gateway flag, or `llama-server` is older than the configured GGUF needs | `local-decider engine install`; for llama.cpp, a newer release |
 | `missing-executable`, `missing-module` | No engine binary, or the venv cannot import a package | `local-decider engine install` |
-| `device-unavailable` | The device does not exist here (CUDA on macOS, MPS or MLX off macOS) or the installed torch cannot use it | `local-decider engine use strands-decider <model> --device mps` (macOS) or `--device cpu`; on Linux also `engine install --flavor cuda` (or `rocm`) |
+| `device-unavailable` | The device does not exist here (CUDA on macOS, MPS or MLX off macOS) or the installed torch cannot use it | `local-decider engine use strands-decider <model> --device mlx` (macOS, a v1 model and a venv with mlx_lm), `--device mps` (other Macs) or `--device cpu`; on Linux also `engine install --flavor cuda` (or `rocm`) |
 | `model-not-found` | The weights are not downloaded or the model id is wrong | `local-decider engine install --model <model>` |
 | `port-in-use`, `out-of-memory`, `start-timeout`, `crashed` | Bind conflict, memory, slow start, anything else | See `hint` and the engine log |
 
 The gateway checks the obvious cases before it launches anything: a device the OS lacks, or a
 CUDA device on a CPU-only torch, fails the start at once with `device-unavailable` and the fix.
-It never suggests CUDA or ROCm on macOS.
+It never suggests CUDA or ROCm on macOS, and never saves them there: `engine use`, the settings
+pages and `engine install` refuse a `cuda` device or flavor on macOS, and a gateway that starts on
+macOS with a `cuda` device in config.yaml (saved by an older version) moves it to `mlx` (a v1
+model with mlx_lm in the venv), `mps` (other Apple Silicon setups) or `cpu` (Intel), and logs it.
 
-Restarts back off as before (2, 4, 8, 16, 32 s), but a failure a restart cannot fix
-(`unknown-option`, `outdated-engine`, `missing-*`, `device-unavailable`, `model-not-found`)
-stops the loop after three identical exits: the engine stays `failed` (`/health` `status: down`)
-with the classified error instead of flapping. Decisions retry it only after the install changed
-(`local-decider engine install` also restarts a running gateway's engine) or after 10 minutes; an
-explicit load (the panel's Load, `POST /v1/engine/load`) retries at once, and a config.yaml edit
-that changes the engine restarts it.
+Restarts back off as before (2, 4, 8, 16, 32 s, at most five in a row). A usage error (exit 2,
+`unknown-option` or `outdated-engine`) is never restarted: the same argv fails the same way, so
+the engine goes `failed` at the first exit and decisions retry it only once the install changed.
+Other failures a restart cannot fix (`missing-*`, `device-unavailable`, `model-not-found`) stop
+the loop after three identical exits: the engine stays `failed` (`/health` `status: down`) with
+the classified error instead of flapping. Decisions retry those after the install changed
+(`local-decider engine install` also restarts a running gateway's engine) or after a cooldown of
+10 minutes that doubles each time the retry fails the same way (up to 6 hours). Flags in
+`engine.extraArgs` that the managed strands-decider predates (`--no-batch-tune` before 0.5) are
+left out of its argv, with an `unsupported-arg` warning, so they cannot stop it from starting.
+Every start, exit (code or signal) and restart is logged, with a timestamp, to the engine log and
+to `gateway.log`. An explicit load (the panel's Load, `POST /v1/engine/load`) retries at once,
+and a config.yaml edit that changes the engine restarts it.
 
 `engineWarnings` lists setup problems that do not stop the engine:
 
 | Kind | Meaning |
 |---|---|
 | `outdated-engine` | The managed venv is older than the pinned strands-decider |
-| `unsupported-arg` | `engine.extraArgs` (or `engine.maxConcurrency`) needs a newer strands-decider than the venv has; the engine would refuse it |
+| `unsupported-arg` | `engine.extraArgs` (or `engine.maxConcurrency`) needs a newer strands-decider than the venv has; left out until you upgrade |
 | `redundant-arg` | `engine.extraArgs` repeats a flag the gateway already passes (`--no-batch-tune` on a GPU, `--no-warmup` on CPU) |
 | `device-mismatch` | The configured device cannot run on this OS or torch build |
 
@@ -419,8 +428,10 @@ download or build leaves the working venv untouched; an interrupted swap is repa
 install. With the same version and flavor, `engine install` runs `uv sync` in place as before. One
 install runs at a time (`strands-decider.lock`). Only the managed venv is ever changed; a
 strands-decider on PATH is yours to upgrade. The gateway runs the `uv` it resolved (`tools.uv`)
-with the engine environment allowlist plus `UV_*` variables, never its own tokens, so a mirror set
-through `UV_INDEX_URL` or `uv.toml` applies.
+with the engine environment allowlist plus `UV_*` variables, never its own tokens. `uv sync` gets
+`--default-index https://pypi.org/simple`, the index `uv.lock` records, so an `index-url` mirror in
+`uv.toml` or `UV_INDEX_URL` cannot make uv drop the lock and re-resolve it (wheels come from the
+URLs in the lock). When `uv sync` fails, the error repeats uv's reason for re-resolving, if any.
 
 `autoUpgrade` is off by default: a CUDA or ROCm venv downloads about 3 GB, an offline or proxied
 machine cannot reach PyPI or the PyTorch index at start, and the engine keeps working on the old

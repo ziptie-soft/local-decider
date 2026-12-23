@@ -4,9 +4,14 @@ import { join } from 'node:path';
 import { describe, it } from 'node:test';
 
 import {
+  launchdCommand,
   launchdEnv,
   launchdExecBinary,
   launchdPlist,
+  launchdProgramArguments,
+  missingServiceFile,
+  staleService,
+  systemdExecArgs,
   installedService,
   removeGatewayPidfile,
   staleServiceExec,
@@ -45,6 +50,44 @@ describe('launchd environment', () => {
       Object.keys(env).toSorted(),
       ['HOME', 'LOCAL_DECIDER_HOME', 'PATH', 'XDG_DATA_HOME'].toSorted(),
     );
+  });
+
+  it('puts a stable Node directory right after the running one', () => {
+    const env = launchdEnv(
+      { HOME: '/Users/me' },
+      '/Users/me/.local/share/mise/installs/node/26.15.1/bin/node',
+      { node: '/Users/me/.local/share/mise/shims/node' },
+    );
+    assert.match(
+      env['PATH'] ?? '',
+      /^\/Users\/me\/\.local\/share\/mise\/installs\/node\/26\.15\.1\/bin:\/Users\/me\/\.local\/share\/mise\/shims:/,
+    );
+  });
+
+  it('loads the env file through Node, or through gateway run for a bin shim', () => {
+    const paths = tempPaths();
+    const flag = `--env-file-if-exists=${join(paths.config, 'env')}`;
+    assert.deepEqual(launchdCommand(COMMAND, paths), [
+      '/opt/node/bin/node',
+      flag,
+      '/app/cli.ts',
+      'gateway',
+      'run',
+    ]);
+    const shim = ['/Users/me/.local/bin/local-decider', 'gateway', 'run'];
+    assert.deepEqual(launchdCommand(shim, paths), [...shim, flag]);
+    assert.deepEqual(launchdProgramArguments(launchdPlist(launchdCommand(shim, paths), paths)), [
+      ...shim,
+      flag,
+    ]);
+  });
+
+  it('gives a systemd unit the PATH a shim needs, quoted when it must be', () => {
+    const paths = tempPaths();
+    const unit = systemdUnit(['/b/local-decider', 'gateway', 'run'], paths, { PATH: '/a b:/c' });
+    assert.match(unit, /^ExecStart=\/b\/local-decider gateway run$/m);
+    assert.match(unit, /^Environment="PATH=\/a b:\/c"$/m);
+    assert.doesNotMatch(systemdUnit(COMMAND, paths), /^Environment=/m);
   });
 
   it('writes an escaped environment dict and never a token', () => {
@@ -181,6 +224,46 @@ describe('stale service ExecStart', () => {
     });
     assert.match(hint ?? '', /\/old node\/bin\/node.*no longer exists.*gateway restart/);
     assert.deepEqual(reads, ['/u/local-decider.service']);
+  });
+
+  it('reports a missing script after an existing Node, and a missing shim', () => {
+    const plist = launchdPlist(launchdCommand(COMMAND, tempPaths()), tempPaths());
+    const stale = staleService('launchd', {
+      plist: '/p.plist',
+      read: () => plist,
+      exists: (file) => file === '/opt/node/bin/node',
+    });
+    assert.deepEqual(stale, { file: '/p.plist', missing: '/app/cli.ts' });
+    assert.equal(
+      missingServiceFile(
+        ['/b/local-decider', 'gateway', 'run', '--env-file-if-exists=/x'],
+        () => false,
+      ),
+      '/b/local-decider',
+    );
+    assert.equal(
+      missingServiceFile(
+        ['/b/local-decider', 'gateway', 'run', '--env-file-if-exists=/x'],
+        () => true,
+      ),
+      undefined,
+    );
+    assert.deepEqual(systemdExecArgs('ExecStart="/a b/node" /c\\ d.js "x\\"y" run\n'), [
+      '/a b/node',
+      '/c\\',
+      'd.js',
+      'x"y',
+      'run',
+    ]);
+    const hint = staleServiceExec('systemd', {
+      unit: '/u',
+      read: () => unit,
+      exists: (file) => file === '/old node/bin/node',
+    });
+    assert.match(
+      hint ?? '',
+      /runs \/app\/cli\.js, which no longer exists.*local-decider gateway restart/,
+    );
   });
 
   it('is silent when the binary exists, the unit is missing or no manager owns one', () => {

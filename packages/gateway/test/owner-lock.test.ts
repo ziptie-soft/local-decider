@@ -4,7 +4,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
 
-import { acquireOwnerLock, readOwnerLock, releaseOwnerLock } from '../src/owner-lock.ts';
+import {
+  acquireOwnerLock,
+  OwnerLockBusyError,
+  ownerLockHolder,
+  readOwnerLock,
+  releaseOwnerLock,
+} from '../src/owner-lock.ts';
 
 function lockPath(): string {
   return join(mkdtempSync(join(tmpdir(), 'owner-lock-')), 'db.lock');
@@ -60,5 +66,22 @@ describe('owner lock', () => {
       /locked by another writer/,
     );
     assert.equal(readFileSync(path, 'utf8'), foreign);
+  });
+
+  it('names the lock and its holder when busy', () => {
+    const path = lockPath();
+    writeFileSync(path, JSON.stringify({ pid: 4242, start: 'boot', nonce: 'held' }));
+    const live = { isAlive: () => true, startToken: () => 'boot' };
+    assert.throws(
+      () => acquireOwnerLock(path, live),
+      (error: unknown) => error instanceof OwnerLockBusyError && error.lockPath === path,
+    );
+    assert.deepEqual(ownerLockHolder(path, live), { pid: 4242, live: true });
+    assert.deepEqual(ownerLockHolder(path, { isAlive: () => false }), { pid: 4242, live: false });
+    assert.deepEqual(ownerLockHolder(path, { isAlive: () => true, startToken: () => 'reboot' }), {
+      pid: 4242,
+      live: false,
+    });
+    assert.equal(ownerLockHolder(join(path, '..', 'none.lock')), undefined);
   });
 });

@@ -17,6 +17,7 @@ import { join } from 'node:path';
 import { isMap, parseDocument, type Document } from 'yaml';
 
 import { configFile, parseConfig, type GatewayConfig } from './config.ts';
+import { refuseDarwinCuda } from './darwin-device.ts';
 import type { Paths } from './paths.ts';
 import { stateEdits } from './state.ts';
 
@@ -111,20 +112,33 @@ export class MemoryConfigStore implements ConfigStore {
 export class ConfigFile implements ConfigStore {
   readonly file: string;
   readonly #dir: string;
+  /** Decides whether a `cuda` device may be saved: never on macOS (`refuseDarwinCuda`). */
+  readonly #platform: NodeJS.Platform;
   #text: string;
   #current: GatewayConfig;
 
-  private constructor(dir: string, file: string, text: string, config: GatewayConfig) {
+  private constructor(
+    dir: string,
+    file: string,
+    text: string,
+    config: GatewayConfig,
+    platform: NodeJS.Platform,
+  ) {
     this.#dir = dir;
     this.file = file;
     this.#text = text;
     this.#current = config;
+    this.#platform = platform;
   }
 
   /** Read `config.yaml` (missing = defaults) and fold a pre-YAML `state.json` into it once. */
-  static open(paths: Paths, file: string = configFile(paths)): ConfigFile {
+  static open(
+    paths: Paths,
+    file: string = configFile(paths),
+    platform: NodeJS.Platform = process.platform,
+  ): ConfigFile {
     const text = existsSync(file) ? readFileSync(file, 'utf8') : '';
-    const store = new ConfigFile(paths.config, file, text, parseText(text, file).config);
+    const store = new ConfigFile(paths.config, file, text, parseText(text, file).config, platform);
     const legacy = join(paths.data, 'state.json');
     if (existsSync(legacy)) {
       // One edit at a time: a value the schema now rejects is dropped, not fatal.
@@ -166,13 +180,14 @@ export class ConfigFile implements ConfigStore {
    * overwritten (the watcher applies it). A symlinked config.yaml is written through the link.
    */
   update(edits: readonly ConfigEdit[]): GatewayConfig {
-    const { doc } = parseText(this.#latest(), this.file);
+    const { doc, config: before } = parseText(this.#latest(), this.file);
     applyEdits(doc, edits);
     const body = doc.toString();
     const text = body.includes('yaml-language-server: $schema=')
       ? body
       : CONFIG_SCHEMA_HEADER + body;
     const config = parseText(text, this.file).config;
+    refuseDarwinCuda(before, config, this.#platform);
     mkdirSync(this.#dir, { recursive: true, mode: 0o700 });
     const target = existsSync(this.file) ? realpathSync(this.file) : this.file;
     const tmp = `${target}.${String(process.pid)}.tmp`;

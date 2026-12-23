@@ -2,6 +2,8 @@ import { redactSecrets } from '@ziptie-soft/local-decider-core';
 import { Transform, type TransformCallback } from 'node:stream';
 import { StringDecoder } from 'node:string_decoder';
 
+import { logStamp } from '../log-time.ts';
+
 const MAX_LINE_LENGTH = 500;
 
 /**
@@ -17,8 +19,11 @@ export function filterEngineLine(line: string): string | undefined {
     : clean;
 }
 
-/** Convert arbitrary stdout/stderr chunks into filtered, newline terminated log lines. */
-export function createEngineLogFilter(): Transform {
+/**
+ * Convert arbitrary stdout/stderr chunks into filtered, newline terminated log lines, each
+ * prefixed with an ISO timestamp.
+ */
+export function createEngineLogFilter(now: () => Date = () => new Date()): Transform {
   const decoder = new StringDecoder('utf8');
   let pending = '';
   let dropping = false;
@@ -38,7 +43,7 @@ export function createEngineLogFilter(): Transform {
   function writeLine(stream: Transform): void {
     const line = dropping ? undefined : filterEngineLine(pending);
     if (line !== undefined) {
-      stream.push(`${line}\n`);
+      stream.push(`${logStamp(now())} ${line}\n`);
     }
     pending = '';
     dropping = false;

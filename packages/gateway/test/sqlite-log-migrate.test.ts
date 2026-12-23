@@ -181,7 +181,7 @@ describe('schema version checks', () => {
     const file = atVersion(4);
     assert.throws(
       () => SqliteLog.open(file, { readOnly: true }),
-      /version 4 is older than this build \(8\); start the gateway once to migrate/,
+      /version 4 is older than this build \(8\): an older local-decider gateway wrote it; run `local-decider gateway restart`/,
     );
     assert.equal(version(file), 4);
   });

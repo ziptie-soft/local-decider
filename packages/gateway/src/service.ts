@@ -18,15 +18,10 @@ import { dirname, join } from 'node:path';
 import type { Paths } from './paths.ts';
 import { ensurePrivatePaths } from './private-paths.ts';
 import { processStartToken } from './process-start.ts';
+import { ENV_FILE_FLAG, isShimCommand, serviceEntry, type ServiceEntry } from './service-entry.ts';
 
 const SERVICE_NAME = 'local-decider';
 const LAUNCHD_LABEL = 'dev.local-decider.gateway';
-
-/** The argv that runs `gateway run` with the same node and flags as this process. */
-function gatewayCommand(): string[] {
-  const script = process.argv[1] ?? '';
-  return [process.execPath, ...process.execArgv, script, 'gateway', 'run'];
-}
 
 function systemdQuote(arg: string): string {
   return /^[\w./:=@+-]+$/.test(arg)
@@ -36,9 +31,17 @@ function systemdQuote(arg: string): string {
 
 /**
  * A systemd user unit. A remote-mode token goes in the user-managed, optional EnvironmentFile
- * (`~/.config/local-decider/env`, mode 0600); this unit never contains one.
+ * (`~/.config/local-decider/env`, mode 0600); this unit never contains one. `env` sets variables
+ * such as the PATH a bin shim looks Node up on.
  */
-export function systemdUnit(command: readonly string[], paths: Paths): string {
+export function systemdUnit(
+  command: readonly string[],
+  paths: Paths,
+  env: Readonly<Record<string, string>> = {},
+): string {
+  const environment = Object.entries(env).map(
+    ([k, v]) => `Environment=${systemdQuote(`${k}=${v}`)}`,
+  );
   return [
     '[Unit]',
     'Description=local-decider gateway (local decision models)',
@@ -47,6 +50,7 @@ export function systemdUnit(command: readonly string[], paths: Paths): string {
     '[Service]',
     'Type=simple',
     `ExecStart=${command.map(systemdQuote).join(' ')}`,
+    ...environment,
     `EnvironmentFile=-${join(paths.config, 'env')}`,
     'Restart=on-failure',
     'RestartSec=5',
@@ -74,16 +78,19 @@ const LAUNCHD_PASSTHROUGH = [
 
 /**
  * The environment of the launchd agent, which starts with a bare PATH: node's and uv's
- * directories first, then the usual tool locations. No tokens; those go in `<config>/env`.
+ * directories first, then the usual tool locations. `tools.node` is a Node path that survives
+ * version bumps (a version manager's shim), so Node stays on PATH once `execPath`'s release is
+ * removed. No tokens; those go in `<config>/env`.
  */
 export function launchdEnv(
   env: NodeJS.ProcessEnv,
   execPath: string,
-  tools: { readonly uv?: string | undefined },
+  tools: { readonly uv?: string | undefined; readonly node?: string | undefined },
 ): Record<string, string> {
   const home = env['HOME'] ?? homedir();
   const dirs = [
     dirname(execPath),
+    ...(tools.node === undefined ? [] : [dirname(tools.node)]),
     ...(tools.uv === undefined ? [] : [dirname(tools.uv)]),
     join(home, '.local', 'bin'),
     '/opt/homebrew/bin',
@@ -103,10 +110,15 @@ export function launchdEnv(
   return out;
 }
 
-/** Node loads `<config>/env` (tokens) if present: launchd's `EnvironmentFile=-`. */
-function launchdCommand(command: readonly string[], paths: Paths): string[] {
+/**
+ * Load `<config>/env` (tokens) if present: launchd's `EnvironmentFile=-`. Node takes the flag; a
+ * bin shim cannot pass Node flags, so `gateway run` takes its own form of it.
+ */
+export function launchdCommand(command: readonly string[], paths: Paths): string[] {
+  const flag = `${ENV_FILE_FLAG}=${join(paths.config, 'env')}`;
+  if (isShimCommand(command)) return [...command, flag];
   const [node = process.execPath, ...rest] = command;
-  return [node, `--env-file-if-exists=${join(paths.config, 'env')}`, ...rest];
+  return [node, flag, ...rest];
 }
 
 function plistEnv(env: Readonly<Record<string, string>>): string {
@@ -350,9 +362,13 @@ function writeIfChanged(file: string, content: string): boolean {
   return true;
 }
 
-function startSystemd(command: readonly string[], paths: Paths, restart: boolean): string {
+function startSystemd(entry: ServiceEntry, paths: Paths, restart: boolean): string {
   mkdirSync(join(homedir(), '.config', 'systemd', 'user'), { recursive: true });
-  const changed = writeIfChanged(unitPath(), systemdUnit(command, paths));
+  // A shim looks Node up on PATH, which the user manager may not have; Node itself needs none.
+  const env: Record<string, string> = isShimCommand(entry.command)
+    ? { PATH: serviceEnv(entry)['PATH'] ?? '' }
+    : {};
+  const changed = writeIfChanged(unitPath(), systemdUnit(entry.command, paths, env));
   if (changed) {
     run('systemctl', ['--user', 'daemon-reload']);
   }
@@ -452,6 +468,13 @@ export function startLaunchd(
   return `launchd agent ${plist} loaded`;
 }
 
+function serviceEnv(entry: ServiceEntry): Record<string, string> {
+  return launchdEnv(process.env, process.execPath, {
+    uv: tryRun('which', ['uv']),
+    node: entry.stableNode,
+  });
+}
+
 /**
  * Write (or refresh) the unit/plist and make sure it runs. Idempotent: a running service with an
  * unchanged unit is left alone, because every restart reloads the model and drops decisions
@@ -462,13 +485,13 @@ export function startService(manager: ServiceManager, paths: Paths, restart = fa
     throw new Error('pidfile gateway starts must use the gateway ensure path');
   ensurePrivatePaths(paths);
   clearGatewayStopped(paths);
-  const command = gatewayCommand();
+  const entry = serviceEntry();
   mkdirSync(paths.logs, { recursive: true });
   if (manager === 'systemd') {
-    return startSystemd(command, paths, restart);
+    return startSystemd(entry, paths, restart);
   }
   if (manager === 'launchd') {
-    return startLaunchd(command, paths, restart);
+    return startLaunchd(entry.command, paths, restart, defaultLaunchctl, serviceEnv(entry));
   }
   throw new Error('pidfile gateway starts must use the gateway ensure path');
 }
@@ -576,27 +599,64 @@ export function startInstalledService(
   }
 }
 
-/** The first argument of a unit's `ExecStart=` line (the Node binary), unquoted; read-only. */
-export function systemdExecBinary(unit: string): string | undefined {
-  const line = /^ExecStart=(.*)$/m.exec(unit)?.[1]?.trim();
-  if (line === undefined || line === '') {
-    return undefined;
+/** The arguments of a unit's `ExecStart=` line, unquoted; read-only. */
+export function systemdExecArgs(unit: string): string[] {
+  const line = /^ExecStart=(.*)$/m.exec(unit)?.[1]?.trim() ?? '';
+  const args: string[] = [];
+  for (const match of line.matchAll(/"((?:[^"\\]|\\.)*)"|(\S+)/g)) {
+    args.push(match[1] === undefined ? (match[2] ?? '') : match[1].replaceAll(/\\(.)/g, '$1'));
   }
-  const quoted = /^"((?:[^"\\]|\\.)*)"/.exec(line)?.[1];
-  return quoted === undefined ? line.split(/\s+/)[0] : quoted.replaceAll(/\\(.)/g, '$1');
+  return args;
 }
 
-/** The first `ProgramArguments` entry of a launchd plist (the Node binary). */
+/** The first argument of a unit's `ExecStart=` line (the Node binary or bin shim). */
+export function systemdExecBinary(unit: string): string | undefined {
+  return systemdExecArgs(unit)[0];
+}
+
+/** The `ProgramArguments` of a launchd plist, unescaped. */
+export function launchdProgramArguments(plist: string): string[] {
+  const array = /<key>ProgramArguments<\/key>\s*<array>([\s\S]*?)<\/array>/.exec(plist)?.[1] ?? '';
+  return [...array.matchAll(/<string>([^<]*)<\/string>/g)].map((m) =>
+    (m[1] ?? '').replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&amp;', '&'),
+  );
+}
+
+/** The first `ProgramArguments` entry of a launchd plist (the Node binary or bin shim). */
 export function launchdExecBinary(plist: string): string | undefined {
-  const array = /<key>ProgramArguments<\/key>\s*<array>\s*<string>([^<]*)<\/string>/.exec(plist);
-  return array?.[1]?.replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&amp;', '&');
+  return launchdProgramArguments(plist)[0];
 }
 
 /**
- * A hint for `gateway status` when the installed unit or plist runs a Node binary that no longer
- * exists (typically after a Node upgrade), else undefined. Never writes or restarts anything.
+ * The first file a service command needs that is missing: the program, then the script Node runs
+ * (the first absolute argument that is not a flag). Undefined when both exist.
  */
-export function staleServiceExec(
+export function missingServiceFile(
+  args: readonly string[],
+  exists: (file: string) => boolean,
+): string | undefined {
+  const [program, ...rest] = args;
+  if (program === undefined) return undefined;
+  if (!exists(program)) return program;
+  const script = rest.find((arg) => arg.startsWith('/'));
+  return script === undefined || exists(script) ? undefined : script;
+}
+
+export interface StaleService {
+  /** The unit or plist. */
+  readonly file: string;
+  /** The program or script it runs that no longer exists. */
+  readonly missing: string;
+}
+
+/** Fix for a stale unit or plist: `gateway restart` rewrites it from stable paths and reloads it. */
+export const SERVICE_REWRITE_COMMAND = 'local-decider gateway restart';
+
+/**
+ * The installed unit or plist when it runs a Node binary or script that no longer exists
+ * (typically after a Node upgrade or a package reinstall), else undefined. Read-only.
+ */
+export function staleService(
   manager: ServiceManager,
   files: {
     readonly unit?: string;
@@ -604,7 +664,7 @@ export function staleServiceExec(
     readonly read?: (file: string) => string;
     readonly exists?: (file: string) => boolean;
   } = {},
-): string | undefined {
+): StaleService | undefined {
   if (manager === 'pidfile') {
     return undefined;
   }
@@ -615,9 +675,17 @@ export function staleServiceExec(
   } catch {
     return undefined;
   }
-  const binary = (manager === 'systemd' ? systemdExecBinary : launchdExecBinary)(content);
-  if (binary === undefined || (files.exists ?? existsSync)(binary)) {
-    return undefined;
-  }
-  return `warning: the service runs ${binary}, which no longer exists; run \`local-decider gateway restart\` to rewrite ${file} with the current Node`;
+  const args = (manager === 'systemd' ? systemdExecArgs : launchdProgramArguments)(content);
+  const missing = missingServiceFile(args, files.exists ?? existsSync);
+  return missing === undefined ? undefined : { file, missing };
+}
+
+/** A hint for `gateway status` when the installed unit or plist is stale, else undefined. */
+export function staleServiceExec(
+  manager: ServiceManager,
+  files: Parameters<typeof staleService>[1] = {},
+): string | undefined {
+  const stale = staleService(manager, files);
+  if (stale === undefined) return undefined;
+  return `warning: the service runs ${stale.missing}, which no longer exists; run \`${SERVICE_REWRITE_COMMAND}\` to rewrite ${stale.file} from stable paths`;
 }
