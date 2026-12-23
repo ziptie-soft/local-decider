@@ -127,6 +127,18 @@ describe('Kev catalogue entry', () => {
   });
 });
 
+describe('Nemotron catalogue entries', () => {
+  it('lists both Nemotron 3.5 Decision 8B GGUFs on llama-vulkan without recommending them', () => {
+    for (const id of ['nemotron-decision-8b-q4_k_m', 'nemotron-decision-8b-q8_0']) {
+      const model = allModels().find((m) => m.id === id);
+      assert.equal(model?.engine, 'llama-vulkan', id);
+      assert.equal(model.recommended, false, id);
+      assert.equal(model.latencyHint, null, id);
+      assert.equal(model.quality, undefined, id);
+    }
+  });
+});
+
 describe('Strands E2B measurements', () => {
   it('records the MLX latency and GPU memory measured on the M5 Pro', () => {
     const e2b = allModels().find(

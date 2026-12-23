@@ -3,7 +3,11 @@ import { chmodSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
 
-import { llamaServerVersion } from '../src/engines/llama/version.ts';
+import {
+  cachedLlamaServerVersion,
+  llamaBuildNumber,
+  llamaServerVersion,
+} from '../src/engines/llama/version.ts';
 import { tempPaths } from './helpers.ts';
 
 function executable(file: string, output: string, stream: 1 | 2 = 1): void {
@@ -39,5 +43,22 @@ describe('llama-server version stamp', () => {
       `stamp:${String(stat.size)}-${String(stat.mtimeMs)}`,
     );
     assert.equal(await llamaServerVersion(undefined), null);
+  });
+
+  it('returns the cached version without running the binary, until it changes', async () => {
+    const file = join(tempPaths().data, 'llama-server');
+    executable(file, 'version: 13209');
+    assert.equal(cachedLlamaServerVersion(file), null);
+    assert.equal(await llamaServerVersion(file), 'b13209');
+    assert.equal(cachedLlamaServerVersion(file), 'b13209');
+    utimesSync(file, new Date(), new Date(Date.now() + 2000));
+    assert.equal(cachedLlamaServerVersion(file), null);
+    assert.equal(cachedLlamaServerVersion(undefined), null);
+  });
+
+  it('reads build numbers only from bNNNNN versions', () => {
+    assert.equal(llamaBuildNumber('b13209'), 13209);
+    assert.equal(llamaBuildNumber('stamp:123-456'), undefined);
+    assert.equal(llamaBuildNumber(null), undefined);
   });
 });

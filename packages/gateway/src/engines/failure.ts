@@ -65,6 +65,8 @@ export interface FailureContext {
   readonly installCommand?: string;
   /** Downloads the configured model. */
   readonly downloadCommand?: string;
+  /** Fix for a runtime too old for the configured model, when it is not `installCommand`. */
+  readonly upgradeHint?: string;
   /** Fix for a device the installed runtime or the OS cannot serve. */
   readonly deviceFix?: {
     readonly hint: string;
@@ -312,9 +314,17 @@ export function classifyExit(exit: ExitInfo, ctx: FailureContext): EngineFailure
   };
 }
 
-/** A launch that never got going: no executable, a refused spawn, or no health in time. */
+/**
+ * A launch that never got going: no executable, a runtime too old for the model, a refused spawn,
+ * or no health in time.
+ */
 export function launchFailure(
-  kind: 'missing-executable' | 'device-unavailable' | 'start-timeout' | 'crashed',
+  kind:
+    | 'missing-executable'
+    | 'outdated-engine'
+    | 'device-unavailable'
+    | 'start-timeout'
+    | 'crashed',
   message: string,
   ctx: FailureContext,
   restarts: number,
@@ -323,6 +333,8 @@ export function launchFailure(
   const command = kind === 'missing-executable' ? ctx.installCommand : undefined;
   const hints: Record<typeof kind, string> = {
     'missing-executable': `install the engine: ${ctx.installCommand ?? `install ${ctx.engine}`}`,
+    'outdated-engine':
+      ctx.upgradeHint ?? `upgrade the engine: ${ctx.installCommand ?? `upgrade ${ctx.engine}`}`,
     'device-unavailable': ctx.deviceFix?.hint ?? 'set the engine device to auto',
     'start-timeout': `the engine did not answer its health check in time; raise engine.startTimeoutSeconds or see ${logPath ?? 'the engine log'}`,
     'crashed': `see ${logPath ?? 'the engine log'}`,

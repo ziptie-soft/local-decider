@@ -23,24 +23,46 @@ function versionOutput(binary: string): Promise<string> {
   });
 }
 
-export async function llamaServerVersion(binary: string | undefined): Promise<string | null> {
+/** The binary's real path and mtime, or null when it is not a readable file. */
+function binaryStat(
+  binary: string | undefined,
+): { real: string; mtimeMs: number; size: number } | null {
   if (binary === undefined) return null;
-  let real: string;
-  let mtimeMs: number;
-  let size: number;
   try {
-    real = realpathSync(binary);
+    const real = realpathSync(binary);
     const stat = statSync(real);
-    if (!stat.isFile()) return null;
-    ({ mtimeMs, size } = stat);
+    return stat.isFile() ? { real, mtimeMs: stat.mtimeMs, size: stat.size } : null;
   } catch {
     return null;
   }
+}
+
+export async function llamaServerVersion(binary: string | undefined): Promise<string | null> {
+  const stat = binaryStat(binary);
+  if (stat === null) return null;
+  const { real, mtimeMs, size } = stat;
   const cached = versions.get(real);
   if (cached?.mtimeMs === mtimeMs) return cached.value;
   const value = (await parseVersion(real)) ?? `stamp:${String(size)}-${String(mtimeMs)}`;
   versions.set(real, { mtimeMs, value });
   return value;
+}
+
+/**
+ * What `llamaServerVersion` last read for this binary, without running it; null when it has not
+ * run since the binary last changed.
+ */
+export function cachedLlamaServerVersion(binary: string | undefined): string | null {
+  const stat = binaryStat(binary);
+  if (stat === null) return null;
+  const cached = versions.get(stat.real);
+  return cached?.mtimeMs === stat.mtimeMs ? cached.value : null;
+}
+
+/** The build number of a `bNNNNN` version; undefined for a `stamp:` or unknown one. */
+export function llamaBuildNumber(version: string | null): number | undefined {
+  const match = version === null ? null : /^b(\d+)$/.exec(version);
+  return match?.[1] === undefined ? undefined : Number(match[1]);
 }
 
 async function parseVersion(binary: string): Promise<string | null> {
