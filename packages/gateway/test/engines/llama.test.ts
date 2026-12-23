@@ -1,5 +1,7 @@
 import type { SystemOneRequest } from '@ziptie-soft/local-decider-core';
 import assert from 'node:assert/strict';
+import type { ChildProcess, spawn } from 'node:child_process';
+import { EventEmitter } from 'node:events';
 import {
   chmodSync,
   closeSync,
@@ -8,15 +10,18 @@ import {
   futimesSync,
   mkdirSync,
   openSync,
+  renameSync,
   statSync,
   symlinkSync,
   truncateSync,
   writeFileSync,
+  utimesSync,
   writeSync,
 } from 'node:fs';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
+import { PassThrough } from 'node:stream';
 import { describe, it } from 'node:test';
 
 import type { EngineContext, HostInfo } from '../../src/engines/descriptor.ts';
@@ -256,6 +261,43 @@ const NEMOTRON = 'nemotron-decision-8b-q4_k_m';
 const REQUEST: SystemOneRequest = { state: 'test', questions: {} };
 
 /** A fake `llama-server` that prints `version`, and a verified record for `model`. */
+function serverScript(version: string): string {
+  return `#!/bin/sh\nprintf '%s\\n' '${version}' >&2\n`;
+}
+
+/** Replaces `binary` by rename, as an upgrade does, keeping its size and mtime. */
+function replaceBinary(binary: string, version: string): void {
+  const { mtimeMs, size } = statSync(binary);
+  const mtime = new Date(mtimeMs);
+  assert.equal(mtime.getTime(), mtimeMs, 'the mtime must be one utimes can copy exactly');
+  const next = `${binary}.new`;
+  writeFileSync(next, serverScript(version));
+  chmodSync(next, 0o755);
+  assert.equal(statSync(next).size, size);
+  utimesSync(next, mtime, mtime);
+  renameSync(next, binary);
+}
+
+class FakeChild extends EventEmitter {
+  readonly stdout = new PassThrough();
+  readonly stderr = new PassThrough();
+  readonly pid = undefined;
+  exitCode: number | null = null;
+  signalCode: NodeJS.Signals | null = null;
+
+  kill(signal: NodeJS.Signals = 'SIGTERM'): boolean {
+    this.die(null, signal);
+    return true;
+  }
+
+  die(code: number | null, signal: NodeJS.Signals | null): void {
+    if (this.exitCode !== null || this.signalCode !== null) return;
+    this.exitCode = code;
+    this.signalCode = signal;
+    this.emit('exit', code, signal);
+  }
+}
+
 function nemotronSetup(version: string): {
   paths: Paths;
   binary: string;
@@ -264,8 +306,10 @@ function nemotronSetup(version: string): {
   const paths = tempPaths();
   const binary = join(paths.data, 'bin', 'llama-server');
   mkdirSync(join(binary, '..'), { recursive: true });
-  writeFileSync(binary, `#!/bin/sh\nprintf '%s\\n' '${version}' >&2\n`);
+  writeFileSync(binary, serverScript(version));
   chmodSync(binary, 0o755);
+  const mtime = new Date('2026-12-01T00:00:00Z');
+  utimesSync(binary, mtime, mtime);
   const model = join(paths.data, 'models', 'gguf', GGUF[NEMOTRON]!.file);
   mkdirSync(join(model, '..'), { recursive: true });
   writeFileSync(model, 'model');
@@ -373,6 +417,44 @@ describe('llama.cpp minimum build per model', () => {
       await new Promise<void>((resolve, reject) =>
         server.close((error) => (error === undefined ? resolve() : reject(error))),
       );
+    }
+  });
+
+  it('retries at once after an upgrade and re-checks the build on a restart', async () => {
+    const OLD = 'version: 1.0.0 (build 12359, commit abc)';
+    const { paths, binary, config } = nemotronSetup(OLD);
+    const children: FakeChild[] = [];
+    const engine = new LlamaVulkanEngine(config, paths, undefined, {
+      spawn: ((): ChildProcess => {
+        const child = new FakeChild();
+        children.push(child);
+        return child as unknown as ChildProcess;
+      }) as unknown as typeof spawn,
+      freePort: () => Promise.resolve(4000),
+      fetch: (() => Promise.resolve(new Response('{}'))) as unknown as typeof fetch,
+      sleep: () => Promise.resolve(),
+    });
+    try {
+      await engine.start();
+      assert.equal(engine.health().error?.kind, 'outdated-engine');
+      assert.equal(children.length, 0);
+      // Same size and mtime, so only the file identity tells the upgrade apart.
+      replaceBinary(binary, 'version: 1.0.0 (build 13209, commit abc)');
+      await engine.start();
+      assert.equal(engine.health().state, 'ready');
+      assert.equal(children.length, 1);
+      // Downgraded under the running server, which then crashes: the restart is refused.
+      replaceBinary(binary, OLD);
+      children[0]!.die(1, null);
+      // The restart runs the real `--version` probe; wait for it, up to the probe's timeout.
+      for (let waited = 0; engine.health().state === 'starting' && waited < 5000; waited += 20) {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      assert.equal(children.length, 1);
+      assert.equal(engine.health().state, 'failed');
+      assert.match(engine.health().error?.message ?? '', /b12359 is too old/);
+    } finally {
+      await engine.stop();
     }
   });
 });

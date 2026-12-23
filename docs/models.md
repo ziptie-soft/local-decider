@@ -100,17 +100,15 @@ Select it by hand with `local-decider engine use llama-vulkan kev-0.8b-q8_0`.
 **Nemotron.** `nemotron-decision-8b-q4_k_m` and `-q8_0` are NVIDIA Nemotron 3.5 Decision 8B
 (`ggml-org/NVIDIA-Nemotron-3.5-Decision-8B-GGUF`, from `nvidia/NVIDIA-Nemotron-3.5-Decision-8B-BF16`)
 on the llama.cpp engine. It is a native `/v1/systemone` decision model that answers `choice`,
-`noul` and `score`, the three kinds our policies ask. Its Q4_K_M file is 1.6 times
-`d3-mini-q4_k_m`'s (817 ms here), so on an iGPU like the Radeon 880M it is likely beyond the
-1,000 ms hook budget: use it as one decision's own model (section 6) for the Paseo permission
-(9.5 s) and turn-outcome (59.5 s) budgets rather than as the default model. Upstream validated the
-llama.cpp port on CUDA and CPU only, so Vulkan answers are unverified: compare them with
-`gpuLayers: 0` before trusting them. It needs llama.cpp `b13209` or newer
+`noul` and `score`, the three kinds our policies ask. Nothing here has measured it: its latency,
+memory and eval results are unmeasured. Its Q4_K_M file is 1.6 times the size of
+`d3-mini-q4_k_m`'s, which takes 817 ms at 256 tokens on the Radeon 880M, against a 1,000 ms hook
+budget. Upstream validated the llama.cpp port on CUDA and CPU only, so its Vulkan answers are
+unverified. It needs llama.cpp `b13209` or newer
 ([PR #33620](https://github.com/ggml-org/llama.cpp/pull/33620)); the gateway refuses to start an
 older `llama-server` for it ([engines.md](engines.md#1-engines)). Its licence is OpenMDW 1.1 on
-NVIDIA's model card, while the ggml-org GGUF card tags apache-2.0. It is `recommended: false` and
-not recommended for any decision kind until `mise run eval` passes the gate. Select it by hand with
-`local-decider engine use llama-vulkan nemotron-decision-8b-q4_k_m --policy permission`.
+NVIDIA's model card, while the ggml-org GGUF card tags apache-2.0. It is `recommended: false` and,
+like every model that has not passed the gate, not recommended for any decision kind.
 
 **Discovered OpenAI-compatible and LM Studio models.** `openai-compatible` and `lmstudio` score one
 option token from the server's logprobs, so the numbers are a general-purpose model's next-token

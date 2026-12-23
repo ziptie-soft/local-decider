@@ -112,6 +112,12 @@ export interface ServerSpec {
     readonly missing?: string;
     readonly missingKind?: 'missing-executable' | 'outdated-engine' | 'device-unavailable';
   };
+  /**
+   * Awaited before every launch, restarts included, and before `binary()`: refreshes what the
+   * synchronous checks read, such as the installed version. Not called for an attached server
+   * (`url`); a throw is ignored, so the launch fails open.
+   */
+  prepare?(): Promise<void>;
   /** argv after the binary. Every element comes from validated config, never from a request. */
   args(port: number): string[];
   readonly env?: Readonly<Record<string, string>>;
@@ -374,7 +380,7 @@ export class SupervisedEngine implements Engine {
     void this.#terminate(stale);
     this.#state = 'starting';
     try {
-      if (this.#spec.url === undefined && !(await this.#spawn(gen))) {
+      if (this.#spec.url === undefined && !(await this.#launch(gen))) {
         return;
       }
       await this.#waitHealthy(gen);
@@ -383,6 +389,16 @@ export class SupervisedEngine implements Engine {
         this.#fail(`engine failed to start: ${errorMessage(error)}`);
       }
     }
+  }
+
+  /** `prepare`, then the spawn unless a stop, failure or newer attempt superseded it meanwhile. */
+  async #launch(gen: number): Promise<boolean> {
+    try {
+      await this.#spec.prepare?.();
+    } catch {
+      // The checks fall back to what they knew; `binary()` still decides.
+    }
+    return gen === this.#gen && this.#spawn(gen);
   }
 
   /** Whether the launch went ahead; false when it failed or was superseded. */

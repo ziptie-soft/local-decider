@@ -69,8 +69,11 @@ or newer, compiled with Vulkan.
 
 A GGUF can need a newer build than that floor: the Nemotron 3.5 Decision models need `b13209`
 ([PR #33620](https://github.com/ggml-org/llama.cpp/pull/33620)), set as `minimumBuild` on their
-pinned entry in `engines/llama/models.ts`. Before it launches `llama-server`, the gateway reads
-`llama-server --version`; a build below the configured model's minimum fails the start with
+pinned entry in `engines/llama/models.ts`. Before every launch of `llama-server`, automatic
+restarts included, the gateway reads `llama-server --version` with the engine's filtered
+environment (no gateway token or `tokenEnv` secrets). The answer is cached per binary until its
+size, mtime, ctime, inode or device changes, so a replaced binary is read again on the next
+launch. A build below the configured model's minimum fails the start with
 `outdated-engine` (`llama-server b12359 is too old for nemotron-decision-8b-q4_k_m: it needs
 llama.cpp ≥ b13209`), which `/health` and `local-decider doctor` show with the upgrade hint. A
 version it cannot parse does not block the start. An attached server (`engines.llama-vulkan.url`)
