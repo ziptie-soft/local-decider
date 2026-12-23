@@ -46,7 +46,7 @@ export const SELECT_SETTINGS: readonly SelectSetting[] = [
     key: 'askAction',
     label: 'When unsure',
     options: [
-      { value: 'pass', label: 'Pass to Claude Code' },
+      { value: 'pass', label: 'Pass to the agent' },
       { value: 'deny', label: 'Refuse' },
     ],
   },
