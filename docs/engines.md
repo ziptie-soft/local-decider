@@ -67,6 +67,15 @@ first shipped in `b11361` ([release notes](https://github.com/ggml-org/llama.cpp
 [PR #29818](https://github.com/ggml-org/llama.cpp/pull/29818)). This engine requires `b11572`
 or newer, compiled with Vulkan.
 
+A GGUF can need a newer build than that floor: the Nemotron 3.5 Decision models need `b13209`
+([PR #33620](https://github.com/ggml-org/llama.cpp/pull/33620)), set as `minimumBuild` on their
+pinned entry in `engines/llama/models.ts`. Before it launches `llama-server`, the gateway reads
+`llama-server --version`; a build below the configured model's minimum fails the start with
+`outdated-engine` (`llama-server b12359 is too old for nemotron-decision-8b-q4_k_m: it needs
+llama.cpp ≥ b13209`), which `/health` and `local-decider doctor` show with the upgrade hint. A
+version it cannot parse does not block the start. An attached server (`engines.llama-vulkan.url`)
+is not checked; when it lacks `/v1/systemone`, the decision error names the model's minimum build.
+
 The gateway starts `llama-server` with `--cors-origins localhost`. From `b12359`
 ([llama.cpp 1.0.0](https://github.com/ggml-org/llama.cpp/releases/tag/v1.0.0)) that rejects
 cross-origin browser requests with 403; older builds only withhold the CORS headers, so the request
@@ -331,7 +340,7 @@ the older `detail` string:
 | `engineError.kind` | Meaning | Usual fix (`hint`, `command`) |
 |---|---|---|
 | `unknown-option` | The engine rejected a flag. `flagSource` says whether `engine.extraArgs` (`config`) or the gateway passed it | Remove the flag from `engine.extraArgs`, or `local-decider engine install` |
-| `outdated-engine` | The managed venv is older than the version this gateway pins and rejected a gateway flag | `local-decider engine install` |
+| `outdated-engine` | The managed venv is older than the version this gateway pins and rejected a gateway flag, or `llama-server` is older than the configured GGUF needs | `local-decider engine install`; for llama.cpp, a newer release |
 | `missing-executable`, `missing-module` | No engine binary, or the venv cannot import a package | `local-decider engine install` |
 | `device-unavailable` | The device does not exist here (CUDA on macOS, MPS or MLX off macOS) or the installed torch cannot use it | `local-decider engine use strands-decider <model> --device mps` (macOS) or `--device cpu`; on Linux also `engine install --flavor cuda` (or `rocm`) |
 | `model-not-found` | The weights are not downloaded or the model id is wrong | `local-decider engine install --model <model>` |

@@ -8,16 +8,33 @@ export interface PinnedFile {
   readonly sha256: string;
   readonly bytes: number;
   readonly file: string;
+  /** Oldest llama.cpp build (`bNNNNN`) that runs this GGUF; unset = `LLAMA_MINIMUM_BUILD`. */
+  readonly minimumBuild?: string;
 }
+
+/** Oldest llama.cpp build with `/v1/systemone` and d3 support (PR #30383). */
+const LLAMA_MINIMUM_BUILD = 'b11572';
 
 const HF = 'https://huggingface.co/ggml-org';
 
-const pin = (repo: string, rev: string, file: string, bytes: number, hex: string): PinnedFile => ({
+const pin = (
+  repo: string,
+  rev: string,
+  file: string,
+  bytes: number,
+  hex: string,
+  minimumBuild?: string,
+): PinnedFile => ({
   url: `${HF}/${repo}/resolve/${rev}/${file}`,
   sha256: `sha256:${hex}`,
   bytes,
   file,
+  ...(minimumBuild === undefined ? {} : { minimumBuild }),
 });
+
+/** Nemotron 3.5 Decision support landed in llama.cpp PR #33620; first release tag `b13209`. */
+const NEMOTRON_BUILD = 'b13209';
+const NEMOTRON_REV = 'be8a762f2ec4572a4e1498fd080c122e4cdbda04';
 
 export const GGUF: Readonly<Record<string, PinnedFile>> = {
   'd3-mini-q4_k_m': pin(
@@ -61,6 +78,22 @@ export const GGUF: Readonly<Record<string, PinnedFile>> = {
     'vllm-d3-flash-Q4_K_M.gguf',
     6603024896,
     'b8753da41b5170a884528940e4403d1a6bdef78de674f11b22358aeceea7750f',
+  ),
+  'nemotron-decision-8b-q4_k_m': pin(
+    'NVIDIA-Nemotron-3.5-Decision-8B-GGUF',
+    NEMOTRON_REV,
+    'NVIDIA-Nemotron-3.5-Decision-8B-Q4_K_M.gguf',
+    5765711136,
+    '70d8ea741be0d1a896dac4b4dc57c750ac62a994dc919e5c47e6c72e8c0a0768',
+    NEMOTRON_BUILD,
+  ),
+  'nemotron-decision-8b-q8_0': pin(
+    'NVIDIA-Nemotron-3.5-Decision-8B-GGUF',
+    NEMOTRON_REV,
+    'NVIDIA-Nemotron-3.5-Decision-8B-Q8_0.gguf',
+    9028879648,
+    '610d8cde5ddcd3f9440e69b332f6312fc96ae50e1d1b03da2874979a6b8b99d2',
+    NEMOTRON_BUILD,
   ),
 };
 
@@ -141,11 +174,45 @@ export const LLAMA_MODELS: readonly ModelDescriptor<'llama-vulkan'>[] = [
     baseModel: 'jaredpalmer/kev-0.8b',
     quant: 'Q8_0',
   },
+  {
+    id: 'nemotron-decision-8b-q4_k_m',
+    engine: 'llama-vulkan',
+    label: 'Nemotron 3.5 Decision 8B Q4_K_M',
+    downloadGb: 5.8,
+    // file 5.77 GB + f16 KV cache at ctx 4096 (34 layers × 8 KV heads × 128 dims, 0.57 GB) + ~1 GB
+    // compute buffer at -ub 4096; estimated from config.json, not measured
+    memoryGb: 7.5,
+    latencyHint: null,
+    recommended: false,
+    source: 'https://huggingface.co/ggml-org/NVIDIA-Nemotron-3.5-Decision-8B-GGUF',
+    // Verified from ggml-org/NVIDIA-Nemotron-3.5-Decision-8B-GGUF cardData.base_model, 2026-12-23.
+    baseModel: 'nvidia/NVIDIA-Nemotron-3.5-Decision-8B-BF16',
+    quant: 'Q4_K_M',
+  },
+  {
+    id: 'nemotron-decision-8b-q8_0',
+    engine: 'llama-vulkan',
+    label: 'Nemotron 3.5 Decision 8B Q8_0',
+    downloadGb: 9.0,
+    // file 9.03 GB + the same 0.57 GB KV cache and ~1 GB compute buffer; estimated, not measured
+    memoryGb: 10.5,
+    latencyHint: null,
+    recommended: false,
+    source: 'https://huggingface.co/ggml-org/NVIDIA-Nemotron-3.5-Decision-8B-GGUF',
+    // Verified from ggml-org/NVIDIA-Nemotron-3.5-Decision-8B-GGUF cardData.base_model, 2026-12-23.
+    baseModel: 'nvidia/NVIDIA-Nemotron-3.5-Decision-8B-BF16',
+    quant: 'Q8_0',
+  },
 ];
 
 export const LLAMA_MODEL_IDS = LLAMA_MODELS.map((model) => model.id) as [string, ...string[]];
 
 export const ggufDir = (paths: Paths): string => join(paths.models, 'gguf');
+
+/** The oldest llama.cpp build that runs `id`. */
+export function llamaMinimumBuild(id: string): string {
+  return GGUF[id]?.minimumBuild ?? LLAMA_MINIMUM_BUILD;
+}
 
 export function ggufPath(paths: Paths, id: string): string | undefined {
   const pinned = GGUF[id];

@@ -104,12 +104,13 @@ export interface ServerSpec {
   readonly healthPath: string;
   /**
    * Executable, or undefined with `missing` explaining why. `missingKind` says whether the
-   * executable is absent (the default) or the configured device rules the launch out.
+   * executable is absent (the default), too old for the model, or the configured device rules
+   * the launch out.
    */
   binary(): {
     readonly path?: string;
     readonly missing?: string;
-    readonly missingKind?: 'missing-executable' | 'device-unavailable';
+    readonly missingKind?: 'missing-executable' | 'outdated-engine' | 'device-unavailable';
   };
   /** argv after the binary. Every element comes from validated config, never from a request. */
   args(port: number): string[];

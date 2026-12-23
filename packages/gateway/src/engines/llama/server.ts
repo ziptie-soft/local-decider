@@ -5,14 +5,15 @@ import { isAbsolute } from 'node:path';
 import type { Paths } from '../../paths.ts';
 import { processTitle } from '../../process-title.ts';
 import type { Toolchain } from '../../toolchain.ts';
+import type { FailureContext } from '../failure.ts';
 import { SupervisedEngine, type ServerSpec } from '../supervised.ts';
 import { EngineError } from '../types.ts';
 import type { LlamaVulkanEngineConfig } from './index.ts';
-import { GGUF, ggufPath } from './models.ts';
+import { GGUF, ggufPath, llamaMinimumBuild } from './models.ts';
 import { recordMatches } from './verified.ts';
+import { cachedLlamaServerVersion, llamaBuildNumber, llamaServerVersion } from './version.ts';
 
 export const LLAMA_INSTALL_URL = 'https://github.com/ggml-org/llama.cpp/releases';
-const LLAMA_MINIMUM_BUILD = 'b11572';
 
 export function effectiveLlamaBinary(
   config: { readonly binary?: string | undefined },
@@ -88,6 +89,39 @@ function binaryMissing(
   return undefined;
 }
 
+/**
+ * Why `version` cannot run `model`: its build is older than the model's minimum. A `stamp:` or
+ * unknown version is not blocked.
+ */
+export function llamaBuildTooOld(model: string, version: string | null): string | undefined {
+  const found = llamaBuildNumber(version);
+  const minimum = llamaMinimumBuild(model);
+  const required = llamaBuildNumber(minimum);
+  if (found === undefined || required === undefined || found >= required) return undefined;
+  return `llama-server ${String(version)} is too old for ${model}: it needs llama.cpp ≥ ${minimum}`;
+}
+
+function llamaFailureContext(model: string): FailureContext {
+  return {
+    engine: 'llama-vulkan',
+    userArgs: [],
+    upgradeHint: `install llama.cpp ${llamaMinimumBuild(model)} or newer, compiled with Vulkan (${LLAMA_INSTALL_URL})`,
+  };
+}
+
+function launchBinary(
+  config: LlamaVulkanEngineConfig,
+  modelPath: string,
+  binary: string | undefined,
+): ReturnType<ServerSpec['binary']> {
+  const missing = binaryMissing(config, modelPath, binary);
+  if (missing !== undefined) return { missing };
+  if (binary === undefined) return { missing: 'llama-server is not available' };
+  const tooOld = llamaBuildTooOld(config.model, cachedLlamaServerVersion(binary));
+  if (tooOld !== undefined) return { missing: tooOld, missingKind: 'outdated-engine' };
+  return { path: binary, missing: `${binary} not found` };
+}
+
 export function llamaSpec(
   config: LlamaVulkanEngineConfig,
   paths: Paths,
@@ -103,21 +137,27 @@ export function llamaSpec(
     startTimeoutSeconds: config.startTimeoutSeconds,
     healthPath: '/health',
     env: { ...tools?.env },
-    binary: () => {
-      const missing = binaryMissing(config, path, binary);
-      if (missing !== undefined) return { missing };
-      return binary === undefined
-        ? { missing: 'llama-server is not available' }
-        : { path: binary, missing: `${binary} not found` };
-    },
+    binary: () => launchBinary(config, path, binary),
     args: (port) => llamaServerArgs(config, path, port),
     maxLength: () => config.ctxSize,
+    failureContext: () => llamaFailureContext(config.model),
+    // An upgraded llama-server retries a build refusal at once instead of after the cooldown.
+    launchKey: () => cachedLlamaServerVersion(binary) ?? '',
   };
 }
 
 export class LlamaVulkanEngine extends SupervisedEngine {
+  readonly #binary: string | undefined;
+
   constructor(config: LlamaVulkanEngineConfig, paths: Paths, tools?: Toolchain) {
     super(llamaSpec(config, paths, tools), paths);
+    this.#binary = config.url === undefined ? effectiveLlamaBinary(config, tools) : undefined;
+  }
+
+  /** Reads the server version first: the spec's synchronous build check uses the cached one. */
+  override async start(): Promise<void> {
+    await llamaServerVersion(this.#binary);
+    return super.start();
   }
 
   override async decide(
@@ -129,7 +169,7 @@ export class LlamaVulkanEngine extends SupervisedEngine {
     } catch (error) {
       if (error instanceof EngineError && missingSystemOneEndpoint(error)) {
         throw new EngineError(
-          `llama-server too old: needs /v1/systemone and d3 support (llama.cpp ≥ ${LLAMA_MINIMUM_BUILD})`,
+          `llama-server too old: needs /v1/systemone and ${this.model} support (llama.cpp ≥ ${llamaMinimumBuild(this.model)})`,
         );
       }
       throw error;

@@ -20,6 +20,8 @@ const VERIFIED = new Map<string, string>([
   ['llama-vulkan|d3-mini-q8_0', 'vllm-sr/d3-mini'],
   ['llama-vulkan|d3-flash-q4_k_m', 'vllm-sr/d3-flash'],
   ['llama-vulkan|kev-0.8b-q8_0', 'jaredpalmer/kev-0.8b'],
+  ['llama-vulkan|nemotron-decision-8b-q4_k_m', 'nvidia/NVIDIA-Nemotron-3.5-Decision-8B-BF16'],
+  ['llama-vulkan|nemotron-decision-8b-q8_0', 'nvidia/NVIDIA-Nemotron-3.5-Decision-8B-BF16'],
 ]);
 
 describe('model families', () => {
@@ -48,6 +50,10 @@ describe('model families', () => {
   it('resolves family labels and catalogue-only membership', () => {
     assert.equal(familyLabel('vllm-sr/d3-lite'), 'd3 lite');
     assert.equal(familyLabel('jaredpalmer/kev-0.8b'), 'Kev 0.8B');
+    assert.equal(
+      familyLabel('nvidia/NVIDIA-Nemotron-3.5-Decision-8B-BF16'),
+      'Nemotron 3.5 Decision 8B',
+    );
     assert.equal(familyLabel('strands-decider:missing'), 'strands-decider:missing');
     assert.equal(familyOf('unknown', 'fastflowlm'), null);
     assert.equal(isKnownFamily('vllm-sr/d3-mini'), true);

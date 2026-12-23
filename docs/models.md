@@ -11,7 +11,7 @@ costs, what it is good at, and what we recommend. Every number comes from one ma
 AI 9 365 with a Radeon 880M and an XDNA2 NPU, and from the fixture eval; yours will differ.
 [benchmarks.md](benchmarks.md) has the method, and `local-decider bench` measures your own machine.
 
-Last checked: 2026-11-27.
+Last checked: 2026-12-23.
 
 ## 1. Models
 
@@ -44,6 +44,8 @@ model nobody measured here reads "unmeasured". The hardware column says where th
 | `d3-lite-q8_0` | `llama-vulkan` | d3 lite | 1.1 GB / 2 GB | Q8_0 | Vulkan GPU; CPU with `gpuLayers: 0` | 141–184 ms (Radeon 880M, 2026-11-12) | yes |
 | `d3-flash-q4_k_m` | `llama-vulkan` | d3 flash | 6.6 GB / 8 GB | Q4_K_M | Vulkan GPU; CPU with `gpuLayers: 0` | unmeasured | yes |
 | `kev-0.8b-q8_0` | `llama-vulkan` | Kev | 0.8 GB / 1.5 GB | Q8_0 | Vulkan GPU; CPU with `gpuLayers: 0` | 156 ms (Radeon 880M, 2026-11-27) | yes |
+| `nemotron-decision-8b-q4_k_m` | `llama-vulkan` | Nemotron 3.5 Decision 8B | 5.8 GB / 7.5 GB | Q4_K_M | Vulkan GPU (unverified); CPU with `gpuLayers: 0` | unmeasured | yes |
+| `nemotron-decision-8b-q8_0` | `llama-vulkan` | Nemotron 3.5 Decision 8B | 9.0 GB / 10.5 GB | Q8_0 | Vulkan GPU (unverified); CPU with `gpuLayers: 0` | unmeasured | yes |
 | `qwen3-4b-instruct-2507` | `lmstudio` | LM Studio | not reported | GGUF Q4_K_M | wherever LM Studio runs | unmeasured | **no** |
 
 Notes:
@@ -53,6 +55,8 @@ Notes:
 - The memory of `kev-0.8b-q8_0` is the 0.81 GB file plus the KV cache at a 4,096-token context.
   The 312 MB the `llama-server` process showed on Vulkan undercounts it, because the weights sit in
   GPU-mapped memory.
+- The Nemotron memory is the file plus a 0.57 GB f16 KV cache at a 4,096-token context and about
+  1 GB of compute buffer, estimated from the model's `config.json`, not measured.
 - A model that does not fit in 80% of the machine's memory is listed but cannot be selected
   ([engines.md](engines.md#4-adding-a-model)).
 - "Calibrated" means the probabilities were checked against the policy thresholds. The d3 and
@@ -93,6 +97,21 @@ the per-class numbers). It is fast: 156 ms p50 at 256 tokens and 435 ms at 1,024
 against 135 ms (a separate run) and 352 ms for `d3-lite-q8_0`. It has not been measured on `command-risk-binary`.
 Select it by hand with `local-decider engine use llama-vulkan kev-0.8b-q8_0`.
 
+**Nemotron.** `nemotron-decision-8b-q4_k_m` and `-q8_0` are NVIDIA Nemotron 3.5 Decision 8B
+(`ggml-org/NVIDIA-Nemotron-3.5-Decision-8B-GGUF`, from `nvidia/NVIDIA-Nemotron-3.5-Decision-8B-BF16`)
+on the llama.cpp engine. It is a native `/v1/systemone` decision model that answers `choice`,
+`noul` and `score`, the three kinds our policies ask. Its Q4_K_M file is 1.6 times
+`d3-mini-q4_k_m`'s (817 ms here), so on an iGPU like the Radeon 880M it is likely beyond the
+1,000 ms hook budget: use it as one decision's own model (section 6) for the Paseo permission
+(9.5 s) and turn-outcome (59.5 s) budgets rather than as the default model. Upstream validated the
+llama.cpp port on CUDA and CPU only, so Vulkan answers are unverified: compare them with
+`gpuLayers: 0` before trusting them. It needs llama.cpp `b13209` or newer
+([PR #33620](https://github.com/ggml-org/llama.cpp/pull/33620)); the gateway refuses to start an
+older `llama-server` for it ([engines.md](engines.md#1-engines)). Its licence is OpenMDW 1.1 on
+NVIDIA's model card, while the ggml-org GGUF card tags apache-2.0. It is `recommended: false` and
+not recommended for any decision kind until `mise run eval` passes the gate. Select it by hand with
+`local-decider engine use llama-vulkan nemotron-decision-8b-q4_k_m --policy permission`.
+
 **Discovered OpenAI-compatible and LM Studio models.** `openai-compatible` and `lmstudio` score one
 option token from the server's logprobs, so the numbers are a general-purpose model's next-token
 distribution, not a tuned decision head. They are uncalibrated: start in `shadow` mode, read
@@ -114,6 +133,7 @@ recordings the CI gate replays; for Kev it is `mise run eval` against a live gat
 | Other Strands checkpoints | unmeasured | unmeasured | unmeasured | unmeasured | unmeasured |
 | d3 (FastFlowLM and llama.cpp) | unmeasured | unmeasured | unmeasured | unmeasured | unmeasured |
 | Kev 0.8B | below the gate (benchmarks.md) | below the gate (benchmarks.md) | below the gate (benchmarks.md) | below the gate (benchmarks.md) | unmeasured |
+| Nemotron 3.5 Decision 8B | unmeasured | unmeasured | unmeasured | unmeasured | unmeasured |
 | Discovered OpenAI-compatible and LM Studio models | unmeasured | unmeasured | unmeasured | unmeasured | unmeasured |
 
 The reference also passes the gate on the two routing variants, `routing-budget` and
@@ -187,6 +207,9 @@ size a policy builds.
 - **pi-automode-classifier users.** The pi extension registers a classifier provider named
   `local-decider` that serves whatever model the gateway runs ([pi plugin](../packages/pi-plugin/README.md)).
   Point the classifier at it, and `command-risk-binary` gives it the single-question shape.
+- **Nemotron 3.5 Decision 8B BF16 on an NVIDIA GPU.** vLLM, SGLang and `transformers serve` serve
+  the BF16 checkpoint with a native `/v1/systemone` endpoint on Ampere or newer Linux GPUs. Point
+  `systemone-remote` at it (`engine.url`); the gateway does not manage that server.
 - **LANCET Nano:** skipped. It is an unpinned downloaded Python process, and its server accepts
   only the `risky` question, so it ignores our criteria.
 - **Laya:** skipped. There is no published GGUF to pin.

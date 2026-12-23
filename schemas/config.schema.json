@@ -160,7 +160,9 @@
                 "d3-lite-q8_0",
                 "d3-mini-q8_0",
                 "d3-flash-q4_k_m",
-                "kev-0.8b-q8_0"
+                "kev-0.8b-q8_0",
+                "nemotron-decision-8b-q4_k_m",
+                "nemotron-decision-8b-q8_0"
               ]
             },
             "binary": {
@@ -496,7 +498,9 @@
                 "d3-lite-q8_0",
                 "d3-mini-q8_0",
                 "d3-flash-q4_k_m",
-                "kev-0.8b-q8_0"
+                "kev-0.8b-q8_0",
+                "nemotron-decision-8b-q4_k_m",
+                "nemotron-decision-8b-q8_0"
               ]
             },
             "binary": {

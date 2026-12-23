@@ -25,15 +25,18 @@ import {
   llamaVulkanEngine,
   forwardedConditions,
 } from '../../src/engines/llama/index.ts';
-import { GGUF, LLAMA_MODELS } from '../../src/engines/llama/models.ts';
+import { GGUF, LLAMA_MODELS, llamaMinimumBuild } from '../../src/engines/llama/models.ts';
 import {
   effectiveLlamaBinary,
+  llamaBuildTooOld,
   llamaServerArgs,
   llamaSpec,
   LlamaVulkanEngine,
 } from '../../src/engines/llama/server.ts';
 import { hasVulkanDevice, llamaModelsPresent } from '../../src/engines/llama/status.ts';
 import { recordMatches, recordPath, writeRecord } from '../../src/engines/llama/verified.ts';
+import { llamaServerVersion } from '../../src/engines/llama/version.ts';
+import type { Paths } from '../../src/paths.ts';
 import { tempPaths } from '../helpers.ts';
 
 describe('llama Vulkan descriptor', () => {
@@ -230,7 +233,7 @@ describe('llama Vulkan descriptor', () => {
       const request = { state: 'test', questions: {} } as SystemOneRequest;
       await assert.rejects(
         engine.decide(request, AbortSignal.timeout(2000)),
-        /llama-server too old: needs \/v1\/systemone and d3 support \(llama\.cpp ≥ b11572\)/,
+        /llama-server too old: needs \/v1\/systemone and d3-mini-q4_k_m support \(llama\.cpp ≥ b11572\)/,
       );
       responseBody = '{"error":"model alias not found"}';
       await assert.rejects(
@@ -238,6 +241,131 @@ describe('llama Vulkan descriptor', () => {
         (error: unknown) =>
           error instanceof Error &&
           error.message === 'engine HTTP 404: {"error":"model alias not found"}',
+      );
+    } finally {
+      await engine.stop();
+      server.closeAllConnections();
+      await new Promise<void>((resolve, reject) =>
+        server.close((error) => (error === undefined ? resolve() : reject(error))),
+      );
+    }
+  });
+});
+
+const NEMOTRON = 'nemotron-decision-8b-q4_k_m';
+const REQUEST: SystemOneRequest = { state: 'test', questions: {} };
+
+/** A fake `llama-server` that prints `version`, and a verified record for `model`. */
+function nemotronSetup(version: string): {
+  paths: Paths;
+  binary: string;
+  config: ReturnType<typeof llamaVulkanSchema.parse>;
+} {
+  const paths = tempPaths();
+  const binary = join(paths.data, 'bin', 'llama-server');
+  mkdirSync(join(binary, '..'), { recursive: true });
+  writeFileSync(binary, `#!/bin/sh\nprintf '%s\\n' '${version}' >&2\n`);
+  chmodSync(binary, 0o755);
+  const model = join(paths.data, 'models', 'gguf', GGUF[NEMOTRON]!.file);
+  mkdirSync(join(model, '..'), { recursive: true });
+  writeFileSync(model, 'model');
+  writeRecord(model, GGUF[NEMOTRON]!.sha256, ['']);
+  return {
+    paths,
+    binary,
+    config: llamaVulkanSchema.parse({ type: 'llama-vulkan', model: NEMOTRON, binary }),
+  };
+}
+
+describe('llama.cpp minimum build per model', () => {
+  it('pins b13209 for Nemotron and the b11572 floor for every other model', () => {
+    for (const model of LLAMA_MODELS) {
+      const expected = model.id.startsWith('nemotron-') ? 'b13209' : 'b11572';
+      assert.equal(llamaMinimumBuild(model.id), expected, model.id);
+    }
+  });
+
+  it('refuses a known build below the model minimum and names both builds', () => {
+    assert.equal(
+      llamaBuildTooOld(NEMOTRON, 'b13208'),
+      `llama-server b13208 is too old for ${NEMOTRON}: it needs llama.cpp ≥ b13209`,
+    );
+    assert.match(llamaBuildTooOld('d3-mini-q4_k_m', 'b11571') ?? '', /needs llama\.cpp ≥ b11572/);
+  });
+
+  it('accepts a build at or above the minimum, and does not block an unknown version', () => {
+    assert.equal(llamaBuildTooOld(NEMOTRON, 'b13209'), undefined);
+    assert.equal(llamaBuildTooOld(NEMOTRON, 'b14000'), undefined);
+    assert.equal(llamaBuildTooOld('d3-mini-q4_k_m', 'b12359'), undefined);
+    assert.equal(llamaBuildTooOld(NEMOTRON, 'stamp:123-456'), undefined);
+    assert.equal(llamaBuildTooOld(NEMOTRON, null), undefined);
+  });
+
+  it('gates the launch on the cached server version', async () => {
+    const old = nemotronSetup('version: 1.0.0 (build 12359, commit abc)');
+    const oldSpec = llamaSpec(old.config, old.paths);
+    assert.deepEqual(oldSpec.binary(), { path: old.binary, missing: `${old.binary} not found` });
+    await llamaServerVersion(old.binary);
+    assert.deepEqual(oldSpec.binary(), {
+      missing: `llama-server b12359 is too old for ${NEMOTRON}: it needs llama.cpp ≥ b13209`,
+      missingKind: 'outdated-engine',
+    });
+    assert.equal(oldSpec.launchKey?.(), 'b12359');
+    const current = nemotronSetup('version: 1.0.0 (build 13209, commit def)');
+    await llamaServerVersion(current.binary);
+    assert.equal(llamaSpec(current.config, current.paths).binary().path, current.binary);
+    const unknown = nemotronSetup('no version here');
+    await llamaServerVersion(unknown.binary);
+    assert.equal(llamaSpec(unknown.config, unknown.paths).binary().path, unknown.binary);
+  });
+
+  it('fails the start of an old server with outdated-engine and the upgrade hint', async () => {
+    const { paths, config } = nemotronSetup('version: 1.0.0 (build 12359, commit abc)');
+    const engine = new LlamaVulkanEngine(config, paths);
+    try {
+      await engine.start();
+      const health = engine.health();
+      assert.equal(health.state, 'failed');
+      assert.equal(health.error?.kind, 'outdated-engine');
+      assert.equal(
+        health.error?.message,
+        `llama-server b12359 is too old for ${NEMOTRON}: it needs llama.cpp ≥ b13209`,
+      );
+      assert.match(
+        health.error?.hint ?? '',
+        /install llama\.cpp b13209 or newer, compiled with Vulkan/,
+      );
+      await assert.rejects(
+        engine.decide(REQUEST, AbortSignal.timeout(2000)),
+        /engine failed \(install llama\.cpp b13209 or newer/,
+      );
+    } finally {
+      await engine.stop();
+    }
+  });
+
+  it('names the model minimum when an attached server lacks /v1/systemone', async () => {
+    const server = createServer((request, response) => {
+      if (request.url === '/health') {
+        response.end('{"status":"ok"}');
+      } else {
+        response.statusCode = 404;
+        response.end('Not Found');
+      }
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const address = server.address() as AddressInfo;
+    const config = llamaVulkanSchema.parse({
+      type: 'llama-vulkan',
+      model: NEMOTRON,
+      url: `http://127.0.0.1:${String(address.port)}`,
+    });
+    const engine = new LlamaVulkanEngine(config, tempPaths());
+    try {
+      await engine.start();
+      await assert.rejects(
+        engine.decide(REQUEST, AbortSignal.timeout(2000)),
+        new RegExp(`needs /v1/systemone and ${NEMOTRON} support \\(llama\\.cpp ≥ b13209\\)`),
       );
     } finally {
       await engine.stop();
