@@ -22,6 +22,7 @@ function context(id = 'agent-1', signal = new AbortController().signal): AgentTo
       metadata: {},
     },
     paseo: {} as never,
+    notifications: {} as never,
     signal,
   };
 }

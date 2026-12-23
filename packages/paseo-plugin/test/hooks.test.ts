@@ -1258,6 +1258,7 @@ const open = (purpose: 'interactive' | 'history'): { request: PluginSessionOpenR
     mcpServers: {},
     background: false,
     metadata: {},
+    capabilities: { tools: true, disabledTools: [], appendSystemPrompt: true, mcpServers: true },
   },
 });
 
