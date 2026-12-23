@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
-import { chmodSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, readFileSync, renameSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
 
+import { setSecretEnvNames } from '../src/engines/child-env.ts';
 import {
   cachedLlamaServerVersion,
   llamaBuildNumber,
@@ -37,7 +38,7 @@ describe('llama-server version stamp', () => {
   it('falls back to a binary size and mtime stamp and returns null without a binary', async () => {
     const file = join(tempPaths().data, 'llama-server');
     executable(file, 'no version available');
-    const stat = await import('node:fs').then(({ statSync }) => statSync(file));
+    const stat = statSync(file);
     assert.equal(
       await llamaServerVersion(file),
       `stamp:${String(stat.size)}-${String(stat.mtimeMs)}`,
@@ -60,5 +61,48 @@ describe('llama-server version stamp', () => {
     assert.equal(llamaBuildNumber('b13209'), 13209);
     assert.equal(llamaBuildNumber('stamp:123-456'), undefined);
     assert.equal(llamaBuildNumber(null), undefined);
+  });
+
+  it('re-reads a binary replaced with the same size and mtime', async () => {
+    const dir = tempPaths().data;
+    const file = join(dir, 'llama-server');
+    executable(file, 'version: 12359');
+    // A whole-second mtime, which utimes can copy exactly.
+    const mtime = new Date('2026-12-01T00:00:00Z');
+    utimesSync(file, mtime, mtime);
+    assert.equal(await llamaServerVersion(file), 'b12359');
+    const upgrade = join(dir, 'llama-server.new');
+    executable(upgrade, 'version: 13209');
+    utimesSync(upgrade, mtime, mtime);
+    renameSync(upgrade, file);
+    assert.equal(statSync(file).mtimeMs, mtime.getTime());
+    assert.equal(cachedLlamaServerVersion(file), null);
+    assert.equal(await llamaServerVersion(file), 'b13209');
+  });
+
+  it('runs the probe with the engine environment, without gateway secrets', async () => {
+    const file = join(tempPaths().data, 'llama-server');
+    writeFileSync(file, `#!/bin/sh\nenv > "$0.env"\nprintf 'version: 13209\\n'\n`);
+    chmodSync(file, 0o700);
+    const saved = { token: process.env['LOCAL_DECIDER_TOKEN'], hf: process.env['HF_TOKEN'] };
+    process.env['LOCAL_DECIDER_TOKEN'] = 'gateway-bearer';
+    process.env['HF_TOKEN'] = 'token-env-secret';
+    setSecretEnvNames(['HF_TOKEN']);
+    try {
+      assert.equal(await llamaServerVersion(file, { LLAMA_ARG_TEST: 'toolchain' }), 'b13209');
+    } finally {
+      setSecretEnvNames([]);
+      for (const [name, value] of [
+        ['LOCAL_DECIDER_TOKEN', saved.token],
+        ['HF_TOKEN', saved.hf],
+      ] as const) {
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
+      }
+    }
+    const env = readFileSync(`${file}.env`, 'utf8');
+    assert.doesNotMatch(env, /gateway-bearer|token-env-secret|LOCAL_DECIDER_TOKEN|HF_TOKEN/);
+    assert.match(env, /^LLAMA_ARG_TEST=toolchain$/m);
+    assert.match(env, /^PATH=/m);
   });
 });

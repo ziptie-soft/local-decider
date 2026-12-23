@@ -117,7 +117,7 @@ function makeSpec(timeoutSeconds: number): ServerSpec {
   };
 }
 
-function harness(timeoutSeconds = 2): Harness {
+function harness(timeoutSeconds = 2, overrides: Partial<ServerSpec> = {}): Harness {
   const children: FakeChild[] = [];
   const delays: number[] = [];
   const waiting: Waiter[] = [];
@@ -171,7 +171,8 @@ function harness(timeoutSeconds = 2): Harness {
       });
     },
   };
-  const engine = new SupervisedEngine(makeSpec(timeoutSeconds), tempPaths(), deps);
+  const spec: ServerSpec = { ...makeSpec(timeoutSeconds), ...overrides };
+  const engine = new SupervisedEngine(spec, tempPaths(), deps);
   return {
     engine,
     children,
@@ -245,6 +246,67 @@ describe('SupervisedEngine start failure', () => {
     await g.engine.start();
     assert.equal(g.engine.health().state, 'failed');
     assert.match(g.engine.health().detail ?? '', /no port/);
+  });
+});
+
+describe('SupervisedEngine prepare', () => {
+  it('spawns nothing when the engine is unloaded while prepare is pending', async () => {
+    const probe = Promise.withResolvers<void>();
+    let prepares = 0;
+    const h = harness(2, {
+      prepare: () => {
+        prepares += 1;
+        return probe.promise;
+      },
+    });
+    h.health.ok = true;
+    const managed = new ManagedEngine(h.engine, { lifecycle: 'lazy', idleUnloadMinutes: 0 });
+    const loading = managed.load();
+    await settle();
+    assert.equal(prepares, 1);
+    await managed.unload();
+    probe.resolve();
+    await loading;
+    await settle();
+    assert.equal(h.children.length, 0);
+    assert.equal(h.engine.health().state, 'stopped');
+  });
+
+  it('runs prepare, then the binary check, before an automatic restart', async () => {
+    // What is on disk, and what prepare last read: the check sees only what prepare read.
+    let installed = 'current';
+    let read = '';
+    const h = harness(2, {
+      prepare: () => {
+        read = installed;
+        return Promise.resolve();
+      },
+      binary: () =>
+        read === 'old'
+          ? { missing: 'too old for the model', missingKind: 'outdated-engine' }
+          : { path: process.execPath },
+    });
+    await startHealthy(h);
+    assert.equal(h.children.length, 1);
+    // The running executable is replaced by an older build, then the server crashes.
+    installed = 'old';
+    h.health.ok = false;
+    h.children[0]!.die(1, null);
+    assert.equal(h.engine.health().state, 'starting');
+    await release(h, h.waiting[0]!.ms);
+    assert.equal(h.children.length, 1);
+    const health = h.engine.health();
+    assert.equal(health.state, 'failed');
+    assert.equal(health.error?.kind, 'outdated-engine');
+    assert.equal(health.error?.message, 'too old for the model');
+    await h.engine.stop();
+  });
+
+  it('launches when prepare throws', async () => {
+    const h = harness(2, { prepare: () => Promise.reject(new Error('probe failed')) });
+    await startHealthy(h);
+    assert.equal(h.children.length, 1);
+    await h.engine.stop();
   });
 });
 

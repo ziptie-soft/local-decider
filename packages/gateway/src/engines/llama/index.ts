@@ -104,7 +104,7 @@ export const llamaVulkanEngine = defineEngine({
   calibrated: true,
   models: LLAMA_MODELS,
   runtimeStamp: async (model, ctx) => ({
-    runtime: await llamaServerVersion(ctx.tools?.llamaServer),
+    runtime: await llamaServerVersion(ctx.tools?.llamaServer, ctx.tools?.env),
     model: GGUF[model.id]?.sha256 ?? null,
   }),
   modelsPresent: llamaModelsPresent,

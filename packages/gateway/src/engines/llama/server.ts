@@ -6,7 +6,7 @@ import type { Paths } from '../../paths.ts';
 import { processTitle } from '../../process-title.ts';
 import type { Toolchain } from '../../toolchain.ts';
 import type { FailureContext } from '../failure.ts';
-import { SupervisedEngine, type ServerSpec } from '../supervised.ts';
+import { SupervisedEngine, type ServerSpec, type SupervisorDeps } from '../supervised.ts';
 import { EngineError } from '../types.ts';
 import type { LlamaVulkanEngineConfig } from './index.ts';
 import { GGUF, ggufPath, llamaMinimumBuild } from './models.ts';
@@ -137,6 +137,10 @@ export function llamaSpec(
     startTimeoutSeconds: config.startTimeoutSeconds,
     healthPath: '/health',
     env: { ...tools?.env },
+    // Every launch, restarts included, re-reads the version: the gate sees a replaced binary.
+    prepare: async () => {
+      await llamaServerVersion(binary, tools?.env);
+    },
     binary: () => launchBinary(config, path, binary),
     args: (port) => llamaServerArgs(config, path, port),
     maxLength: () => config.ctxSize,
@@ -147,17 +151,13 @@ export function llamaSpec(
 }
 
 export class LlamaVulkanEngine extends SupervisedEngine {
-  readonly #binary: string | undefined;
-
-  constructor(config: LlamaVulkanEngineConfig, paths: Paths, tools?: Toolchain) {
-    super(llamaSpec(config, paths, tools), paths);
-    this.#binary = config.url === undefined ? effectiveLlamaBinary(config, tools) : undefined;
-  }
-
-  /** Reads the server version first: the spec's synchronous build check uses the cached one. */
-  override async start(): Promise<void> {
-    await llamaServerVersion(this.#binary);
-    return super.start();
+  constructor(
+    config: LlamaVulkanEngineConfig,
+    paths: Paths,
+    tools?: Toolchain,
+    deps?: SupervisorDeps,
+  ) {
+    super(llamaSpec(config, paths, tools), paths, deps);
   }
 
   override async decide(

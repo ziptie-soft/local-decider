@@ -1,50 +1,83 @@
 import { execFile } from 'node:child_process';
 import { realpathSync, statSync } from 'node:fs';
 
+import { engineChildEnv } from '../child-env.ts';
+
 const VERSION_TIMEOUT_MS = 5000;
 const MAX_OUTPUT_BYTES = 64 * 1024;
 
 interface CachedVersion {
-  readonly mtimeMs: number;
+  /** `BinaryStat.identity` of the binary the value was read from. */
+  readonly identity: string;
   readonly value: string;
 }
 
 const versions = new Map<string, CachedVersion>();
 
-function versionOutput(binary: string): Promise<string> {
+function versionOutput(
+  binary: string,
+  extraEnv: Readonly<Record<string, string>> | undefined,
+): Promise<string> {
   return new Promise((resolve, reject) => {
     execFile(
       binary,
       ['--version'],
-      { encoding: 'utf8', maxBuffer: MAX_OUTPUT_BYTES, shell: false, timeout: VERSION_TIMEOUT_MS },
+      {
+        encoding: 'utf8',
+        maxBuffer: MAX_OUTPUT_BYTES,
+        shell: false,
+        timeout: VERSION_TIMEOUT_MS,
+        // The engine launch's environment: no gateway bearer or `tokenEnv` secrets.
+        env: engineChildEnv(process.env, extraEnv),
+      },
       // llama-server prints its version on stderr.
       (error, stdout, stderr) => (error === null ? resolve(`${stdout}\n${stderr}`) : reject(error)),
     );
   });
 }
 
-/** The binary's real path and mtime, or null when it is not a readable file. */
-function binaryStat(
-  binary: string | undefined,
-): { real: string; mtimeMs: number; size: number } | null {
+interface BinaryStat {
+  readonly real: string;
+  readonly size: number;
+  readonly mtimeMs: number;
+  /**
+   * Size, mtime, ctime, inode and device: a replaced binary differs even when its mtime was kept,
+   * because a rename changes the inode and a rewrite the ctime.
+   */
+  readonly identity: string;
+}
+
+/** The binary's real path and file identity, or null when it is not a readable file. */
+function binaryStat(binary: string | undefined): BinaryStat | null {
   if (binary === undefined) return null;
   try {
     const real = realpathSync(binary);
     const stat = statSync(real);
-    return stat.isFile() ? { real, mtimeMs: stat.mtimeMs, size: stat.size } : null;
+    if (!stat.isFile()) return null;
+    const { size, mtimeMs, ctimeMs, ino, dev } = stat;
+    const identity = [size, mtimeMs, ctimeMs, ino, dev].map(String).join(':');
+    return { real, size, mtimeMs, identity };
   } catch {
     return null;
   }
 }
 
-export async function llamaServerVersion(binary: string | undefined): Promise<string | null> {
+/**
+ * `bNNNNN` from `llama-server --version`, else a size and mtime stamp; null without a binary.
+ * Cached per binary until its file identity changes. `extraEnv` is the toolchain's engine
+ * environment, the same the launch adds.
+ */
+export async function llamaServerVersion(
+  binary: string | undefined,
+  extraEnv?: Readonly<Record<string, string>>,
+): Promise<string | null> {
   const stat = binaryStat(binary);
   if (stat === null) return null;
-  const { real, mtimeMs, size } = stat;
+  const { real, size, mtimeMs, identity } = stat;
   const cached = versions.get(real);
-  if (cached?.mtimeMs === mtimeMs) return cached.value;
-  const value = (await parseVersion(real)) ?? `stamp:${String(size)}-${String(mtimeMs)}`;
-  versions.set(real, { mtimeMs, value });
+  if (cached?.identity === identity) return cached.value;
+  const value = (await parseVersion(real, extraEnv)) ?? `stamp:${String(size)}-${String(mtimeMs)}`;
+  versions.set(real, { identity, value });
   return value;
 }
 
@@ -56,7 +89,7 @@ export function cachedLlamaServerVersion(binary: string | undefined): string | n
   const stat = binaryStat(binary);
   if (stat === null) return null;
   const cached = versions.get(stat.real);
-  return cached?.mtimeMs === stat.mtimeMs ? cached.value : null;
+  return cached?.identity === stat.identity ? cached.value : null;
 }
 
 /** The build number of a `bNNNNN` version; undefined for a `stamp:` or unknown one. */
@@ -65,9 +98,12 @@ export function llamaBuildNumber(version: string | null): number | undefined {
   return match?.[1] === undefined ? undefined : Number(match[1]);
 }
 
-async function parseVersion(binary: string): Promise<string | null> {
+async function parseVersion(
+  binary: string,
+  extraEnv: Readonly<Record<string, string>> | undefined,
+): Promise<string | null> {
   try {
-    const output = await versionOutput(binary);
+    const output = await versionOutput(binary, extraEnv);
     // Current builds print `version: 1.0.0-dev (build 12359, commit …)`; older ones `version: 12318`.
     const match = /\bbuild\s+(\d+)/.exec(output) ?? /version:\s*(\d+)\s*(?:\(|$)/m.exec(output);
     return match?.[1] === undefined ? null : `b${match[1]}`;
