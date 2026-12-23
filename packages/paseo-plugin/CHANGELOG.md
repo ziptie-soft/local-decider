@@ -1,5 +1,14 @@
 # Changelog
 
+## [3.8.1](https://github.com/ziptie-soft/local-decider/compare/paseo-plugin-v3.8.0...paseo-plugin-v3.8.1) (2026-12-23)
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * devDependencies
+    * @ziptie-soft/local-decider bumped to 3.10.0
+
 ## [3.8.0](https://github.com/ziptie-soft/local-decider/compare/paseo-plugin-v3.7.0...paseo-plugin-v3.8.0) (2026-12-22)
 
 

@@ -1,5 +1,20 @@
 # Changelog
 
+## [3.10.0](https://github.com/ziptie-soft/local-decider/compare/local-decider-v3.9.0...local-decider-v3.10.0) (2026-12-23)
+
+
+### Features
+
+* **gateway:** add Nemotron 3.5 Decision 8B GGUFs to the llama.cpp catalogue ([5bd1ed4](https://github.com/ziptie-soft/local-decider/commit/5bd1ed4f8989a64e3f51acaa649a210a8c1981cf))
+
+
+### Bug Fixes
+
+* **gateway:** end engine and launchd restart loops, cuda on macOS and uv mirror re-resolves ([81d75dc](https://github.com/ziptie-soft/local-decider/commit/81d75dc2f6b9113e78ae7fd299e72d676ce557cf))
+* **gateway:** gate every llama-server launch on a filtered, identity-keyed version probe ([f2b67af](https://github.com/ziptie-soft/local-decider/commit/f2b67af2068b80f0660a19a4120a5266cfaa2179))
+* **gateway:** kill and time out a llama-server version probe that ignores SIGTERM ([ee29f95](https://github.com/ziptie-soft/local-decider/commit/ee29f957a8b852a0b60ca6e61ba7fecc06e7c9a3))
+* **gateway:** read bin shims through one descriptor to avoid a stat race ([d25a31c](https://github.com/ziptie-soft/local-decider/commit/d25a31c27944c2cee70deb089079f2a117fcdf7e))
+
 ## [3.9.0](https://github.com/ziptie-soft/local-decider/compare/local-decider-v3.8.0...local-decider-v3.9.0) (2026-12-22)
 
 
