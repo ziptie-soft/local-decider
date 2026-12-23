@@ -96,6 +96,14 @@ export function isDeterministic(kind: EngineFailureKind): boolean {
   return DETERMINISTIC.has(kind);
 }
 
+/**
+ * Kinds classified from a usage error (click's exit 2, `No such option`): the argv itself is
+ * wrong, so the supervisor stops at the first one and waits for the config or install to change.
+ */
+export function isUsageFailure(kind: EngineFailureKind): boolean {
+  return kind === 'unknown-option' || kind === 'outdated-engine';
+}
+
 const TAIL_LINES = 20;
 const TAIL_CHARS = 2000;
 

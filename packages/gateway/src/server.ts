@@ -1103,7 +1103,13 @@ function validReportToken(req: IncomingMessage, token: string | undefined): bool
   );
 }
 
-function sendError(res: ServerResponse, error: unknown, report?: (line: string) => void): void {
+function sendError(
+  req: IncomingMessage,
+  res: ServerResponse,
+  error: unknown,
+  options: Pick<ServerOptions, 'report' | 'decisionTimeoutMs'>,
+): void {
+  const report = options.report;
   if (res.headersSent) {
     res.destroy();
     return;
@@ -1124,15 +1130,56 @@ function sendError(res: ServerResponse, error: unknown, report?: (line: string) 
   } else if (error instanceof StatsTimeoutError) {
     send(res, 503, { error: error.message });
   } else if (error instanceof StatsFailedError) {
-    if (error.detail !== undefined) {
-      report?.(`stats failed: ${error.detail}`);
-    }
+    reportOnce(report, error.detail === undefined ? undefined : `stats failed: ${error.detail}`);
     send(res, 500, { error: error.message });
+  } else if (isAbort(error)) {
+    report?.(`request aborted: ${abortCause(error, res, options)} (${requestLabel(req)})`);
+    send(res, 502, { error: 'engine error' });
   } else {
     // The detail may echo engine output that contains request state: log it redacted, never send it.
     report?.(`engine error: ${loggableDetail(error)}`);
     send(res, 502, { error: 'engine error' });
   }
+}
+
+const reported = new WeakMap<(line: string) => void, Set<string>>();
+
+/** Log a line once per reporter; a repeat (each `/v1/stats` poll) would only bury the first. */
+function reportOnce(report: ((line: string) => void) | undefined, line: string | undefined): void {
+  if (report === undefined || line === undefined) return;
+  const seen = reported.get(report) ?? new Set<string>();
+  reported.set(report, seen);
+  if (seen.has(line)) return;
+  seen.add(line);
+  report(`${line} (logged once; later identical failures are not repeated)`);
+}
+
+function isAbort(error: unknown): error is Error {
+  return error instanceof Error && (error.name === 'AbortError' || error.name === 'TimeoutError');
+}
+
+/**
+ * What aborted a request: the decision deadline (a `TimeoutError`), the client hanging up (its
+ * response closed first), or the gateway itself (an engine restart, switch or shutdown).
+ */
+function abortCause(
+  error: Error,
+  res: ServerResponse,
+  options: Pick<ServerOptions, 'decisionTimeoutMs'>,
+): string {
+  if (error.name === 'TimeoutError') {
+    const ms = options.decisionTimeoutMs ?? DEFAULT_DECISION_TIMEOUT_MS;
+    return `decision timeout (decisionTimeoutMs ${String(ms)})`;
+  }
+  if (res.destroyed) return 'the client disconnected before the answer';
+  return `aborted by the gateway (engine restart, switch or shutdown): ${loggableDetail(error)}`;
+}
+
+/** Method, path (it names the policy) and the client's self-reported id, for the log. */
+function requestLabel(req: IncomingMessage): string {
+  const client = req.headers['x-local-decider-client'];
+  const id = typeof client === 'string' ? `, client ${client.slice(0, 64)}` : '';
+  return `${req.method ?? 'GET'} ${pathOf(req.url) ?? '?'}${id}`;
 }
 
 const MAX_LOGGED_ERROR_CHARS = 500;
@@ -1186,7 +1233,7 @@ function dispatch(req: IncomingMessage, res: ServerResponse, options: ServerOpti
     send(res, 404, { error: 'not found' });
     return;
   }
-  handler(req, res, options).catch((error: unknown) => sendError(res, error, options.report));
+  handler(req, res, options).catch((error: unknown) => sendError(req, res, error, options));
 }
 
 /** A synchronous throw must not escape the listener: log it redacted, answer 500 generically. */

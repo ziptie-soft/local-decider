@@ -12,11 +12,12 @@ import {
   deviceOsProblem,
   knowsFlag,
   strandsFailureContext,
+  supportedExtraArgs,
   strandsWarnings,
   type StrandsInstall,
 } from './diagnose.ts';
 import { hfCacheDir, pinnedCheckpoint } from './hf-cache.ts';
-import { resolveStrandsDevice, type DeviceResolution } from './mlx.ts';
+import { resolveStrandsDevice, venvHasMlx, type DeviceResolution } from './mlx.ts';
 import { isTransformersModel } from './models.ts';
 import {
   pinnedStrandsVersion,
@@ -78,7 +79,8 @@ export function serveArgs(
   if (batchTune && skipBatchTune(config, device)) {
     args.push('--no-batch-tune');
   }
-  args.push(...config.extraArgs);
+  // A flag the managed version predates would make it exit on a usage error at every start.
+  args.push(...supportedExtraArgs(version, config.extraArgs));
   return args;
 }
 
@@ -120,6 +122,7 @@ export function strandsSpec(
       version: packages?.strands ?? null,
       pinned: managed ? pinnedStrandsVersion() : null,
       torch: packages?.torch ?? null,
+      mlx: managed && venvHasMlx(join(paths.venvs, STRANDS_VENV)),
     };
   };
   const gatewayArgs = (current: StrandsInstall): string[] =>

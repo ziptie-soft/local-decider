@@ -38,6 +38,7 @@ import {
   type PolicySelection,
   type PresetTarget,
 } from './config.ts';
+import { DARWIN_CUDA_MESSAGE } from './darwin-device.ts';
 import { UnknownPolicyError, type Decider } from './decider.ts';
 import { DownloadError, Downloads, type Download } from './downloads.ts';
 import {
@@ -2346,6 +2347,9 @@ export class EngineControl implements BenchmarkHost {
   }
 
   async #checkSelectable(next: EngineSelection): Promise<void> {
+    if (next.device === 'cuda' && this.#host.platform === 'darwin') {
+      throw new EngineSwitchError(409, DARWIN_CUDA_MESSAGE);
+    }
     if (isOpenAILike(next.engine)) {
       await this.#discover(next.engine);
     }

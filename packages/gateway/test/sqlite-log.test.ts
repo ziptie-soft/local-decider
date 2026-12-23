@@ -761,7 +761,7 @@ describe('SqliteLog', () => {
       const file = fixture();
       assert.throws(
         () => SqliteLog.open(file, { readOnly: true }),
-        /start the gateway once to migrate/,
+        /older local-decider gateway wrote it; run `local-decider gateway restart`/,
       );
     });
 

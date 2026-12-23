@@ -239,6 +239,19 @@ function supportedTarget(
   return engine;
 }
 
+/** Rejects an unknown `--flavor`, and the GPU flavors macOS cannot run. */
+function checkFlavor(flavor: string | undefined, host: HostInfo): void {
+  if (flavor !== undefined && !FLAVORS.includes(flavor as InstallFlavor)) {
+    throw new EngineInstallUsageError(`invalid strands-decider flavor "${flavor}"`);
+  }
+  if (host.platform === 'darwin' && (flavor === 'cuda' || flavor === 'rocm')) {
+    // It would also rewrite the configured device to `cuda`, which macOS can never serve.
+    throw new EngineInstallUsageError(
+      `--flavor ${flavor} cannot run on macOS (no CUDA or ROCm); use --flavor ${host.arch === 'arm64' ? 'mlx' : 'cpu'}`,
+    );
+  }
+}
+
 function strandsPlan(
   values: InstallArgs,
   host: HostInfo,
@@ -246,9 +259,7 @@ function strandsPlan(
   auto?: AutoTarget,
   hardware?: FlavorChoice,
 ): InstallPlan {
-  if (values.flavor !== undefined && !FLAVORS.includes(values.flavor as InstallFlavor)) {
-    throw new EngineInstallUsageError(`invalid strands-decider flavor "${values.flavor}"`);
-  }
+  checkFlavor(values.flavor, host);
   // `--flavor` is authoritative; otherwise the ranked pick, then the hardware probe, then the host default.
   const flavor =
     (values.flavor as InstallFlavor | undefined) ??

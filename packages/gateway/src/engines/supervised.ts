@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { setTimeout as timerSleep } from 'node:timers/promises';
 
 import type { EngineCounters } from '../counters.ts';
+import { logStamp } from '../log-time.ts';
 import type { Paths } from '../paths.ts';
 import { titleApplies } from '../process-title.ts';
 import { engineChildEnv } from './child-env.ts';
@@ -13,6 +14,7 @@ import { killChild, trackChild } from './child-reaper.ts';
 import {
   classifyExit,
   isDeterministic,
+  isUsageFailure,
   launchFailure,
   plainContext,
   redactTail,
@@ -40,13 +42,24 @@ const RESTART_MAX_MS = 60_000;
 const STOP_GRACE_MS = 10_000;
 /** A failed engine is not relaunched by a decision sooner than this after it failed. */
 const FAILED_RETRY_COOLDOWN_MS = 60_000;
-/** The same for a deterministic failure, unless `launchKey` says the install changed since. */
+/**
+ * The same for a deterministic failure, unless `launchKey` says the install changed since; it
+ * doubles with every relaunch that fails the same way again, up to the cap.
+ */
 const DETERMINISTIC_RETRY_COOLDOWN_MS = 10 * 60_000;
+const DETERMINISTIC_RETRY_MAX_MS = 6 * 60 * 60_000;
 const HEALTH_POLL_MS = 500;
 const HEALTH_PROBE_TIMEOUT_MS = 3000;
 /** Consecutive decision timeouts before `/health` is probed for a hang. */
 const HANG_TIMEOUTS = 3;
 const HANG_PROBE_TIMEOUT_MS = 3000;
+
+/** Where engine lifecycle lines go besides the engine log; the gateway sets its own log. */
+let lifecycleLog: ((line: string) => void) | undefined;
+
+export function setEngineLifecycleLog(log: ((line: string) => void) | undefined): void {
+  lifecycleLog = log;
+}
 
 async function freePort(): Promise<number> {
   return new Promise((resolve, reject) => {
@@ -167,7 +180,13 @@ export class SupervisedEngine implements Engine {
   #sameFailures = 0;
   /** `spec.launchKey()` when a deterministic failure ended the restarts. */
   #failedKey: string | undefined;
+  /** A usage error ended the restarts: no timed relaunch until `launchKey` changes. */
+  #failedUntilChanged = false;
+  /** Consecutive launches that ended in a deterministic failure; a ready engine resets it. */
+  #deterministicFailures = 0;
   #warnings: readonly EngineWarning[] = [];
+  /** The current launch's engine log stream, for lifecycle lines. */
+  #engineLog: NodeJS.WritableStream | undefined;
   #maxLength: number | undefined;
   #restarts = 0;
   /** When the engine last became ready; a long healthy run resets the restart budget. */
@@ -333,6 +352,7 @@ export class SupervisedEngine implements Engine {
     if (this.#state === 'failed') {
       this.#failedAt = undefined;
       this.#failedKey = undefined;
+      this.#failedUntilChanged = false;
     }
   }
 
@@ -345,7 +365,13 @@ export class SupervisedEngine implements Engine {
       return elapsed < FAILED_RETRY_COOLDOWN_MS;
     }
     // A deterministic failure waits until the install changed (or the long cooldown ran out).
-    return elapsed < DETERMINISTIC_RETRY_COOLDOWN_MS && this.#launchKey() === this.#failedKey;
+    if (this.#launchKey() !== this.#failedKey) return false;
+    if (this.#failedUntilChanged) return true;
+    const cooldown = Math.min(
+      DETERMINISTIC_RETRY_COOLDOWN_MS * 2 ** Math.max(0, this.#deterministicFailures - 1),
+      DETERMINISTIC_RETRY_MAX_MS,
+    );
+    return elapsed < cooldown;
   }
 
   #track(promise: Promise<void>): Promise<void> {
@@ -404,6 +430,13 @@ export class SupervisedEngine implements Engine {
     const logPath = this.#logPath;
     rotateEngineLog(logPath);
     const log = createWriteStream(logPath, { flags: 'a' });
+    this.#engineLog = log;
+    this.#lifecycle(
+      `starting ${binary.path} on port ${String(port)}` +
+        (this.#restarts === 0
+          ? ''
+          : ` (restart ${String(this.#restarts)}/${String(MAX_RESTARTS)})`),
+    );
     let child: ChildProcess;
     try {
       child = this.#deps.spawn(binary.path, this.#spec.args(port), {
@@ -425,8 +458,8 @@ export class SupervisedEngine implements Engine {
       stream?.pipe(createEngineLogFilter()).pipe(log, { end: false });
     }
     child.once('exit', (code, signal) => {
-      log.end();
       this.#onExit(child, gen, code, signal);
+      log.end();
     });
     // ENOENT or EACCES: no 'exit' follows, so fail here instead of crashing on an unhandled event.
     child.once('error', (error) => {
@@ -500,7 +533,13 @@ export class SupervisedEngine implements Engine {
     const exited = `engine exited (${signal ?? `code ${String(code)}`})`;
     const reason = failure.kind === 'crashed' ? exited : `${exited}: ${failure.message}`;
     const deterministic = isDeterministic(failure.kind);
+    if (isUsageFailure(failure.kind)) {
+      this.#lifecycle(`${reason}; not restarting: the same argv fails the same way`);
+      this.#fail(`${reason}; not restarting (a usage error): ${failure.hint}`, true, true);
+      return;
+    }
     if (deterministic && this.#sameFailures >= SAME_FAILURE_LIMIT) {
+      this.#lifecycle(`${reason}; stopped after ${String(this.#sameFailures)} identical failures`);
       this.#fail(
         `${reason}; stopped after ${String(this.#sameFailures)} identical failures: ${failure.hint}`,
         true,
@@ -508,6 +547,7 @@ export class SupervisedEngine implements Engine {
       return;
     }
     if (this.#restarts >= MAX_RESTARTS) {
+      this.#lifecycle(`${reason}; giving up after ${String(MAX_RESTARTS)} restarts`);
       this.#fail(`${reason}; giving up after ${String(MAX_RESTARTS)} restarts`, deterministic);
       return;
     }
@@ -515,7 +555,11 @@ export class SupervisedEngine implements Engine {
     this.#totalRestarts += 1;
     this.#state = 'starting';
     this.#detail = `${reason}; restart ${String(this.#restarts)}`;
-    this.#scheduleRestart(Math.min(RESTART_BASE_MS * 2 ** this.#restarts, RESTART_MAX_MS));
+    const delay = Math.min(RESTART_BASE_MS * 2 ** this.#restarts, RESTART_MAX_MS);
+    this.#lifecycle(
+      `${reason}; restart ${String(this.#restarts)}/${String(MAX_RESTARTS)} in ${String(delay)} ms (${String(this.#totalRestarts)} since the gateway started)`,
+    );
+    this.#scheduleRestart(delay);
   }
 
   #scheduleRestart(delayMs: number): void {
@@ -574,6 +618,8 @@ export class SupervisedEngine implements Engine {
     this.#error = undefined;
     this.#sameFailures = 0;
     this.#failedKey = undefined;
+    this.#failedUntilChanged = false;
+    this.#deterministicFailures = 0;
     this.#maxLength = this.#spec.maxLength?.(body);
   }
 
@@ -581,16 +627,26 @@ export class SupervisedEngine implements Engine {
    * Marks the engine failed and kills its child; a pending restart or health wait is dropped.
    * `deterministic`: a relaunch fails the same way until the install changes (`launchKey`).
    */
-  #fail(detail: string, deterministic = false): void {
+  #fail(detail: string, deterministic = false, untilChanged = false): void {
     this.#gen += 1;
     this.#cancelBackoff();
     this.#state = 'failed';
     this.#detail = detail;
     this.#failedAt = this.#deps.now();
     this.#failedKey = deterministic ? this.#launchKey() : undefined;
+    this.#failedUntilChanged = deterministic && untilChanged;
+    this.#deterministicFailures = deterministic ? this.#deterministicFailures + 1 : 0;
     const child = this.#child;
     this.#child = undefined;
     void this.#terminate(child);
+  }
+
+  /** An engine lifecycle line: the engine log (timestamped) and the gateway log, if set. */
+  #lifecycle(message: string): void {
+    const line = `local-decider: ${this.id}: ${message}`;
+    const log = this.#engineLog;
+    if (log?.writable === true) log.write(`${logStamp(new Date(this.#deps.now()))} ${line}\n`);
+    lifecycleLog?.(line);
   }
 
   #launchKey(): string {

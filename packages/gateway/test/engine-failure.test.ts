@@ -134,7 +134,7 @@ function fakeEngine(): string {
 }
 
 describe('an engine that rejects a flag (end to end)', () => {
-  it('reports a classified engineError on /health and stops restarting', async () => {
+  it('reports a classified engineError on /health and does not restart', async () => {
     const paths = tempPaths();
     const binary = fakeEngine();
     let spawns = 0;
@@ -179,15 +179,15 @@ describe('an engine that rejects a flag (end to end)', () => {
       assert.equal(error['flag'], '--no-batch-tune');
       assert.equal(error['flagSource'], 'config');
       assert.equal(error['exitCode'], 2);
-      assert.equal(error['restarts'], 2);
+      assert.equal(error['restarts'], 0);
       assert.match(String(error['hint']), /remove --no-batch-tune from engine\.extraArgs/);
       assert.match(String(error['hint']), /local-decider engine install/);
       assert.match(String(error['logPath']), /engine-strands-decider\.log$/);
       assert.equal(error['tail'], undefined, 'the output tail stays out of /health');
       assert.deepEqual(error['actions'], ['remove-extra-arg:--no-batch-tune', 'upgrade-engine']);
-      assert.equal(spawns, 3, 'three identical failures, then no more restarts');
+      assert.equal(spawns, 1, 'a usage error is not restarted');
       await new Promise((resolve) => setTimeout(resolve, 100));
-      assert.equal(spawns, 3);
+      assert.equal(spawns, 1);
     } finally {
       await gw.close();
     }
@@ -230,6 +230,37 @@ describe('strands-decider diagnosis', () => {
     assert.doesNotMatch(warning?.hint ?? '', /cuda|rocm/i);
   });
 
+  it('suggests mlx on macOS for a v1 model when the venv has mlx_lm', () => {
+    const paths = managedVenv('0.5.0', '2.15.0');
+    mkdirSync(join(paths.venvs, 'strands-decider', 'lib', 'python3.12', 'site-packages', 'mlx_lm'));
+    const v1 = 'StrandsAgents/strands-decider-2B-qwen3.5-v1-2610';
+    const spec = strandsSpec(
+      strandsConfig({ device: 'cuda', model: v1 }),
+      paths,
+      undefined,
+      host(MAC),
+    );
+    const fix = spec.failureContext?.().deviceFix;
+    assert.match(fix?.hint ?? '', /set the device to mlx \(or mps, cpu\)/);
+    assert.match(fix?.command ?? '', /--device mlx$/);
+    assert.equal(fix?.action, 'set-device:mlx');
+    const warning = spec.warnings?.().find((w) => w.kind === 'device-mismatch');
+    assert.deepEqual(warning?.actions, ['set-device:mlx']);
+  });
+
+  it('keeps suggesting mps for a v2 model even with mlx_lm installed', () => {
+    const paths = managedVenv('0.5.0', '2.15.0');
+    mkdirSync(join(paths.venvs, 'strands-decider', 'lib', 'python3.12', 'site-packages', 'mlx_lm'));
+    const v2 = 'StrandsAgents/strands-decider-E2B-gemma4-v2-2611';
+    const spec = strandsSpec(
+      strandsConfig({ device: 'cuda', model: v2 }),
+      paths,
+      undefined,
+      host(MAC),
+    );
+    assert.equal(spec.failureContext?.().deviceFix?.action, 'set-device:mps');
+  });
+
   it('suggests cpu or a GPU build on Linux with CPU-only torch', () => {
     const paths = managedVenv('0.5.0', '2.15.0+cpu');
     const spec = strandsSpec(strandsConfig({ device: 'cuda' }), paths, undefined, host(LINUX));
@@ -265,5 +296,21 @@ describe('strands-decider diagnosis', () => {
     const old = serveArgs(config, 1, 'cuda', undefined, false, '0.3.1');
     assert.ok(!old.includes('--max-concurrency'));
     assert.ok(!old.includes('--no-batch-tune'));
+  });
+
+  it('leaves out extraArgs the managed version does not know', () => {
+    const config = strandsConfig({ device: 'mlx', extraArgs: ['--no-batch-tune', '--foo', '1'] });
+    const old = serveArgs(config, 1, 'mlx', undefined, false, '0.3.1.dev2+g846b69e');
+    assert.ok(!old.includes('--no-batch-tune'));
+    assert.deepEqual(old.slice(-2), ['--foo', '1'], 'flags the gateway has no version for pass');
+    const current = serveArgs(config, 1, 'mlx', undefined, true, '0.5.0');
+    assert.ok(current.includes('--no-batch-tune'));
+    // A binary on PATH (version unknown) gets everything the user asked for.
+    assert.ok(serveArgs(config, 1, 'mlx', undefined, false, null).includes('--no-batch-tune'));
+    const paths = managedVenv('0.3.1.dev2', '2.15.0');
+    const warning = (strandsSpec(config, paths, undefined, host(LINUX)).warnings?.() ?? []).find(
+      (w) => w.kind === 'unsupported-arg',
+    );
+    assert.match(warning?.message ?? '', /leaves it out until you upgrade/);
   });
 });

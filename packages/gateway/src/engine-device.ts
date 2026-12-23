@@ -110,9 +110,12 @@ function targetDevice(
   if (FLAVOR_DEVICE[flavor] === 'mlx' && isTransformersModel(c.model)) {
     return c.device === 'cuda' && platform === 'darwin' ? 'mps' : undefined;
   }
-  return !serves(flavor, c.device, platform) || upgrades(flavor, c.device)
-    ? FLAVOR_DEVICE[flavor]
-    : undefined;
+  const to =
+    !serves(flavor, c.device, platform) || upgrades(flavor, c.device)
+      ? FLAVOR_DEVICE[flavor]
+      : undefined;
+  // Never write a device macOS cannot have (install refuses those flavors there too).
+  return to === 'cuda' && platform === 'darwin' ? undefined : to;
 }
 
 /**
@@ -125,7 +128,7 @@ export function reconcileDevice(
   flavor: InstallFlavor,
   platform: NodeJS.Platform,
 ): string | undefined {
-  const store = ConfigFile.open(paths);
+  const store = ConfigFile.open(paths, undefined, platform);
   const changes = deviceChanges(store.current, flavor, platform);
   if (changes.length === 0) {
     return undefined;

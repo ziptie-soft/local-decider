@@ -781,6 +781,18 @@ describe('EngineControl benchmark preemption', () => {
     assert.equal(ConfigFile.open(paths).current.selection?.model, TWOB);
   });
 
+  it('refuses a cuda select() on macOS and saves nothing', async () => {
+    const paths = tempPaths();
+    const host: HostInfo = { platform: 'darwin', arch: 'arm64', totalMemoryBytes: 32 * 2 ** 30 };
+    const { control } = setup({ paths, persist: true, host });
+    await assert.rejects(
+      control.select({ engine: 'strands-decider', model: TWOB, device: 'cuda' }),
+      (error: unknown) =>
+        error instanceof EngineSwitchError && error.status === 409 && /macOS/.test(error.message),
+    );
+    assert.notEqual(ConfigFile.open(paths, undefined, 'linux').current.selection?.device, 'cuda');
+  });
+
   it('reports an automatic restore that found nothing to switch back to', async () => {
     const { control, decider } = setup({ selection: { mode: 'auto' }, installed: false });
     const lease = control.beginBenchmark();
@@ -3349,7 +3361,8 @@ describe('policy selection over the control API', () => {
         device: 'cuda',
         fallback: 'default',
       }),
-      switchError(409, /device cuda is not available here/),
+      // macOS refuses cuda outright; elsewhere the probed devices decide.
+      switchError(409, /device cuda is not available here|device cuda cannot be used on macOS/),
     );
     assert.equal(control.settings.policies['permission']?.selection, undefined);
   });

@@ -19,6 +19,7 @@ import { engineDefaults } from './engines/registry.ts';
 import { INSTALL_COMMAND } from './engines/strands/diagnose.ts';
 import { strandsSpec } from './engines/strands/server.ts';
 import type { Paths } from './paths.ts';
+import { SERVICE_REWRITE_COMMAND, type StaleService } from './service.ts';
 import type { Toolchain } from './toolchain.ts';
 
 export interface Finding {
@@ -35,6 +36,8 @@ export interface DoctorInput {
   /** The gateway's `/health`, or null when it did not answer. */
   readonly health: Record<string, unknown> | null;
   readonly gatewayUrl: string;
+  /** The installed launchd plist or systemd unit when it runs a file that no longer exists. */
+  readonly service?: StaleService | undefined;
 }
 
 /** The strands-decider settings in effect: `selection` beats `engine` (EngineControl's rule). */
@@ -140,11 +143,24 @@ function gatewayFindings(input: DoctorInput): { findings: Finding[]; log: string
   return { findings, log: logLines(error?.logPath) };
 }
 
+/** A service definition that cannot start: the manager would restart the missing file forever. */
+function serviceFindings(service: StaleService | undefined): Finding[] {
+  if (service === undefined) return [];
+  return [
+    {
+      level: 'error',
+      message: `the gateway service runs ${service.missing}, which no longer exists, so it cannot start (${service.file})`,
+      fix: SERVICE_REWRITE_COMMAND,
+    },
+  ];
+}
+
 /** Offline and gateway findings, the same problem reported once. */
 export function doctorFindings(input: DoctorInput): { findings: Finding[]; log: string[] } {
   const gateway = gatewayFindings(input);
   const seen = new Set<string>();
-  const findings = [...offlineFindings(input), ...gateway.findings].filter((f) => {
+  const offline = [...serviceFindings(input.service), ...offlineFindings(input)];
+  const findings = [...offline, ...gateway.findings].filter((f) => {
     if (seen.has(f.message)) return false;
     seen.add(f.message);
     return true;

@@ -18,6 +18,7 @@ import { ENGINE_BENCHMARK_RUNNING_ERROR } from '../src/engine-busy.ts';
 import { EngineControl } from '../src/engine-control.ts';
 import { startGateway, type Gateway } from '../src/runtime.ts';
 import { createGatewayServer, serverTimeouts, type ServerOptions } from '../src/server.ts';
+import { StatsFailedError } from '../src/stats-service.ts';
 import {
   controlHeaders,
   FakeEngine,
@@ -36,6 +37,22 @@ function directorySnapshot(directory: string): readonly (readonly [string, strin
   return readdirSync(directory)
     .toSorted()
     .map((name) => [name, readFileSync(join(directory, name), 'base64')] as const);
+}
+
+/** Paths whose run directory is too long for a Unix socket: these tests need TCP only. */
+function tcpOnlyPaths(): ReturnType<typeof tempPaths> {
+  const paths = tempPaths();
+  return { ...paths, run: join(paths.data, 'r'.repeat(100)) };
+}
+
+/** An engine that answers only when its signal aborts, with the abort's reason. */
+function waitingEngine(): FakeEngine {
+  const engine = new FakeEngine();
+  engine.respond = (_request, signal) =>
+    new Promise((_resolve, reject) => {
+      signal.addEventListener('abort', () => reject(signal.reason as Error), { once: true });
+    });
+  return engine;
 }
 
 describe('error hygiene and /health counters', () => {
@@ -76,6 +93,101 @@ describe('error hygiene and /health counters', () => {
       assert.equal(typeof health['errorP95Ms'], 'number');
     } finally {
       await gw.close();
+    }
+  });
+
+  const SYSTEM_ONE = JSON.stringify({
+    state: 's',
+    questions: { q: { type: 'choice', instructions: 'i', criteria: { done: 'd' } } },
+  });
+
+  it('logs a decision timeout as such, with its deadline and the request', async () => {
+    const lines: string[] = [];
+    const gw = await startGateway({
+      config: testConfig({ decisionTimeoutMs: 150 }),
+      paths: tcpOnlyPaths(),
+      engine: waitingEngine(),
+      env: {},
+      log: (line) => lines.push(line),
+    });
+    try {
+      const res = await fetch(`${gw.url}/v1/systemone`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-local-decider-client': 'probe/1' },
+        body: SYSTEM_ONE,
+      });
+      assert.equal(res.status, 502);
+      assert.deepEqual(
+        lines.filter((line) => line.startsWith('request aborted')),
+        [
+          'request aborted: decision timeout (decisionTimeoutMs 150) (POST /v1/systemone, client probe/1)',
+        ],
+      );
+      assert.ok(!lines.some((line) => line.startsWith('engine error')));
+    } finally {
+      await gw.close();
+    }
+  });
+
+  it('logs a client that hung up as a disconnect, not an engine error', async () => {
+    const engine = waitingEngine();
+    const lines: string[] = [];
+    const gw = await startGateway({
+      config: testConfig({ decisionTimeoutMs: 30_000 }),
+      paths: tcpOnlyPaths(),
+      engine,
+      env: {},
+      log: (line) => lines.push(line),
+    });
+    try {
+      const client = new AbortController();
+      const pending = fetch(`${gw.url}/v1/systemone`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: SYSTEM_ONE,
+        signal: client.signal,
+      }).catch(() => undefined);
+      while (engine.inFlight === 0) await new Promise((resolve) => setTimeout(resolve, 5));
+      client.abort();
+      await pending;
+      while (!lines.some((line) => line.startsWith('request aborted'))) {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      }
+      assert.deepEqual(
+        lines.filter((line) => line.startsWith('request aborted')),
+        ['request aborted: the client disconnected before the answer (POST /v1/systemone)'],
+      );
+      assert.ok(!lines.some((line) => line.startsWith('engine error')));
+    } finally {
+      await gw.close();
+    }
+  });
+
+  it('logs a repeated stats failure once', async () => {
+    const lines: string[] = [];
+    const server = createGatewayServer({
+      report: (line: string) => lines.push(line),
+      decider: { policies: new Map() },
+      stats: {
+        compute: () => Promise.reject(new StatsFailedError('SQLite log schema version 7 is older')),
+      },
+    } as unknown as ServerOptions);
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    try {
+      const { port } = server.address() as { port: number };
+      for (let i = 0; i < 3; i += 1) {
+        const res = await fetch(`http://127.0.0.1:${String(port)}/v1/stats`);
+        assert.equal(res.status, 500);
+        assert.deepEqual(await res.json(), { error: 'stats computation failed' });
+      }
+      assert.equal(lines.length, 1);
+      assert.match(
+        lines[0] ?? '',
+        /^stats failed: SQLite log schema version 7 is older \(logged once/,
+      );
+    } finally {
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
     }
   });
 

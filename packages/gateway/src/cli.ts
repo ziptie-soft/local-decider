@@ -49,6 +49,7 @@ import {
 } from './cli-support.ts';
 import { ConfigFile } from './config-file.ts';
 import { DEFAULT_FLM_MODEL, DEFAULT_PORT, loadConfig, type GatewayConfig } from './config.ts';
+import { migrateDarwinCuda } from './darwin-device.ts';
 import { reconcileDevice } from './engine-device.ts';
 import { flavorFromHardware, needsHardwareProbe, type FlavorChoice } from './engine-flavor.ts';
 import type { AutoInstall } from './engine-install-auto.ts';
@@ -68,6 +69,7 @@ import { hasVulkanDevice } from './engines/llama/status.ts';
 import { ENGINES } from './engines/registry.ts';
 import { rankEngines } from './engines/selector.ts';
 import { strandsBinary } from './engines/strands/server.ts';
+import { setEngineLifecycleLog } from './engines/supervised.ts';
 import { configuredGatewayUrl, ensureExitCode, ensureGateway } from './ensure.ts';
 import {
   EvalPolicyOffError,
@@ -77,7 +79,9 @@ import {
   firstQuestions,
   scoreEval,
 } from './eval.ts';
+import { busyGatewayOutcome } from './gateway-busy.ts';
 import { installLlamaModel } from './llama-install.ts';
+import { timestampStream } from './log-time.ts';
 import { stdioBackend } from './mcp-stdio.ts';
 import { parseMcpPolicies, serveMcpStdio } from './mcp.ts';
 import { resolvePaths, type Paths } from './paths.ts';
@@ -85,13 +89,15 @@ import { loadPolicies, loadPolicyFile, policyDirs } from './policies.ts';
 import { ensurePrivatePaths } from './private-paths.ts';
 import { installProcessGuards } from './process-guards.ts';
 import { readControlToken } from './report-token.ts';
-import { startGateway } from './runtime.ts';
+import { startGateway, type Gateway, type StartOptions } from './runtime.ts';
+import { takeEnvFileArg } from './service-entry.ts';
 import {
   clearGatewayStopped,
   detectManager,
   removeGatewayPidfile,
   writeGatewayPidfile,
   serviceState,
+  staleService,
   staleServiceExec,
   startService,
   stopService,
@@ -244,11 +250,34 @@ async function fetchPolicies(ctx: Context): Promise<unknown> {
   return fetchPolicyList((path, init) => gatewayFetch(ctx, path, init), refusedMessage(ctx));
 }
 
+/**
+ * The gateway's stdout and stderr are its log under launchd or systemd: timestamp every line,
+ * engine lifecycle lines (exit code or signal, restart counts) included.
+ */
+function startGatewayLog(): void {
+  timestampStream(process.stdout);
+  timestampStream(process.stderr);
+  setEngineLifecycleLog((line) => console.error(line));
+}
+
+/** macOS has no CUDA: move a `cuda` device saved before this was refused to an Apple device. */
+function migrateDeviceOnStart(store: ConfigFile, paths: Paths): void {
+  try {
+    const notice = migrateDarwinCuda(store, paths, hostInfo());
+    if (notice !== undefined) console.log(notice);
+  } catch (error) {
+    console.error(
+      `could not move the cuda device off macOS: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+}
+
 async function gatewayRun(ctx: Context): Promise<void> {
   const { values } = parseArgs({
     args: [...ctx.args],
     options: { host: { type: 'string' }, port: { type: 'string' } },
   });
+  startGatewayLog();
   installProcessGuards({
     proc: process,
     log: (line) => console.error(line),
@@ -258,12 +287,13 @@ async function gatewayRun(ctx: Context): Promise<void> {
   ensurePrivatePaths(ctx.paths);
   clearGatewayStopped(ctx.paths);
   const store = ConfigFile.open(ctx.paths);
+  migrateDeviceOnStart(store, ctx.paths);
   const config: GatewayConfig = {
     ...store.current,
     ...(values.host === undefined ? {} : { host: values.host }),
     ...(values.port === undefined ? {} : { port: Number.parseInt(values.port, 10) }),
   };
-  const gateway = await startGateway({
+  const gateway = await startOrYield({
     config,
     store,
     paths: ctx.paths,
@@ -287,6 +317,22 @@ async function gatewayRun(ctx: Context): Promise<void> {
     log: (line) => console.error(line),
     exit: (code) => process.exit(code),
   });
+}
+
+/**
+ * Start the gateway; when a healthy gateway already holds the database lock, say so and exit 0,
+ * so a service manager's restart-on-failure does not loop on a second instance.
+ */
+async function startOrYield(options: StartOptions): Promise<Gateway> {
+  try {
+    return await startGateway(options);
+  } catch (error) {
+    const outcome = await busyGatewayOutcome(error, options.config);
+    if (outcome === undefined) throw error;
+    if (outcome.kind === 'fail') throw outcome.error;
+    console.log(`local-decider: ${outcome.message}`);
+    return process.exit(0);
+  }
 }
 
 async function gatewayService(ctx: Context, action: string): Promise<void> {
@@ -612,6 +658,7 @@ async function doctor(ctx: Context): Promise<void> {
     host: hostInfo(),
     health,
     gatewayUrl: configuredGatewayUrl(ctx.config, process.env['LOCAL_DECIDER_URL']),
+    service: staleService(detectManager()),
   });
   if (ctx.args.includes('--json')) {
     console.log(JSON.stringify(result, null, 2));
@@ -996,6 +1043,11 @@ async function dispatch(command: string, ctx: Context): Promise<void> {
   return handler(ctx);
 }
 
+/** `gateway run` loads the launchd agent's env file before paths and config: it may set them. */
+function commandArgs(command: string, args: readonly string[]): readonly string[] {
+  return command === 'gateway' && args[0] === 'run' ? takeEnvFileArg(args) : args;
+}
+
 async function main(argv: readonly string[]): Promise<void> {
   const [command, ...args] = argv;
   if (command === undefined || command === '--help' || command === '-h' || command === 'help') {
@@ -1006,9 +1058,10 @@ async function main(argv: readonly string[]): Promise<void> {
     console.log(GATEWAY_VERSION);
     return;
   }
-  const paths = resolvePaths();
   try {
-    await dispatch(command, { paths, config: loadConfig(paths), args });
+    const rest = commandArgs(command, args);
+    const paths = resolvePaths();
+    await dispatch(command, { paths, config: loadConfig(paths), args: rest });
   } catch (error) {
     if (error instanceof EngineInstallUsageError) {
       console.error(`local-decider: ${error.message}`);

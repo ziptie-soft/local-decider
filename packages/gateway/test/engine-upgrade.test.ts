@@ -1,16 +1,26 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
 
+import { engineProjectDir } from '../src/engine-install.ts';
 import { EngineUpgrader, UpgradeRefusedError } from '../src/engine-upgrade-job.ts';
 import {
   EngineInstallBusyError,
+  LOCK_DEFAULT_INDEX,
   installStrandsVenv,
   installedFlavor,
   recoverStrandsVenv,
   strandsVenvPaths,
+  uvSyncArgs,
   type StepRunner,
 } from '../src/engine-upgrade.ts';
 import { strandsBinary } from '../src/engines/strands/server.ts';
@@ -72,10 +82,11 @@ describe('installStrandsVenv (atomic swap)', () => {
     const paths = tempPaths();
     writeVenv(strandsVenvPaths(paths).live, '0.3.1.dev2');
     const uv = fakeUv('0.5.0');
-    await installStrandsVenv(paths, 'mlx', { run: uv, project: project('0.5.0') });
+    const dir = project('0.5.0');
+    await installStrandsVenv(paths, 'mlx', { run: uv, project: dir });
     assert.equal(liveVersion(paths), '0.5.0');
     assert.deepEqual(uv.calls[0]?.slice(0, 4), ['uv', 'venv', '--quiet', '--relocatable']);
-    assert.deepEqual(uv.calls[1]?.slice(-3), ['--locked', '--extra', 'mlx']);
+    assert.deepEqual(uv.calls[1], ['uv', ...uvSyncArgs(dir, 'mlx')]);
     const venv = strandsVenvPaths(paths);
     assert.equal(existsSync(venv.staging), false);
     assert.equal(existsSync(venv.previous), false);
@@ -146,6 +157,7 @@ describe('installStrandsVenv (atomic swap)', () => {
       uv.calls.map((c) => c.slice(0, 2)),
       [['/opt/uv', 'sync']],
     );
+    assert.ok(uv.calls[0]?.includes('--default-index'), 'the in-place sync pins the index too');
     assert.equal(restarted, 1);
     assert.equal(existsSync(strandsVenvPaths(paths).staging), false);
   });
@@ -189,6 +201,35 @@ describe('installStrandsVenv (atomic swap)', () => {
     assert.equal(liveVersion(paths), '0.3.1.dev2');
     assert.equal(existsSync(venv.staging), false);
     assert.equal(existsSync(venv.previous), false);
+  });
+});
+
+describe('uv sync argv', () => {
+  it("keeps the lock pinned: --locked, the lock's default index, and -v for the reason", () => {
+    assert.deepEqual(uvSyncArgs('/p', 'cpu'), [
+      'sync',
+      '--project',
+      '/p',
+      '--locked',
+      '--extra',
+      'cpu',
+      '--default-index',
+      'https://pypi.org/simple',
+      '-v',
+    ]);
+  });
+
+  it('names the only registry in the shipped uv.lock that pyproject.toml does not declare', () => {
+    const dir = engineProjectDir();
+    const lock = readFileSync(join(dir, 'uv.lock'), 'utf8');
+    const declared = [
+      ...readFileSync(join(dir, 'pyproject.toml'), 'utf8').matchAll(/^url = "(.+)"$/gm),
+    ].map((m) => m[1]);
+    const registries = new Set(
+      [...lock.matchAll(/source = \{ registry = "([^"]+)" \}/g)].map((m) => m[1]),
+    );
+    const undeclared = [...registries].filter((url) => !declared.includes(url));
+    assert.deepEqual(undeclared, [LOCK_DEFAULT_INDEX]);
   });
 });
 
