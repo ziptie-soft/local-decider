@@ -1,5 +1,14 @@
 # Changelog
 
+## [3.3.2](https://github.com/ziptie-soft/local-decider/compare/agent-plugin-v3.3.1...agent-plugin-v3.3.2) (2026-12-23)
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * devDependencies
+    * @ziptie-soft/local-decider bumped to 3.10.0
+
 ## [3.3.1](https://github.com/ziptie-soft/local-decider/compare/agent-plugin-v3.3.0...agent-plugin-v3.3.1) (2026-12-22)
 
 

@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.4.1](https://github.com/ziptie-soft/local-decider/compare/orca-plugin-v1.4.0...orca-plugin-v1.4.1) (2026-12-23)
+
+
+### Bug Fixes
+
+* **orca-plugin:** name the agent, not Claude Code, in When unsure ([f975023](https://github.com/ziptie-soft/local-decider/commit/f975023f4b9086c4fd9633ded16ba9145e4303a2))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * devDependencies
+    * @ziptie-soft/local-decider bumped to 3.10.0
+
 ## [1.4.0](https://github.com/ziptie-soft/local-decider/compare/orca-plugin-v1.3.0...orca-plugin-v1.4.0) (2026-12-22)
 
 
