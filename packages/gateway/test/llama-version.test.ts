@@ -105,4 +105,16 @@ describe('llama-server version stamp', () => {
     assert.match(env, /^LLAMA_ARG_TEST=toolchain$/m);
     assert.match(env, /^PATH=/m);
   });
+
+  it('settles within the timeout when the binary ignores SIGTERM and leaves a child', async () => {
+    const file = join(tempPaths().data, 'llama-server');
+    // The shell ignores SIGTERM, and `sleep` keeps the output pipes open after the shell dies.
+    writeFileSync(file, `#!/bin/sh\ntrap '' TERM\nsleep 5\n`);
+    chmodSync(file, 0o700);
+    const started = Date.now();
+    const version = await llamaServerVersion(file, undefined, 300);
+    const elapsed = Date.now() - started;
+    assert.match(version ?? '', /^stamp:/);
+    assert.ok(elapsed < 2000, `settled after ${String(elapsed)} ms`);
+  });
 });
