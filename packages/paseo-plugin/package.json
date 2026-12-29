@@ -50,10 +50,10 @@
     "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.client.json"
   },
   "devDependencies": {
-    "@getpaseo/client": "0.21.5",
-    "@getpaseo/plugin": "0.21.5",
-    "@getpaseo/protocol": "0.21.5",
-    "@tanstack/react-query": "^5.108.7",
+    "@getpaseo/client": "0.22.3",
+    "@getpaseo/plugin": "0.22.3",
+    "@getpaseo/protocol": "0.22.3",
+    "@tanstack/react-query": "^5.108.9",
     "@types/react": "~19.3.4",
     "@ziptie-soft/local-decider": "workspace:*",
     "@ziptie-soft/local-decider-core": "workspace:*",
